@@ -1,0 +1,67 @@
+import pytest
+
+from engine.recognizers.common.phone import PhoneRecognizer
+from tests.detection.helpers import found, results
+
+
+@pytest.fixture
+def recognizer() -> PhoneRecognizer:
+    return PhoneRecognizer("ru")
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Тел.: +7 (701) 123-45-67", "+7 (701) 123-45-67"),
+        ("моб. 8 701 123 45 67", "8 701 123 45 67"),
+        ("звоните 87011234567", "87011234567"),
+        ("Алматы: 8 (727) 250-00-00", "8 (727) 250-00-00"),
+        ("Москва +7 495 123-45-67", "+7 495 123-45-67"),
+        ("ұялы: +77011234567", "+77011234567"),
+        ("call (415) 555-0132", "(415) 555-0132"),
+        ("UK office +44 20 7946 0018", "+44 20 7946 0018"),
+        ("Berlin +49 30 901820", "+49 30 901820"),
+    ],
+)
+def test_finds_phone_numbers(recognizer: PhoneRecognizer, text: str, expected: str) -> None:
+    assert found(recognizer, text) == [expected]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "сумма 1 250 000 тг",
+        "дата 15.07.1985",
+        "ИИН 900101300126",
+        "IP 192.168.10.25",
+        "год 2026",
+        "+7 000 000 00 00",
+    ],
+)
+def test_rejects_non_phone_numbers(recognizer: PhoneRecognizer, text: str) -> None:
+    assert found(recognizer, text) == []
+
+
+def test_context_raises_score(recognizer: PhoneRecognizer) -> None:
+    labelled, bare = results(recognizer, "тел. +77011234567\n+77017654321")
+    assert labelled.score > bare.score == pytest.approx(PhoneRecognizer.SCORE)
+
+
+def test_context_does_not_cross_lines(recognizer: PhoneRecognizer) -> None:
+    _, second = results(recognizer, "моб. +77011234567\nUS (415) 555-0132")
+    assert second.score == pytest.approx(PhoneRecognizer.SCORE)
+
+
+def test_regions_are_configurable() -> None:
+    kz_only = PhoneRecognizer("en", regions=("KZ",))
+    gb_only = PhoneRecognizer("en", regions=("GB",))
+    assert found(kz_only, "call 020 7946 0018") == []
+    assert found(gb_only, "call 020 7946 0018") == ["020 7946 0018"]
+    assert found(gb_only, "моб. 8 701 123 45 67") == []
+    # Numbers with an explicit country code are found whatever the regions are.
+    assert found(kz_only, "call +1 212 555 0199") == ["+1 212 555 0199"]
+
+
+def test_earlier_region_wins_overlaps(recognizer: PhoneRecognizer) -> None:
+    # "(727) 250-00-00" alone is a valid US number; it must not be reported twice.
+    assert found(recognizer, "8 (727) 250-00-00") == ["8 (727) 250-00-00"]

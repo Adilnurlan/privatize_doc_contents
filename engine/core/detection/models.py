@@ -1,0 +1,102 @@
+"""Detection results: what was found, where, by what, and its review state."""
+
+from __future__ import annotations
+
+from enum import StrEnum
+from typing import Literal, Self
+from uuid import UUID, uuid4
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from engine.core.detection.entity_types import EntityType
+from engine.core.document_ir.models import DocumentIR, Language, SourceLocation
+
+__all__ = [
+    "AnalysisResult",
+    "DetectedEntity",
+    "DetectionMethod",
+    "ProcessingWarning",
+    "ReviewStatus",
+]
+
+
+class DetectionMethod(StrEnum):
+    PATTERN = "pattern"  # regex only
+    PATTERN_VALIDATED = "pattern_validated"  # regex plus checksum / parser validation
+    NER = "ner"  # statistical named-entity model
+    PROPAGATED = "propagated"  # another occurrence of a value already detected
+    MANUAL = "manual"  # added by a person during review
+
+
+class ReviewStatus(StrEnum):
+    PENDING = "pending"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+
+
+class ProcessingWarning(BaseModel):
+    """A problem worth showing to the user. ``message`` must never contain document text."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    code: str
+    message: str
+    block_id: str | None = None
+
+
+class DetectedEntity(BaseModel):
+    model_config = ConfigDict(extra="forbid", validate_assignment=True)
+
+    id: UUID = Field(default_factory=uuid4)
+    entity_type: EntityType
+    original_text: str = Field(repr=False, min_length=1)
+    block_id: str
+    start: int = Field(ge=0)  # block-relative, code points
+    end: int  # exclusive
+    score: float = Field(ge=0.0, le=1.0)
+    language: Language
+    location: SourceLocation
+    detection_method: DetectionMethod
+    recognizer: str
+    suggested_replacement: str = ""
+    status: ReviewStatus = ReviewStatus.PENDING
+    replacement_override: str | None = None
+    # Overlaps an entity of another type; the reviewer should look at both.
+    conflict: bool = False
+
+    @model_validator(mode="after")
+    def _check_span(self) -> Self:
+        if self.end <= self.start:
+            raise ValueError("entity end must be greater than start")
+        if self.end - self.start != len(self.original_text):
+            raise ValueError("entity span length does not match original_text")
+        if self.location.block_id != self.block_id:
+            raise ValueError("entity location points to a different block")
+        return self
+
+    @property
+    def replacement(self) -> str:
+        return self.replacement_override or self.suggested_replacement
+
+
+class AnalysisResult(BaseModel):
+    """Output of the analysis step. Contains original values: treat as sensitive."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    document_id: UUID
+    content_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    engine_version: str
+    nlp_models: dict[str, str] = Field(default_factory=dict)
+    entities: list[DetectedEntity] = Field(default_factory=list)
+    warnings: list[ProcessingWarning] = Field(default_factory=list)
+
+    def check_against(self, document: DocumentIR) -> None:
+        """Raise if this analysis does not belong to ``document`` or spans are stale."""
+        if document.content_sha256 != self.content_sha256:
+            raise ValueError("analysis was produced for a different document content")
+        for entity in self.entities:
+            block = document.block(entity.block_id)
+            if block.text[entity.start : entity.end] != entity.original_text:
+                raise ValueError(f"entity {entity.id} does not match the document text")

@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/
+
+# Local model weights (downloaded explicitly, never committed)
+/models_store/
+
+# Analysis files contain original sensitive values: never commit them
+*.analysis.json
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
