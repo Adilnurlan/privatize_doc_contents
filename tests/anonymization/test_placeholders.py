@@ -1,0 +1,82 @@
+import pytest
+
+from engine.core.anonymization.placeholders import assign_placeholders, normalization_key
+from engine.core.detection.models import DetectedEntity, DetectionMethod
+from engine.core.document_ir.models import Language
+from engine.core.document_ir.text_builder import build_text_document
+
+
+@pytest.mark.parametrize(
+    ("entity_type", "a", "b"),
+    [
+        ("PHONE_NUMBER", "8 701 123 45 67", "+7 (701) 123-45-67"),
+        ("EMAIL_ADDRESS", "Ivan@Mail.KZ", "ivan@mail.kz"),
+        ("IP_ADDRESS", "2001:0db8:0000:0000:0000:0000:0000:0001", "2001:db8::1"),
+        ("PERSON", "Семён  Пётров", "семен петров"),
+        ("PERSON", "Иванов И.И.", "Иванов И. И."),
+        ("KZ_IIN", "900101300126", "900101300126"),
+    ],
+)
+def test_equivalent_values_share_a_key(entity_type: str, a: str, b: str) -> None:
+    assert normalization_key(entity_type, a) == normalization_key(entity_type, b)
+
+
+def test_different_values_differ() -> None:
+    assert normalization_key("PERSON", "Иванов") != normalization_key("PERSON", "Иванова")
+
+
+def _entities(text: str, items: list[tuple[str, str, int]]) -> list[DetectedEntity]:
+    doc = build_text_document(text)
+    result = []
+    for value, entity_type, occurrence in items:
+        start = -1
+        for _ in range(occurrence + 1):
+            start = text.index(value, start + 1)
+        block = next(b for b in doc.blocks if b.offset <= start < b.offset + len(b.text))
+        local = start - block.offset
+        result.append(
+            DetectedEntity(
+                entity_type=entity_type,
+                original_text=value,
+                block_id=block.id,
+                start=local,
+                end=local + len(value),
+                score=0.9,
+                language=Language.RU,
+                location=doc.location(block.id, local),
+                detection_method=DetectionMethod.NER,
+                recognizer="test",
+            )
+        )
+    return result
+
+
+def test_numbering_is_consistent_and_by_first_appearance() -> None:
+    text = "Пётр звонил Анне.\n\nАнна ответила: звони Пётр, тел. 8 701 123 45 67 или +77011234567"
+    doc = build_text_document(text)
+    entities = _entities(
+        text,
+        [
+            ("Анне", "PERSON", 0),
+            ("Пётр", "PERSON", 0),
+            ("Анна", "PERSON", 0),
+            ("Пётр", "PERSON", 1),
+            ("8 701 123 45 67", "PHONE_NUMBER", 0),
+            ("+77011234567", "PHONE_NUMBER", 0),
+        ],
+    )
+    assert assign_placeholders(entities, doc) == []
+    got = {(e.original_text, e.block_id): e.suggested_replacement for e in entities}
+    assert got[("Пётр", "b1")] == got[("Пётр", "b2")] == "[PERSON_001]"
+    assert got[("Анне", "b1")] == "[PERSON_002]"
+    assert got[("Анна", "b2")] == "[PERSON_003]"  # inflected form: known limitation
+    assert got[("8 701 123 45 67", "b2")] == got[("+77011234567", "b2")] == "[PHONE_NUMBER_001]"
+
+
+def test_numbers_already_in_text_are_skipped() -> None:
+    text = "См. [PERSON_001] выше. Пётр согласен."
+    doc = build_text_document(text)
+    entities = _entities(text, [("Пётр", "PERSON", 0)])
+    warnings = assign_placeholders(entities, doc)
+    assert entities[0].suggested_replacement == "[PERSON_002]"
+    assert [w.code for w in warnings] == ["placeholder_collision"]

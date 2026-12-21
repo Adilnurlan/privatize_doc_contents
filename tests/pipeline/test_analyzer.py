@@ -1,0 +1,101 @@
+import pytest
+
+from engine.config import EngineSettings
+from engine.core.detection.analyzer import Analyzer
+from engine.core.detection.models import DetectionMethod, ReviewStatus
+from engine.core.document_ir.models import Language
+from engine.core.document_ir.text_builder import build_text_document
+from engine.models.registry import ModelNotInstalledError
+
+pytestmark = pytest.mark.models
+
+TEXT = """\
+Договор № 15 от 01.02.2025
+
+Исполнитель: Петров Сергей Николаевич, ИИН 900101300126, тел. +7 (701) 123-45-67,
+e-mail s.petrov@mail.kz. Сергей Николаевич обязуется оказать услуги.
+
+Келісімшартқа Нұрлан Әбдіқадыров қол қойды, ЖСН 850715400004.
+
+The client contact is John Smith (john.smith@example.com), server 192.168.10.25.
+Подписи: Иванов И.И., John Smith."""
+
+
+def found(result: object) -> set[tuple[str, str]]:
+    return {(e.entity_type, e.original_text) for e in result.entities}  # type: ignore[attr-defined]
+
+
+def test_end_to_end_detection(analyzer: Analyzer) -> None:
+    document = build_text_document(TEXT)
+    result = analyzer.analyze(document)
+    result.check_against(document)
+    got = found(result)
+    for expected in [
+        ("KZ_IIN", "900101300126"),
+        ("KZ_IIN", "850715400004"),
+        ("PHONE_NUMBER", "+7 (701) 123-45-67"),
+        ("EMAIL_ADDRESS", "s.petrov@mail.kz"),
+        ("EMAIL_ADDRESS", "john.smith@example.com"),
+        ("IP_ADDRESS", "192.168.10.25"),
+        ("PERSON", "Нұрлан Әбдіқадыров"),
+        ("PERSON", "Иванов И.И."),
+        ("PERSON", "John Smith"),
+    ]:
+        assert expected in got, expected
+    persons = {text for kind, text in got if kind == "PERSON"}
+    assert any("Петров" in p for p in persons), persons
+    # The e-mail local part must not also be reported as a name.
+    assert ("PERSON", "john.smith") not in got
+    assert all(e.status is ReviewStatus.PENDING for e in result.entities)
+
+
+def test_languages_and_placeholders(analyzer: Analyzer) -> None:
+    result = analyzer.analyze(build_text_document(TEXT))
+    by_text = {e.original_text: e for e in result.entities}
+    assert by_text["Нұрлан Әбдіқадыров"].language is Language.KK
+    assert by_text["192.168.10.25"].language is Language.EN
+    assert by_text["900101300126"].language is Language.RU
+    smiths = [e for e in result.entities if e.original_text == "John Smith"]
+    assert len(smiths) == 2
+    assert len({e.suggested_replacement for e in smiths}) == 1
+    assert smiths[0].suggested_replacement.startswith("[PERSON_")
+    assert result.nlp_models["kk"] == "fake"
+    assert result.nlp_models["ru"].startswith("ru_core_news_")
+
+
+def test_repeated_name_is_propagated(analyzer: Analyzer) -> None:
+    text = "Директор Айдар Сейтов подписал приказ.\n\nПриказ согласовал Айдар Сейтов лично."
+    result = analyzer.analyze(build_text_document(text))
+    aidars = [e for e in result.entities if e.original_text == "Айдар Сейтов"]
+    assert len(aidars) == 2, [(e.original_text, e.detection_method) for e in result.entities]
+    methods = {e.detection_method for e in aidars}
+    assert methods <= {DetectionMethod.NER, DetectionMethod.PROPAGATED}
+
+
+def test_entity_filter() -> None:
+    analyzer = Analyzer(
+        EngineSettings(entities=frozenset({"KZ_IIN"}), ner_languages=frozenset()),
+        kazakh_ner_factory=None,
+    )
+    assert found(analyzer.analyze(build_text_document(TEXT))) == {
+        ("KZ_IIN", "900101300126"),
+        ("KZ_IIN", "850715400004"),
+    }
+
+
+def test_missing_kazakh_model_is_an_error_unless_degraded_allowed() -> None:
+    def missing() -> None:
+        raise ModelNotInstalledError("not installed")
+
+    with pytest.raises(ModelNotInstalledError):
+        Analyzer(EngineSettings(), kazakh_ner_factory=missing)  # type: ignore[arg-type]
+    degraded = Analyzer(EngineSettings(allow_degraded=True), kazakh_ner_factory=missing)  # type: ignore[arg-type]
+    result = degraded.analyze(build_text_document("Нұрлан Әбдіқадыров келді, ЖСН 850715400004."))
+    assert [w.code for w in result.warnings] == ["kk_ner_unavailable"]
+    assert ("KZ_IIN", "850715400004") in found(result)
+
+
+def test_missing_spacy_model_is_an_error() -> None:
+    settings = EngineSettings(spacy_models={Language.EN: "en_core_web_does_not_exist"})
+    with pytest.raises(ModelNotInstalledError):
+        Analyzer(settings, kazakh_ner_factory=None)

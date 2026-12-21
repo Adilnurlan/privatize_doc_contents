@@ -1,0 +1,166 @@
+"""Analysis orchestrator: DocumentIR -> AnalysisResult.
+
+For each block:
+1. split it into language runs (see :mod:`engine.core.detection.language`);
+2. run the Presidio analyzer on each run with that run's language: deterministic
+   recognizers plus the NER model of the language;
+3. convert results to engine entities.
+
+Then, for the whole document: resolve overlaps, propagate repeated values, assign
+placeholders. Every entity starts in review state ``pending``.
+
+Nothing in this module logs document text; detected values are registered with the
+scrubbing log formatter while the analysis runs.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable
+
+from presidio_analyzer import AnalyzerEngine, EntityRecognizer
+
+from engine import __version__
+from engine.config import DETECTION_LANGUAGES, EngineSettings
+from engine.core.anonymization.placeholders import assign_placeholders
+from engine.core.detection.conflicts import resolve_conflicts
+from engine.core.detection.language import (
+    LanguageDetector,
+    LanguageRun,
+    ScriptLanguageDetector,
+    language_runs,
+)
+from engine.core.detection.models import AnalysisResult, DetectedEntity, ProcessingWarning
+from engine.core.detection.nlp_engine import LocalSpacyNlpEngine
+from engine.core.detection.presidio_adapter import to_entity
+from engine.core.detection.propagation import propagate
+from engine.core.document_ir.models import DocumentIR, Language
+from engine.models.registry import ModelIntegrityError, ModelNotInstalledError
+from engine.recognizers.registry import build_registry
+from engine.safe_logging import sensitive_values
+
+__all__ = ["Analyzer"]
+
+logger = logging.getLogger(__name__)
+
+KazakhNerFactory = Callable[[], EntityRecognizer]
+
+
+def _default_kazakh_ner() -> EntityRecognizer:
+    from engine.recognizers.kazakh.xlmr_ner import KazakhNerRecognizer
+
+    recognizer = KazakhNerRecognizer()
+    recognizer.versions()  # verifies the model files now rather than on first use
+    return recognizer
+
+
+class Analyzer:
+    def __init__(
+        self,
+        settings: EngineSettings | None = None,
+        *,
+        language_detector: LanguageDetector | None = None,
+        kazakh_ner_factory: KazakhNerFactory | None = _default_kazakh_ner,
+    ) -> None:
+        self.settings = settings or EngineSettings()
+        self.detector = language_detector or ScriptLanguageDetector()
+        self.warnings: list[ProcessingWarning] = []
+
+        spacy_languages = frozenset(
+            lang for lang in self.settings.ner_languages if lang in self.settings.spacy_models
+        )
+        self.nlp_engine = LocalSpacyNlpEngine(
+            {
+                lang: self.settings.spacy_models[lang] if lang in spacy_languages else None
+                for lang in DETECTION_LANGUAGES
+            }
+        )
+        self.nlp_engine.load()
+        self.models = self.nlp_engine.versions()
+
+        kazakh_ner = None
+        if Language.KK in self.settings.ner_languages:
+            kazakh_ner = self._load_kazakh_ner(kazakh_ner_factory)
+
+        self.engine = AnalyzerEngine(
+            registry=build_registry(
+                self.settings, spacy_languages=spacy_languages, kazakh_ner=kazakh_ner
+            ),
+            nlp_engine=self.nlp_engine,
+            supported_languages=[lang.value for lang in DETECTION_LANGUAGES],
+            default_score_threshold=self.settings.score_threshold,
+        )
+
+    def _load_kazakh_ner(self, factory: KazakhNerFactory | None) -> EntityRecognizer | None:
+        try:
+            if factory is None:
+                raise ModelNotInstalledError("no Kazakh NER model configured")
+            recognizer = factory()
+        except (ModelNotInstalledError, ModelIntegrityError) as error:
+            if not self.settings.allow_degraded:
+                raise
+            self.warnings.append(
+                ProcessingWarning(
+                    code="kk_ner_unavailable",
+                    message="Kazakh name recognition is unavailable "
+                    f"({type(error).__name__}); Kazakh text is checked for "
+                    "identifiers and initials-style names only.",
+                )
+            )
+            return None
+        versions = getattr(recognizer, "versions", None)
+        if callable(versions):
+            self.models.update(versions())
+        return recognizer
+
+    def analyze(self, document: DocumentIR) -> AnalysisResult:
+        entities: list[DetectedEntity] = []
+        runs: dict[str, list[LanguageRun]] = {}
+        entity_types = sorted(self.settings.entities)
+        for block in document.blocks:
+            runs[block.id] = language_runs(block.text, self.detector)
+            for run in runs[block.id]:
+                text = block.text[run.start : run.end]
+                results = self.engine.analyze(
+                    text=text,
+                    language=run.language.value,
+                    entities=entity_types,
+                    score_threshold=self.settings.score_threshold,
+                )
+                entities.extend(
+                    to_entity(
+                        r, document=document, block=block, offset=run.start, language=run.language
+                    )
+                    for r in results
+                )
+
+        with sensitive_values(e.original_text for e in entities):
+            entities = resolve_conflicts(entities, document)
+            if self.settings.propagate:
+                entities = propagate(entities, document, _language_at(runs))
+                entities = resolve_conflicts(entities, document)
+            order = {block.id: index for index, block in enumerate(document.blocks)}
+            entities.sort(key=lambda e: (order[e.block_id], e.start))
+            warnings = [*self.warnings, *assign_placeholders(entities, document)]
+            logger.info(
+                "analysis done: %d entities in %d blocks", len(entities), len(document.blocks)
+            )
+
+        return AnalysisResult(
+            document_id=document.id,
+            content_sha256=document.content_sha256,
+            engine_version=__version__,
+            nlp_models=dict(self.models),
+            entities=entities,
+            warnings=warnings,
+        )
+
+
+def _language_at(runs: dict[str, list[LanguageRun]]) -> Callable[[str, int], Language]:
+    def language_at(block_id: str, offset: int) -> Language:
+        for run in runs[block_id]:
+            if run.start <= offset < run.end:
+                return run.language
+        return runs[block_id][-1].language
+
+    return language_at

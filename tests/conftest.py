@@ -3,3 +3,54 @@
 Networking is disabled for the whole suite through pytest-socket (see pyproject.toml):
 any test, or library code it calls, that tries to open an internet socket fails.
 """
+
+from typing import Any
+
+import pytest
+from presidio_analyzer import LocalRecognizer, RecognizerResult
+
+from engine.config import EngineSettings
+from engine.core.detection.analyzer import Analyzer
+from engine.core.detection.models import DetectionMethod
+from engine.recognizers.base import DETECTION_METHOD_KEY
+
+
+class FakeKazakhNer(LocalRecognizer):
+    """Stands in for XLM-R in tests that must not depend on the 600 MB model."""
+
+    NAMES = ("Нұрлан Әбдіқадыров", "Айгүл Серікқызы")
+
+    def __init__(self) -> None:
+        super().__init__(supported_entities=["PERSON"], supported_language="kk", name="xlmr:fake")
+
+    def load(self) -> None:
+        pass
+
+    def versions(self) -> dict[str, str]:
+        return {"kk": "fake"}
+
+    def analyze(self, text: str, entities: Any, nlp_artifacts: Any = None) -> list[Any]:
+        results = []
+        for name in self.NAMES:
+            start = text.find(name)
+            if start >= 0:
+                results.append(
+                    RecognizerResult(
+                        "PERSON",
+                        start,
+                        start + len(name),
+                        0.9,
+                        recognition_metadata={
+                            RecognizerResult.RECOGNIZER_NAME_KEY: self.name,
+                            RecognizerResult.IS_SCORE_ENHANCED_BY_CONTEXT_KEY: True,
+                            DETECTION_METHOD_KEY: DetectionMethod.NER.value,
+                        },
+                    )
+                )
+        return results
+
+
+@pytest.fixture(scope="session")
+def analyzer() -> Analyzer:
+    """Analyzer with the real spaCy pipelines and a fake Kazakh NER."""
+    return Analyzer(EngineSettings(), kazakh_ner_factory=FakeKazakhNer)

@@ -9,6 +9,17 @@ dependencies = [
     "phonenumbers>=9.0.28,<10",
     "pydantic>=2.12,<3",
     "regex>=2024.11",
+    "spacy>=3.8,<3.9",
+    # spaCy pipelines, installed from pinned wheel URLs (see [tool.uv.sources]).
+    # md for now (slow network); lg can be swapped in later, see engine/models/registry.py.
+    # The lemmatizer is not loaded, so pymorphy3 is not needed.
+    "en-core-web-md",
+    "ru-core-news-md",
+    # Kazakh NER (XLM-RoBERTa fine-tuned on KazNERD), exported to ONNX.
+    "onnxruntime>=1.20",
+    "tokenizers>=0.20",
+    "numpy>=1.26",
+    "typer>=0.15",
 ]
 
 [dependency-groups]
@@ -21,6 +32,19 @@ dev = [
     "mypy>=1.13",
     "types-regex",
 ]
+# One-off export of the Kazakh NER model to ONNX. Not installed by default:
+#   uv sync --group export
+export = [
+    "torch>=2.5",
+    "transformers>=4.51,<5.17",
+    "onnx>=1.17",
+    "safetensors>=0.4",
+    "huggingface-hub>=0.26",
+]
+
+[tool.uv.sources]
+en-core-web-md = { url = "https://github.com/explosion/spacy-models/releases/download/en_core_web_md-3.8.0/en_core_web_md-3.8.0-py3-none-any.whl" }
+ru-core-news-md = { url = "https://github.com/explosion/spacy-models/releases/download/ru_core_news_md-3.8.0/ru_core_news_md-3.8.0-py3-none-any.whl" }
 
 [build-system]
 requires = ["hatchling"]
@@ -56,5 +80,5 @@ packages = ["engine"]
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-module = ["presidio_analyzer.*", "phonenumbers.*"]
+module = ["presidio_analyzer.*", "phonenumbers.*", "onnxruntime.*"]
 ignore_missing_imports = true

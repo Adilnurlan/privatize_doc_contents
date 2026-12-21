@@ -1,0 +1,175 @@
+"""Language detection and language-homogeneous segmentation.
+
+Documents mix English, Russian and Kazakh, sometimes inside one paragraph. NER models are
+language specific, so each block is split into sentences, every sentence gets a language,
+and consecutive sentences with the same language are merged into a *run*. NER runs once
+per run, with that run's model.
+
+Detection is a deterministic script heuristic (no model, no network):
+
+* Latin letters clearly dominate (more than twice the Cyrillic letters) -> English.
+  Kazakhstani documents are full of Latin brand names and codes inside Russian or
+  Kazakh sentences ("Банк: АО «Kaspi Bank», БИК CASPKZKA"); those stay Cyrillic;
+* Cyrillic: Kazakh if enough *lower-case* words are Kazakh-marked (contain one of
+  ә ғ қ ң ө ұ ү һ і, or are a Kazakh function word such as ``деп``, ``мен``); otherwise
+  Russian. Capitalised words are left out on purpose: they are mostly names, and a
+  Kazakh name in a Russian sentence must not make the sentence Kazakh.
+
+Known limitation: Kazakh written in the Latin alphabet is detected as English.
+
+The thresholds are first estimates, to be tuned on the benchmark corpus.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Protocol
+
+import regex
+
+from engine.core.document_ir.models import Language
+
+__all__ = [
+    "KAZAKH_LETTERS",
+    "LanguageDetector",
+    "LanguageRun",
+    "ScriptLanguageDetector",
+    "language_runs",
+    "split_sentences",
+]
+
+KAZAKH_LETTERS = frozenset("әғқңөұүһіӘҒҚҢӨҰҮҺІ")
+
+# Latin letters must outnumber Cyrillic ones by this factor for text to count as English.
+ENGLISH_DOMINANCE = 2.0
+# Share of Kazakh-marked words among lower-case Cyrillic words above which text is Kazakh.
+KAZAKH_WORD_RATIO = 0.2
+# Used only when there are no lower-case words (all caps, a list of names).
+KAZAKH_LETTER_RATIO = 0.03
+# Frequent Kazakh words without Kazakh-specific letters and not used in Russian.
+KAZAKH_FUNCTION_WORDS = frozenset({"деп", "мен", "бен", "пен", "осы", "бойынша", "туралы"})
+_CYRILLIC_WORD = regex.compile(r"[\u0400-\u04ff]+")
+# A sentence this short cannot be classified reliably; it joins its neighbour's run.
+MIN_LETTERS = 12
+
+
+class LanguageDetector(Protocol):
+    def detect(self, text: str) -> Language: ...
+
+
+class ScriptLanguageDetector:
+    def detect(self, text: str) -> Language:
+        latin = cyrillic = kazakh = 0
+        for char in text:
+            if not char.isalpha():
+                continue
+            if char in KAZAKH_LETTERS:
+                kazakh += 1
+                cyrillic += 1
+            elif "\u0400" <= char <= "\u04ff":
+                cyrillic += 1
+            elif char.isascii() or "\u00c0" <= char <= "\u024f":
+                latin += 1
+        if latin == cyrillic == 0:
+            return Language.UNKNOWN
+        if latin > ENGLISH_DOMINANCE * cyrillic:
+            return Language.EN
+        lower_words = [w for w in _CYRILLIC_WORD.findall(text) if w[0].islower()]
+        if lower_words:
+            marked = sum(
+                1
+                for w in lower_words
+                if KAZAKH_LETTERS.intersection(w) or w in KAZAKH_FUNCTION_WORDS
+            )
+            return Language.KK if marked / len(lower_words) >= KAZAKH_WORD_RATIO else Language.RU
+        if kazakh >= 2 and kazakh / cyrillic >= KAZAKH_LETTER_RATIO:
+            return Language.KK
+        return Language.RU
+
+
+# Sentence end: . ! ? … followed by whitespace and an upper-case letter or a quote/bracket.
+# Not after a single letter ("И. Иванов", "J. Smith") or a common abbreviation.
+_ABBREVIATIONS = (
+    "г",
+    "гг",
+    "ул",
+    "д",
+    "кв",
+    "им",
+    "т",
+    "тел",
+    "см",
+    "стр",
+    "пр",
+    "обл",
+    "р",
+    "mr",
+    "mrs",
+    "ms",
+    "dr",
+    "prof",
+    "st",
+    "no",
+    "tel",
+    "vs",
+    "etc",
+)
+_SENTENCE_END = regex.compile(
+    r"(?<!(?:^|[\s(«\"'])\p{L})"  # not right after a single letter (initial)
+    r"(?<!(?:^|[\s(«\"'])(?:" + "|".join(_ABBREVIATIONS) + r"))"
+    r"[.!?…]+[»\"')\]]*"
+    r"(?=\s+[\p{Lu}«\"'(\[])",
+    regex.IGNORECASE | regex.VERSION1,
+)
+
+
+def split_sentences(text: str) -> list[tuple[int, int]]:
+    """Conservative sentence spans ``(start, end)`` covering ``text`` without gaps."""
+    spans: list[tuple[int, int]] = []
+    start = 0
+    for match in _SENTENCE_END.finditer(text):
+        spans.append((start, match.end()))
+        start = match.end()
+    spans.append((start, len(text)))
+    return [(s, e) for s, e in spans if text[s:e].strip()] or [(0, len(text))]
+
+
+@dataclass(frozen=True, slots=True)
+class LanguageRun:
+    start: int
+    end: int
+    language: Language
+
+
+def language_runs(
+    text: str, detector: LanguageDetector | None = None, default: Language = Language.RU
+) -> list[LanguageRun]:
+    """Split ``text`` into consecutive runs of one language each, covering all of it."""
+    detector = detector or ScriptLanguageDetector()
+    labelled: list[tuple[int, int, Language | None]] = []
+    for start, end in split_sentences(text):
+        chunk = text[start:end]
+        letters = sum(c.isalpha() for c in chunk)
+        language = detector.detect(chunk) if letters >= MIN_LETTERS else None
+        labelled.append((start, end, language))
+
+    known = [lang for _, _, lang in labelled if lang not in (None, Language.UNKNOWN)]
+    if not known:
+        whole = detector.detect(text)
+        return [LanguageRun(0, len(text), whole if whole is not Language.UNKNOWN else default)]
+
+    # Short or unknown sentences take the language of the previous sentence; at the start
+    # of the block, the language of the first classified sentence.
+    runs: list[LanguageRun] = []
+    current = known[0]
+    for start, _end, language in labelled:
+        if language not in (None, Language.UNKNOWN):
+            current = language
+        if runs and runs[-1].language is current:
+            continue
+        if runs:
+            runs[-1] = LanguageRun(runs[-1].start, start, runs[-1].language)
+        runs.append(LanguageRun(start, len(text), current))
+    # Runs cover the whole text, including leading whitespace.
+    runs[0] = LanguageRun(0, runs[0].end, runs[0].language)
+    return runs

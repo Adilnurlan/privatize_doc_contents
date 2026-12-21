@@ -1,0 +1,115 @@
+from engine.core.detection.conflicts import resolve_conflicts
+from engine.core.detection.models import DetectedEntity, DetectionMethod
+from engine.core.document_ir.models import Language
+from engine.core.document_ir.text_builder import build_text_document
+
+TEXT = "Иванов Иван Иванович, ivan.petrov@mail.kz, ИИН 900101300126"
+DOC = build_text_document(TEXT)
+
+
+def entity(
+    value: str,
+    entity_type: str,
+    method: DetectionMethod,
+    score: float = 0.8,
+    occurrence: int = 0,
+) -> DetectedEntity:
+    start = -1
+    for _ in range(occurrence + 1):
+        start = TEXT.index(value, start + 1)
+    return DetectedEntity(
+        entity_type=entity_type,
+        original_text=value,
+        block_id="b1",
+        start=start,
+        end=start + len(value),
+        score=score,
+        language=Language.RU,
+        location=DOC.location("b1", start),
+        detection_method=method,
+        recognizer=f"{method.value}-rec",
+    )
+
+
+def spans(entities: list[DetectedEntity]) -> list[tuple[str, str, bool]]:
+    return sorted((e.entity_type, e.original_text, e.conflict) for e in entities)
+
+
+def test_same_type_overlaps_are_merged_into_union() -> None:
+    resolved = resolve_conflicts(
+        [
+            entity("Иванов Иван", "PERSON", DetectionMethod.NER, 0.85),
+            entity("Иван Иванович", "PERSON", DetectionMethod.PATTERN, 0.6),
+        ],
+        DOC,
+    )
+    assert spans(resolved) == [("PERSON", "Иванов Иван Иванович", False)]
+    (merged,) = resolved
+    assert merged.score == 0.85
+    assert merged.detection_method is DetectionMethod.PATTERN
+    assert merged.recognizer == "ner-rec+pattern-rec"
+    assert merged.location.column == 1
+
+
+def test_adjacent_person_spans_are_joined() -> None:
+    resolved = resolve_conflicts(
+        [
+            entity("Иванов", "PERSON", DetectionMethod.NER),
+            entity("Иван Иванович", "PERSON", DetectionMethod.NER),
+        ],
+        DOC,
+    )
+    assert spans(resolved) == [("PERSON", "Иванов Иван Иванович", False)]
+
+
+def test_adjacent_entities_of_other_types_are_not_joined() -> None:
+    entities = [
+        entity("Иванов", "PERSON", DetectionMethod.NER),
+        entity("Иван", "ORG", DetectionMethod.NER, occurrence=1),
+    ]
+    assert len(resolve_conflicts(entities, DOC)) == 2
+
+
+def test_validated_pattern_wins_over_contained_ner() -> None:
+    resolved = resolve_conflicts(
+        [
+            entity("ivan.petrov@mail.kz", "EMAIL_ADDRESS", DetectionMethod.PATTERN_VALIDATED, 1.0),
+            entity("ivan.petrov", "PERSON", DetectionMethod.NER, 0.85),
+        ],
+        DOC,
+    )
+    assert spans(resolved) == [("EMAIL_ADDRESS", "ivan.petrov@mail.kz", False)]
+
+
+def test_partial_overlap_of_different_types_is_flagged() -> None:
+    resolved = resolve_conflicts(
+        [
+            entity("ИИН 9001", "INTERNAL_ID", DetectionMethod.PATTERN, 0.5),
+            entity("900101300126", "KZ_IIN", DetectionMethod.PATTERN_VALIDATED, 1.0),
+        ],
+        DOC,
+    )
+    assert spans(resolved) == [
+        ("INTERNAL_ID", "ИИН 9001", True),
+        ("KZ_IIN", "900101300126", True),
+    ]
+
+
+def test_higher_priority_inside_lower_priority_is_flagged_not_dropped() -> None:
+    resolved = resolve_conflicts(
+        [
+            entity("ivan.petrov@mail.kz, ИИН", "ORG", DetectionMethod.NER, 0.9),
+            entity("ivan.petrov@mail.kz", "EMAIL_ADDRESS", DetectionMethod.PATTERN_VALIDATED, 1.0),
+        ],
+        DOC,
+    )
+    assert {e.conflict for e in resolved} == {True}
+    assert len(resolved) == 2
+
+
+def test_non_overlapping_entities_untouched() -> None:
+    entities = [
+        entity("Иванов", "PERSON", DetectionMethod.NER),
+        entity("900101300126", "KZ_IIN", DetectionMethod.PATTERN_VALIDATED),
+    ]
+    assert spans(resolve_conflicts(entities, DOC)) == spans(entities)

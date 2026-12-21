@@ -1,0 +1,46 @@
+"""Assemble the Presidio recognizer registry for the configured languages.
+
+Only the engine's own recognizers are registered: Presidio's predefined ones are never
+loaded (some of them reach the network, and their coverage is not what we test).
+"""
+
+from __future__ import annotations
+
+from presidio_analyzer import EntityRecognizer, RecognizerRegistry
+
+from engine.config import DETECTION_LANGUAGES, EngineSettings
+from engine.core.document_ir.models import Language
+from engine.recognizers.common.email import EmailRecognizer
+from engine.recognizers.common.ip_address import IpRecognizer
+from engine.recognizers.common.phone import PhoneRecognizer
+from engine.recognizers.kazakh.iin import KzIinRecognizer
+from engine.recognizers.ner.spacy_ner import SpacyNerRecognizer
+from engine.recognizers.russian.name_initials import NameInitialsRecognizer
+
+__all__ = ["build_registry"]
+
+
+def build_registry(
+    settings: EngineSettings,
+    *,
+    spacy_languages: frozenset[Language],
+    kazakh_ner: EntityRecognizer | None,
+) -> RecognizerRegistry:
+    registry = RecognizerRegistry(supported_languages=[lang.value for lang in DETECTION_LANGUAGES])
+    for language in DETECTION_LANGUAGES:
+        code = language.value
+        recognizers: list[EntityRecognizer] = [
+            KzIinRecognizer(code),
+            EmailRecognizer(code),
+            PhoneRecognizer(code, regions=settings.phone_regions),
+            IpRecognizer(code),
+        ]
+        if language in (Language.RU, Language.KK):
+            recognizers.append(NameInitialsRecognizer(code))
+        if language in spacy_languages:
+            recognizers.append(SpacyNerRecognizer(code, settings.spacy_models[language]))
+        if language is Language.KK and kazakh_ner is not None:
+            recognizers.append(kazakh_ner)
+        for recognizer in recognizers:
+            registry.add_recognizer(recognizer)
+    return registry
