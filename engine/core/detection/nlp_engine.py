@@ -45,7 +45,7 @@ class LocalSpacyNlpEngine(SpacyNlpEngine):
             ],
             ner_model_configuration=NerModelConfiguration(
                 model_to_presidio_entity_mapping=labels,
-                # Labels we do not map yet (ORG, LOC, DATE, ...) are dropped for now.
+                # Filled in load() with every label of the pipelines that is not mapped.
                 labels_to_ignore=[],
             ),
         )
@@ -61,8 +61,20 @@ class LocalSpacyNlpEngine(SpacyNlpEngine):
                     f"spaCy pipeline {package!r} is not installed. Install the project "
                     f"dependencies (uv sync); the engine never downloads models itself."
                 )
-            nlp[language.value] = spacy.load(package, exclude=list(_EXCLUDE))
+            pipeline = spacy.load(package, exclude=list(_EXCLUDE))
+            nlp[language.value] = pipeline
+            self._ignore_unmapped_labels(pipeline)
         self.nlp = nlp  # type: ignore[assignment]  # Presidio annotates it as None
+
+    def _ignore_unmapped_labels(self, pipeline: spacy.language.Language) -> None:
+        """Drop NER labels the engine does not map yet (ORG, LOC, DATE, ...) silently."""
+        if "ner" not in pipeline.pipe_names:
+            return
+        config = self.ner_model_configuration
+        mapped = set(config.model_to_presidio_entity_mapping or {})
+        ignored = set(config.labels_to_ignore or [])
+        labels = set(pipeline.get_pipe("ner").labels)  # type: ignore[attr-defined]
+        config.labels_to_ignore = sorted(ignored | (labels - mapped))
 
     def versions(self) -> dict[str, str]:
         result: dict[str, str] = {}

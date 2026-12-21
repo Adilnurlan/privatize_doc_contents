@@ -26,7 +26,12 @@ from engine.core.detection.entity_types import EMAIL_ADDRESS, IP_ADDRESS, KZ_IIN
 from engine.core.detection.models import DetectedEntity, ProcessingWarning
 from engine.core.document_ir.models import DocumentIR
 
-__all__ = ["assign_placeholders", "normalization_key", "placeholder"]
+__all__ = [
+    "assign_placeholders",
+    "fill_missing_placeholders",
+    "normalization_key",
+    "placeholder",
+]
 
 _PLACEHOLDER = re.compile(r"\[([A-Z][A-Z0-9_]*)_(\d{3,})\]")
 
@@ -92,3 +97,34 @@ def assign_placeholders(
             assigned[key] = placeholder(entity.entity_type, number)
         entity.suggested_replacement = assigned[key]
     return warnings
+
+
+def fill_missing_placeholders(entities: Iterable[DetectedEntity], document: DocumentIR) -> None:
+    """Give a placeholder to entities that have none (added by hand during review).
+
+    A value already seen gets its existing placeholder; a new value gets the next free
+    number of its type. Placeholders already assigned are never renumbered, because the
+    reviewer has seen them.
+    """
+    entities = list(entities)
+    order = {block.id: index for index, block in enumerate(document.blocks)}
+    taken: dict[str, set[int]] = {}
+    for match in _PLACEHOLDER.finditer(document.text):
+        taken.setdefault(match.group(1), set()).add(int(match.group(2)))
+    known: dict[tuple[str, str], str] = {}
+    for entity in entities:
+        found = _PLACEHOLDER.fullmatch(entity.suggested_replacement)
+        if found:
+            taken.setdefault(found.group(1), set()).add(int(found.group(2)))
+            key = (entity.entity_type, normalization_key(entity.entity_type, entity.original_text))
+            known.setdefault(key, entity.suggested_replacement)
+    for entity in sorted(entities, key=lambda e: (order[e.block_id], e.start)):
+        if entity.suggested_replacement:
+            continue
+        key = (entity.entity_type, normalization_key(entity.entity_type, entity.original_text))
+        if key not in known:
+            used = taken.setdefault(entity.entity_type, set())
+            number = max(used, default=0) + 1
+            used.add(number)
+            known[key] = placeholder(entity.entity_type, number)
+        entity.suggested_replacement = known[key]

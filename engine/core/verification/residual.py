@@ -1,0 +1,109 @@
+"""Check the anonymized output before it is handed out.
+
+1. **Residuals.** No replaced value may still occur in the output: neither verbatim
+   (case-insensitive, at word boundaries) nor, for phone numbers and IINs, as the same
+   digit sequence written differently. Values the reviewer explicitly rejected somewhere
+   in the document are allowed to remain; they are counted separately.
+2. **Fresh scan.** The deterministic recognizers for the selected entity types run again on
+   the output. Identifiers they find that the reviewer did not reject were never reviewed.
+
+Verification fails on any residual and on any unreviewed identifier: the output is not
+written. The report contains counts only, never values.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Iterable, Sequence
+
+import regex
+
+from engine.core.anonymization.models import VerificationReport
+from engine.core.anonymization.placeholders import normalization_key
+from engine.core.detection.entity_types import KZ_IIN, PERSON, PHONE_NUMBER
+from engine.core.detection.models import DetectedEntity
+from engine.recognizers.base import DeterministicRecognizer
+from engine.recognizers.common.email import EmailRecognizer
+from engine.recognizers.common.ip_address import IpRecognizer
+from engine.recognizers.common.phone import PhoneRecognizer
+from engine.recognizers.kazakh.iin import KzIinRecognizer
+
+__all__ = ["default_scanners", "verify_output"]
+
+_DIGIT_RUN = regex.compile(r"\+?\d[\d\s().\-]{5,}\d")
+_DIGIT_TYPES = {PHONE_NUMBER, KZ_IIN}
+
+
+def default_scanners(
+    entity_types: Iterable[str], phone_regions: Sequence[str] | None = None
+) -> list[DeterministicRecognizer]:
+    wanted = set(entity_types)
+    phone = PhoneRecognizer("ru", regions=phone_regions) if phone_regions else PhoneRecognizer("ru")
+    scanners: list[DeterministicRecognizer] = [
+        KzIinRecognizer("ru"),
+        EmailRecognizer("ru"),
+        phone,
+        IpRecognizer("ru"),
+    ]
+    return [s for s in scanners if s.ENTITY in wanted]
+
+
+def _occurs(value: str, text: str, entity_type: str) -> bool:
+    # Names are matched case-sensitively: the approved surname "Ли" must not match the
+    # Russian particle "ли". Everything else (e-mail, codes) case-insensitively.
+    flags = 0 if entity_type == PERSON else regex.IGNORECASE
+    pattern = regex.compile(rf"(?<!\w){regex.escape(value.strip())}(?!\w)", flags)
+    return pattern.search(text) is not None
+
+
+def _digit_keys(text: str, entity_type: str) -> set[str]:
+    return {normalization_key(entity_type, m.group()) for m in _DIGIT_RUN.finditer(text)}
+
+
+def verify_output(
+    output: str,
+    replaced: Sequence[DetectedEntity],
+    rejected: Sequence[DetectedEntity],
+    scanners: Iterable[DeterministicRecognizer],
+) -> VerificationReport:
+    rejected_keys = {
+        (e.entity_type, normalization_key(e.entity_type, e.original_text)) for e in rejected
+    }
+    rejected_texts = {e.original_text.casefold() for e in rejected}
+
+    residual: Counter[str] = Counter()
+    kept = 0
+    digit_keys: dict[str, set[str]] = {}
+    seen: set[tuple[str, str]] = set()
+    for entity in replaced:
+        key = (entity.entity_type, normalization_key(entity.entity_type, entity.original_text))
+        if key in seen:
+            continue
+        seen.add(key)
+        found = _occurs(entity.original_text, output, entity.entity_type)
+        if not found and entity.entity_type in _DIGIT_TYPES:
+            keys = digit_keys.setdefault(
+                entity.entity_type, _digit_keys(output, entity.entity_type)
+            )
+            found = key[1] in keys
+        if not found:
+            continue
+        if key in rejected_keys or entity.original_text.casefold() in rejected_texts:
+            kept += 1
+        else:
+            residual[entity.entity_type] += 1
+
+    unreviewed: Counter[str] = Counter()
+    for scanner in scanners:
+        for result in scanner.analyze(output, None):
+            value = output[result.start : result.end]
+            key = (result.entity_type, normalization_key(result.entity_type, value))
+            if key not in rejected_keys:
+                unreviewed[result.entity_type] += 1
+
+    return VerificationReport(
+        passed=not residual and not unreviewed,
+        residual_by_type=dict(residual),
+        kept_by_reviewer=kept,
+        unreviewed_by_type=dict(unreviewed),
+    )

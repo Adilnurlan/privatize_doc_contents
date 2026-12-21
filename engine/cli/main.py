@@ -1,0 +1,386 @@
+"""Command-line interface.
+
+    privacy-engine doctor
+    privacy-engine analyze  input.txt [-o input.analysis.json]
+    privacy-engine review   input.analysis.json --input input.txt
+    privacy-engine anonymize input.txt --analysis input.analysis.json [-o out.txt]
+    privacy-engine process  input.txt [-o out.txt]          # analyze + anonymize, no review
+
+Network access is blocked for the whole process before anything else runs.
+
+Exit codes: 0 ok, 1 error, 2 export verification failed (nothing written),
+3 detections still pending review (with --pending fail), 4 a required model is missing.
+"""
+
+from __future__ import annotations
+
+import logging
+import sys
+from collections import Counter
+from pathlib import Path
+from typing import TYPE_CHECKING, Annotated
+
+import typer
+
+from engine import __version__
+from engine.offline import block_network
+
+if TYPE_CHECKING:
+    # Heavy imports stay lazy so that `--help` and `doctor` start instantly.
+    from engine.config import EngineSettings
+    from engine.core.anonymization.models import AnonymizationReport
+    from engine.core.detection.analyzer import Analyzer
+    from engine.core.detection.models import AnalysisResult, ProcessingWarning
+    from engine.core.document_ir.models import DocumentIR
+
+app = typer.Typer(
+    add_completion=False,
+    no_args_is_help=True,
+    help="Local-first detection and removal of personal data in documents. Fully offline.",
+)
+
+EXIT_ERROR = 1
+EXIT_VERIFICATION_FAILED = 2
+EXIT_PENDING = 3
+EXIT_MODEL_MISSING = 4
+
+
+def _err(message: str) -> None:
+    typer.echo(message, err=True)
+
+
+@app.callback()
+def _main(
+    verbose: Annotated[
+        bool, typer.Option("--verbose", "-v", help="Log progress (never values).")
+    ] = False,
+) -> None:
+    block_network()
+    from engine.safe_logging import configure_logging
+
+    configure_logging(logging.INFO if verbose else logging.WARNING)
+
+
+def _settings(
+    entities: str | None, threshold: float | None, allow_degraded: bool
+) -> EngineSettings:
+    from engine.config import EngineSettings
+    from engine.core.detection.entity_types import BUILTIN_ENTITY_TYPES
+
+    values: dict[str, object] = {"allow_degraded": allow_degraded}
+    if entities:
+        chosen = frozenset(e.strip().upper() for e in entities.split(",") if e.strip())
+        unknown = chosen - BUILTIN_ENTITY_TYPES
+        if unknown:
+            raise typer.BadParameter(f"unknown entity type(s): {', '.join(sorted(unknown))}")
+        values["entities"] = chosen
+    if threshold is not None:
+        values["score_threshold"] = threshold
+    return EngineSettings.model_validate(values)
+
+
+def _analyzer(settings: EngineSettings) -> Analyzer:
+    from engine.core.detection.analyzer import Analyzer
+    from engine.models.registry import ModelIntegrityError, ModelNotInstalledError
+
+    try:
+        return Analyzer(settings)
+    except (ModelNotInstalledError, ModelIntegrityError) as error:
+        _err(f"error: {error}")
+        _err(
+            "Run `privacy-engine doctor` for details, or pass --allow-degraded to continue "
+            "without the missing model (a warning is recorded)."
+        )
+        raise typer.Exit(EXIT_MODEL_MISSING) from None
+
+
+def _read(path: Path) -> tuple[DocumentIR, list[ProcessingWarning]]:
+    from engine.core.pipeline.text_pipeline import UnsupportedEncodingError, read_text_document
+
+    try:
+        return read_text_document(path)
+    except (OSError, UnsupportedEncodingError, ValueError) as error:
+        _err(f"error: cannot read {path.name}: {error}")
+        raise typer.Exit(EXIT_ERROR) from None
+
+
+def _print_summary(analysis: AnalysisResult) -> None:
+    by_type = Counter(e.entity_type for e in analysis.entities)
+    by_status = Counter(e.status.value for e in analysis.entities)
+    _err(
+        f"detections: {len(analysis.entities)}  "
+        + "  ".join(f"{t}={n}" for t, n in sorted(by_type.items()))
+    )
+    _err("review: " + "  ".join(f"{s}={n}" for s, n in sorted(by_status.items())))
+    conflicts = sum(e.conflict for e in analysis.entities)
+    if conflicts:
+        _err(f"overlapping detections to check: {conflicts}")
+    for warning in analysis.warnings:
+        _err(f"WARNING [{warning.code}]: {warning.message}")
+
+
+def _print_report(report: AnonymizationReport) -> None:
+    _err(
+        f"mode: {report.mode.value}, replaced: {sum(report.replaced_by_type.values())} "
+        f"({', '.join(f'{t}={n}' for t, n in sorted(report.replaced_by_type.items()))})"
+    )
+    _err(
+        f"approved: {report.approved}, pending redacted: {report.pending_redacted}, "
+        f"rejected (kept): {report.rejected}"
+    )
+    v = report.verification
+    if v.passed:
+        _err("verification: passed (no replaced value remains; no unreviewed identifiers)")
+    else:
+        _err("verification: FAILED")
+        if v.residual_by_type:
+            _err(f"  replaced values still present: {v.residual_by_type}")
+        if v.unreviewed_by_type:
+            _err(f"  identifiers nobody reviewed: {v.unreviewed_by_type}")
+    for warning in report.warnings:
+        _err(f"WARNING [{warning.code}]: {warning.message}")
+    _err("Automatic detection is never complete: check the output before sharing it.")
+
+
+@app.command()
+def doctor() -> None:
+    """Check that every model is installed locally and the engine can run offline."""
+    import platform
+
+    from engine.models.registry import (
+        KAZAKH_NER,
+        SPACY_MODELS,
+        ModelIntegrityError,
+        ModelNotInstalledError,
+        models_dir,
+        spacy_model_version,
+        verify_model_dir,
+    )
+    from engine.offline import is_network_blocked
+
+    ok = True
+    typer.echo(f"privacy-engine {__version__}, Python {platform.python_version()}")
+    typer.echo(f"network blocked in this process: {'yes' if is_network_blocked() else 'NO'}")
+    for language, spec in SPACY_MODELS.items():
+        version = spacy_model_version(spec.package)
+        ok &= version is not None
+        state = version or "MISSING (uv sync)"
+        typer.echo(f"spaCy {language.value}: {spec.package} {state}")
+    path = models_dir() / KAZAKH_NER.directory
+    try:
+        manifest = verify_model_dir(path)
+        typer.echo(
+            f"Kazakh NER: {KAZAKH_NER.source_repo}@{str(manifest.get('revision'))[:12]} "
+            f"(verified, {KAZAKH_NER.license})"
+        )
+    except ModelNotInstalledError:
+        ok = False
+        typer.echo(f"Kazakh NER: MISSING in {path} (scripts/export_kazakh_ner.py)")
+    except ModelIntegrityError as error:
+        ok = False
+        typer.echo(f"Kazakh NER: CORRUPTED: {error}")
+    typer.echo(f"model store: {models_dir()}")
+    if not ok:
+        raise typer.Exit(EXIT_MODEL_MISSING)
+    typer.echo("ok")
+
+
+@app.command()
+def analyze(
+    input: Annotated[
+        Path, typer.Argument(exists=True, dir_okay=False, help="UTF-8 or cp1251 text")
+    ],
+    output: Annotated[Path | None, typer.Option("-o", "--output", help="Analysis file")] = None,
+    entities: Annotated[str | None, typer.Option(help="Comma-separated entity types")] = None,
+    threshold: Annotated[float | None, typer.Option(min=0.0, max=1.0)] = None,
+    allow_degraded: Annotated[bool, typer.Option(help="Continue if a model is missing")] = False,
+    force: Annotated[bool, typer.Option(help="Overwrite the analysis file")] = False,
+) -> None:
+    """Detect sensitive data. Writes an analysis file for review (owner-readable only)."""
+    from engine.core.pipeline.text_pipeline import write_private
+
+    document, read_warnings = _read(input)
+    analysis = _analyzer(_settings(entities, threshold, allow_degraded)).analyze(document)
+    analysis.warnings[:0] = read_warnings
+    target = output or input.with_name(input.name + ".analysis.json")
+    try:
+        write_private(target, analysis, overwrite=force)
+    except FileExistsError:
+        _err(f"error: {target} exists (use --force)")
+        raise typer.Exit(EXIT_ERROR) from None
+    _print_summary(analysis)
+    _err(f"analysis written to {target}")
+    _err("It contains the original values: keep it private and delete it when done.")
+
+
+@app.command()
+def review(
+    analysis_file: Annotated[Path, typer.Argument(exists=True, dir_okay=False)],
+    input: Annotated[Path, typer.Option("--input", "-i", exists=True, dir_okay=False)],
+    show_all: Annotated[bool, typer.Option("--all", help="Also revisit decided items")] = False,
+    add: Annotated[str | None, typer.Option(help="Mark every occurrence of this text")] = None,
+    add_type: Annotated[str, typer.Option("--type", help="Entity type for --add")] = "PERSON",
+    approve_type: Annotated[str | None, typer.Option(help="Approve all pending of a type")] = None,
+    reject_type: Annotated[str | None, typer.Option(help="Reject all pending of a type")] = None,
+) -> None:
+    """Approve, reject or edit detections, and add missed values. Shows original text."""
+    from engine.core.detection.models import ReviewStatus
+    from engine.core.pipeline.review import add_manual_entity, set_status, set_status_where
+    from engine.core.pipeline.text_pipeline import read_analysis, write_private
+
+    document, _ = _read(input)
+    analysis = read_analysis(analysis_file)
+    try:
+        analysis.check_against(document)
+    except ValueError as error:
+        _err(f"error: {error}")
+        raise typer.Exit(EXIT_ERROR) from None
+
+    def save() -> None:
+        write_private(analysis_file, analysis, overwrite=True)
+
+    if add or approve_type or reject_type:
+        if add:
+            count = add_manual_entity(document, analysis, add, add_type.strip().upper())
+            _err(f"added {count} occurrence(s) as {add_type.upper()}")
+        if approve_type:
+            n = set_status_where(analysis, ReviewStatus.APPROVED, entity_type=approve_type.upper())
+            _err(f"approved {n} {approve_type.upper()}")
+        if reject_type:
+            n = set_status_where(analysis, ReviewStatus.REJECTED, entity_type=reject_type.upper())
+            _err(f"rejected {n} {reject_type.upper()}")
+        save()
+        _print_summary(analysis)
+        return
+
+    items = [e for e in analysis.entities if show_all or e.status is ReviewStatus.PENDING]
+    if not items:
+        _err("nothing to review")
+        _print_summary(analysis)
+        return
+    for index, entity in enumerate(items, 1):
+        block = document.block(entity.block_id)
+        before = block.text[max(0, entity.start - 40) : entity.start].replace("\n", " ⏎ ")
+        after = block.text[entity.end : entity.end + 40].replace("\n", " ⏎ ")
+        typer.echo(
+            f"\n[{index}/{len(items)}] {entity.entity_type}  score {entity.score:.2f}  "
+            f"{entity.detection_method.value}  {entity.language.value}  "
+            f"line {entity.location.line}  {entity.status.value}  -> {entity.replacement}"
+            + ("  (overlaps another detection)" if entity.conflict else "")
+        )
+        marked = typer.style(f"[{entity.original_text}]", bold=True, fg="red")
+        typer.echo(f"  …{before}{marked}{after}…")
+        choice = typer.prompt(
+            "  [a]pprove [r]eject [e]dit replacement [s]kip [q]uit", default="a"
+        ).strip()
+        if choice == "q":
+            break
+        if choice == "a":
+            set_status(analysis, entity.id, ReviewStatus.APPROVED)
+        elif choice == "r":
+            set_status(analysis, entity.id, ReviewStatus.REJECTED)
+        elif choice == "e":
+            new = typer.prompt("  replacement", default=entity.replacement)
+            set_status(analysis, entity.id, ReviewStatus.APPROVED, replacement=new)
+        save()  # after every decision, so nothing is lost on Ctrl+C
+    save()
+    _print_summary(analysis)
+
+
+def _anonymize_and_write(
+    document: DocumentIR,
+    analysis: AnalysisResult,
+    output: Path,
+    mode: str,
+    pending: str,
+    force: bool,
+) -> None:
+    from engine.core.anonymization.anonymizer import anonymize as run
+    from engine.core.anonymization.models import (
+        AnonymizationMode,
+        PendingPolicy,
+        PendingReviewError,
+    )
+    from engine.core.pipeline.text_pipeline import write_text
+
+    try:
+        result = run(document, analysis, AnonymizationMode(mode), PendingPolicy(pending))
+    except PendingReviewError as error:
+        _err(f"error: {error}. Review them first, or use --pending redact.")
+        raise typer.Exit(EXIT_PENDING) from None
+    _print_report(result.report)
+    if not result.report.verification.passed:
+        _err("Output NOT written because verification failed.")
+        raise typer.Exit(EXIT_VERIFICATION_FAILED)
+    try:
+        write_text(output, result.text, overwrite=force)
+    except FileExistsError:
+        _err(f"error: {output} exists (use --force)")
+        raise typer.Exit(EXIT_ERROR) from None
+    _err(f"anonymized text written to {output}")
+
+
+ModeOption = Annotated[str, typer.Option(help="placeholder | blackout")]
+PendingOption = Annotated[str, typer.Option(help="redact (default) | fail")]
+
+
+@app.command()
+def anonymize(
+    input: Annotated[Path, typer.Argument(exists=True, dir_okay=False)],
+    analysis_file: Annotated[Path, typer.Option("--analysis", "-a", exists=True, dir_okay=False)],
+    output: Annotated[Path | None, typer.Option("-o", "--output")] = None,
+    mode: ModeOption = "placeholder",
+    pending: PendingOption = "redact",
+    force: Annotated[bool, typer.Option(help="Overwrite the output file")] = False,
+) -> None:
+    """Replace reviewed detections and verify the result before writing it."""
+    from engine.core.pipeline.text_pipeline import read_analysis
+
+    _check_choice(mode, ("placeholder", "blackout"), "--mode")
+    _check_choice(pending, ("redact", "fail"), "--pending")
+    document, _ = _read(input)
+    analysis = read_analysis(analysis_file)
+    try:
+        analysis.check_against(document)
+    except ValueError as error:
+        _err(f"error: {error}. Run analyze again.")
+        raise typer.Exit(EXIT_ERROR) from None
+    target = output or input.with_name(f"{input.stem}.anonymized{input.suffix or '.txt'}")
+    _anonymize_and_write(document, analysis, target, mode, pending, force)
+
+
+@app.command()
+def process(
+    input: Annotated[Path, typer.Argument(exists=True, dir_okay=False)],
+    output: Annotated[Path | None, typer.Option("-o", "--output")] = None,
+    mode: ModeOption = "placeholder",
+    entities: Annotated[str | None, typer.Option(help="Comma-separated entity types")] = None,
+    threshold: Annotated[float | None, typer.Option(min=0.0, max=1.0)] = None,
+    allow_degraded: Annotated[bool, typer.Option(help="Continue if a model is missing")] = False,
+    force: Annotated[bool, typer.Option(help="Overwrite the output file")] = False,
+) -> None:
+    """Analyze and anonymize in one step, WITHOUT human review: every detection is replaced."""
+    _check_choice(mode, ("placeholder", "blackout"), "--mode")
+    document, read_warnings = _read(input)
+    analysis = _analyzer(_settings(entities, threshold, allow_degraded)).analyze(document)
+    analysis.warnings[:0] = read_warnings
+    _err("No human review in this mode: all detections are replaced, misses are possible.")
+    target = output or input.with_name(f"{input.stem}.anonymized{input.suffix or '.txt'}")
+    _anonymize_and_write(document, analysis, target, mode, "redact", force)
+
+
+def _check_choice(value: str, choices: tuple[str, ...], name: str) -> None:
+    if value not in choices:
+        raise typer.BadParameter(f"{name} must be one of: {', '.join(choices)}")
+
+
+def main() -> None:
+    try:
+        app()
+    except KeyboardInterrupt:
+        _err("interrupted")
+        sys.exit(EXIT_ERROR)
+
+
+if __name__ == "__main__":
+    main()

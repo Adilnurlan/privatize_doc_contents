@@ -46,12 +46,19 @@ logger = logging.getLogger(__name__)
 KazakhNerFactory = Callable[[], EntityRecognizer]
 
 
-def _default_kazakh_ner() -> EntityRecognizer:
+def default_kazakh_ner_factory() -> EntityRecognizer:
     from engine.recognizers.kazakh.xlmr_ner import KazakhNerRecognizer
 
     recognizer = KazakhNerRecognizer()
     recognizer.versions()  # verifies the model files now rather than on first use
     return recognizer
+
+
+class _UseDefault:
+    pass
+
+
+_DEFAULT = _UseDefault()
 
 
 class Analyzer:
@@ -60,8 +67,9 @@ class Analyzer:
         settings: EngineSettings | None = None,
         *,
         language_detector: LanguageDetector | None = None,
-        kazakh_ner_factory: KazakhNerFactory | None = _default_kazakh_ner,
+        kazakh_ner_factory: KazakhNerFactory | _UseDefault | None = _DEFAULT,
     ) -> None:
+        """``kazakh_ner_factory=None`` means no Kazakh NER model is available."""
         self.settings = settings or EngineSettings()
         self.detector = language_detector or ScriptLanguageDetector()
         self.warnings: list[ProcessingWarning] = []
@@ -80,7 +88,12 @@ class Analyzer:
 
         kazakh_ner = None
         if Language.KK in self.settings.ner_languages:
-            kazakh_ner = self._load_kazakh_ner(kazakh_ner_factory)
+            factory = (
+                default_kazakh_ner_factory
+                if isinstance(kazakh_ner_factory, _UseDefault)
+                else kazakh_ner_factory
+            )
+            kazakh_ner = self._load_kazakh_ner(factory)
 
         self.engine = AnalyzerEngine(
             registry=build_registry(
@@ -151,6 +164,7 @@ class Analyzer:
             content_sha256=document.content_sha256,
             engine_version=__version__,
             nlp_models=dict(self.models),
+            entity_types=entity_types,
             entities=entities,
             warnings=warnings,
         )

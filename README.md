@@ -4,15 +4,59 @@ Local-first engine that detects and removes personal and confidential informatio
 from documents before they are shared with external AI services.
 
 All processing runs on the local machine. No document content, detection result
-or mapping is sent over the network.
+or mapping is sent over the network: the CLI blocks network access for its whole
+process before doing anything else.
 
-Status: Phase 1 (text engine) in progress. See `CLAUDE.md` for requirements and
-`docs/architecture/` for design decisions.
+Status: Phase 1 (plain-text engine). See `CLAUDE.md` for requirements.
+
+## What it detects (Phase 1)
+
+| Type | How |
+|---|---|
+| `KZ_IIN` | 12 digits, checksum + birth-date validation |
+| `PHONE_NUMBER` | `phonenumbers`, Kazakhstan / US / UK formats, any `+` international |
+| `EMAIL_ADDRESS` | structural validation, internationalized domains |
+| `IP_ADDRESS` | IPv4 / IPv6 via `ipaddress` |
+| `PERSON` | spaCy (English, Russian), XLM-RoBERTa KazNERD (Kazakh), names with initials |
+
+Languages: English, Russian, Kazakh, also mixed inside one document.
+
+## Install
+
+```bash
+uv sync                                   # dependencies and spaCy pipelines
+# Kazakh NER model, once (needs network, ~2.3 GB download):
+uv sync --group export
+uv run --no-sync python scripts/export_kazakh_ner.py
+uv sync                                   # drop the export-only packages again
+uv run privacy-engine doctor              # everything present and verified?
+```
+
+## Use
+
+```bash
+privacy-engine analyze contract.txt                 # -> contract.txt.analysis.json (0600)
+privacy-engine review contract.txt.analysis.json -i contract.txt   # approve / reject / edit
+privacy-engine review contract.txt.analysis.json -i contract.txt --add "Проект Сокол" --type PROJECT
+privacy-engine anonymize contract.txt -a contract.txt.analysis.json  # -> contract.anonymized.txt
+privacy-engine process contract.txt                 # analyze + anonymize, no review
+```
+
+* Detections nobody reviewed are replaced by default (`--pending redact`);
+  `--pending fail` refuses to anonymize until everything is reviewed.
+* `--mode placeholder` (default): `[PERSON_001]`, the same value always gets the
+  same placeholder. `--mode blackout`: fixed-width `█████`.
+* Before writing, the output is verified: no replaced value may remain, and a fresh
+  scan must find no unreviewed identifiers. If verification fails, nothing is written
+  (exit code 2).
+* The analysis file contains the original values. Keep it private, delete it when done.
+* Anonymization is irreversible in Phase 1: no mapping back to the originals is kept.
+
+Automatic detection is never complete. Always check the output before sharing it.
 
 ## Development
 
 ```bash
-uv sync                      # create .venv with pinned dependencies
 uv run pytest                # tests run with networking disabled
 uv run ruff check . && uv run mypy
 ```

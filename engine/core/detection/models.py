@@ -8,7 +8,7 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from engine.core.detection.entity_types import EntityType
+from engine.core.detection.entity_types import BUILTIN_ENTITY_TYPES, EntityType
 from engine.core.document_ir.models import DocumentIR, Language, SourceLocation
 
 __all__ = [
@@ -89,6 +89,8 @@ class AnalysisResult(BaseModel):
     content_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     engine_version: str
     nlp_models: dict[str, str] = Field(default_factory=dict)
+    # Entity types the analysis looked for; export verification re-scans for these.
+    entity_types: list[EntityType] = Field(default_factory=lambda: sorted(BUILTIN_ENTITY_TYPES))
     entities: list[DetectedEntity] = Field(default_factory=list)
     warnings: list[ProcessingWarning] = Field(default_factory=list)
 
