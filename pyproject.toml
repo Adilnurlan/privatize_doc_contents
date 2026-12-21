@@ -20,6 +20,8 @@ dependencies = [
     "tokenizers>=0.20",
     "numpy>=1.26",
     "typer>=0.15",
+    # Corpus files of the benchmark (engine.evaluation).
+    "pyyaml>=6",
 ]
 
 [project.scripts]
@@ -34,6 +36,7 @@ dev = [
     "ruff>=0.8",
     "mypy>=1.13",
     "types-regex",
+    "types-pyyaml",
 ]
 # One-off export of the Kazakh NER model to ONNX. Not installed by default:
 #   uv sync --group export

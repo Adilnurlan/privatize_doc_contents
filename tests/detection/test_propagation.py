@@ -56,3 +56,29 @@ def test_emails_are_case_insensitive() -> None:
 def test_short_values_are_not_propagated() -> None:
     entities = [source("Ай")]
     assert run(entities) == entities
+
+
+def test_name_parts_are_propagated_with_lower_score() -> None:
+    text = "Встреча: Айдар Сейтов и Роза.\n\nСейтов выступил. Айдар ушёл. Айдар Сейтов вернулся."
+    doc = build_text_document(text)
+    block = doc.blocks[0]
+    start = block.text.index("Айдар Сейтов")
+    name = DetectedEntity(
+        entity_type="PERSON",
+        original_text="Айдар Сейтов",
+        block_id=block.id,
+        start=start,
+        end=start + 12,
+        score=0.8,
+        language=Language.RU,
+        location=doc.location(block.id, start),
+        detection_method=DetectionMethod.NER,
+        recognizer="spacy:test",
+    )
+    result = propagate([name], doc, lambda _b, _o: Language.RU)
+    added = sorted((e.original_text, e.recognizer.split(":")[0], e.score) for e in result[1:])
+    assert added == [
+        ("Айдар", "propagated-part", 0.56),
+        ("Айдар Сейтов", "propagated", 0.76),
+        ("Сейтов", "propagated-part", 0.56),
+    ]

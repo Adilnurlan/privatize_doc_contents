@@ -1,20 +1,22 @@
 """Person names from a spaCy NER pipeline (English, Russian).
 
 The spaCy pipeline itself runs inside Presidio's NLP engine; this recognizer turns the
-entities in the resulting ``NlpArtifacts`` into results and trims their edges.
+entities in the resulting ``NlpArtifacts`` into results and refines their boundaries:
+spaCy often glues neighbouring words to a name (see :func:`refine_person_span`).
 """
 
 from __future__ import annotations
 
 from typing import Any, ClassVar
 
+import regex
 from presidio_analyzer import AnalysisExplanation, LocalRecognizer, RecognizerResult
 
 from engine.core.detection.entity_types import PERSON
 from engine.core.detection.models import DetectionMethod
 from engine.recognizers.base import DETECTION_METHOD_KEY
 
-__all__ = ["SpacyNerRecognizer", "trim_span"]
+__all__ = ["SpacyNerRecognizer", "refine_person_span", "trim_span"]
 
 # Characters NER models sometimes glue to the edge of a name.
 _EDGE = " \t\r\n.,;:!?\"'«»“”„()[]{}<>—–-/\\|*"
@@ -29,6 +31,58 @@ def trim_span(text: str, start: int, end: int) -> tuple[int, int]:
             break
         end -= 1
     return start, end
+
+
+# Forms of address that are not part of the name.
+_SALUTATION = regex.compile(
+    r"^(?:dear|hi|hello|mr|mrs|ms|miss|dr|prof|sir|madam|уважаемый|уважаемая|уважаемые|"
+    r"дорогой|дорогая|господин|госпожа|г-н|г-жа|құрметті|қадірлі)\.?\s+",
+    regex.IGNORECASE,
+)
+_INITIAL = r"\p{Lu}\."
+# "Лебедева Е.А. Представитель" -> keep "Лебедева Е.А.": a word after a surname and its
+# initials is not part of the name.
+_AFTER_INITIALS = regex.compile(rf"^(\p{{Lu}}[\p{{L}}-]+\s+{_INITIAL}(?:\s?{_INITIAL})?)\s+\S")
+_SINGLE_INITIAL = regex.compile(rf"^\p{{Lu}}[\p{{L}}-]+\s+{_INITIAL}$")
+_SURNAME_LIKE = regex.compile(
+    r"(?:ов|ев|ёв|ин|ын|ова|ева|ёва|ина|ына|ский|цкий|ская|цкая|енко|ук|юк|ич|ұлы|улы|қызы|"
+    r"кызы|бек|бай|son|sen|ez|er|ton|ley)$",
+    regex.IGNORECASE,
+)
+
+
+def refine_person_span(text: str, start: int, end: int) -> list[tuple[int, int]]:
+    """Clean up a PERSON span from a statistical model. May split it or drop it.
+
+    * A name does not cross a line break. The part before the first break is kept; later
+      parts are kept only if they have more than one word (a single word after a break
+      is usually the next line's first word: "Абдрахманов Р.С.\nСлушали").
+    * Salutations and titles are removed ("Dear Anna Petrova" -> "Anna Petrova").
+    * Anything after "Surname I.O." is removed.
+    * "Word X." with one initial is kept only if Word looks like a surname
+      ("Раздел Б." is dropped).
+    """
+    result: list[tuple[int, int]] = []
+    for index, line in enumerate(regex.finditer(r"[^\r\n]+", text[start:end])):
+        piece_start, piece_end = trim_span(text, start + line.start(), start + line.end())
+        value = text[piece_start:piece_end]
+        if len(value) < 2 or (index > 0 and " " not in value):
+            continue
+        salutation = _SALUTATION.match(value)
+        if salutation:
+            piece_start += salutation.end()
+            value = text[piece_start:piece_end]
+        after = _AFTER_INITIALS.match(value)
+        if after:
+            piece_end = piece_start + len(after.group(1))
+            value = text[piece_start:piece_end]
+        if _SINGLE_INITIAL.match(value) and not _SURNAME_LIKE.search(value.split()[0]):
+            continue
+        letters = sum(c.isalpha() for c in value)
+        if letters < 2 or regex.fullmatch(rf"(?:{_INITIAL}\s?)+", value):
+            continue
+        result.append((piece_start, piece_end))
+    return result
 
 
 class SpacyNerRecognizer(LocalRecognizer):
@@ -57,26 +111,25 @@ class SpacyNerRecognizer(LocalRecognizer):
             label = entity.label_
             if label not in self.ENTITIES or (entities and label not in entities):
                 continue
-            start, end = trim_span(text, entity.start_char, entity.end_char)
-            if end - start < 2 or not any(c.isalpha() for c in text[start:end]):
-                continue
-            results.append(
-                RecognizerResult(
-                    entity_type=label,
-                    start=start,
-                    end=end,
-                    score=self.score,
-                    analysis_explanation=AnalysisExplanation(
-                        recognizer=self.name,
-                        original_score=self.score,
-                        textual_explanation=f"ner: {label} from {self.model}",
-                    ),
-                    recognition_metadata={
-                        RecognizerResult.RECOGNIZER_NAME_KEY: self.name,
-                        RecognizerResult.RECOGNIZER_IDENTIFIER_KEY: self.id,
-                        RecognizerResult.IS_SCORE_ENHANCED_BY_CONTEXT_KEY: True,
-                        DETECTION_METHOD_KEY: DetectionMethod.NER.value,
-                    },
-                )
-            )
+            for start, end in refine_person_span(text, entity.start_char, entity.end_char):
+                results.append(self._result(label, start, end))
         return results
+
+    def _result(self, label: str, start: int, end: int) -> RecognizerResult:
+        return RecognizerResult(
+            entity_type=label,
+            start=start,
+            end=end,
+            score=self.score,
+            analysis_explanation=AnalysisExplanation(
+                recognizer=self.name,
+                original_score=self.score,
+                textual_explanation=f"ner: {label} from {self.model}",
+            ),
+            recognition_metadata={
+                RecognizerResult.RECOGNIZER_NAME_KEY: self.name,
+                RecognizerResult.RECOGNIZER_IDENTIFIER_KEY: self.id,
+                RecognizerResult.IS_SCORE_ENHANCED_BY_CONTEXT_KEY: True,
+                DETECTION_METHOD_KEY: DetectionMethod.NER.value,
+            },
+        )

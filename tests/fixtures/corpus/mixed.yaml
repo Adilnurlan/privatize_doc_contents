@@ -1,0 +1,56 @@
+- id: mixed-contract-01
+  lang: mixed
+  kind: contract
+  text: |
+    Договор заключён между ТОО «Самұрық Логистика» и гражданином Асановым Тимуром Ерланұлы, ИИН 990131395484.
+    Келісімшартқа Тимур Асанов қол қойды және мөрін басты.
+    The English version was reviewed by John Miller (john.miller@example.com).
+  entities:
+    - {type: PERSON, text: "Асановым Тимуром Ерланұлы"}
+    - {type: KZ_IIN, text: "990131395484"}
+    - {type: PERSON, text: "Тимур Асанов"}
+    - {type: PERSON, text: "John Miller"}
+    - {type: EMAIL_ADDRESS, text: "john.miller@example.com"}
+
+- id: mixed-email-01
+  lang: mixed
+  kind: email
+  text: |
+    Dear Anna Petrova,
+
+    Высылаю документы по проекту. Контакт в Астане — Динара Жаксылыкова, +7 775 123 45 67.
+    Құжаттарды Динара Жаксылыкова қабылдайды.
+
+    Regards, Chris Evans
+  entities:
+    - {type: PERSON, text: "Anna Petrova"}
+    - {type: PERSON, text: "Динара Жаксылыкова"}
+    - {type: PHONE_NUMBER, text: "+7 775 123 45 67"}
+    - {type: PERSON, text: "Chris Evans"}
+
+- id: mixed-it-01
+  lang: mixed
+  kind: it
+  text: |
+    Сервер prod-db (10.1.2.3) упал в 03:14. On-call engineer: Kevin Wright, kevin.w@example.net.
+    Резервная копия на 2001:db8::4:1. Жауапты: Ержан Қуанышев.
+  entities:
+    - {type: IP_ADDRESS, text: "10.1.2.3"}
+    - {type: PERSON, text: "Kevin Wright"}
+    - {type: EMAIL_ADDRESS, text: "kevin.w@example.net"}
+    - {type: IP_ADDRESS, text: "2001:db8::4:1"}
+    - {type: PERSON, text: "Ержан Қуанышев"}
+
+- id: mixed-hr-01
+  lang: mixed
+  kind: hr
+  text: |
+    Кандидат: Ли Виктория, ИИН 010305507911, тел. 8 705 999 00 11.
+    Interview feedback from Sophie Turner: strong candidate.
+    Сұхбатты Ләззат Омарова өткізді.
+  entities:
+    - {type: PERSON, text: "Ли Виктория"}
+    - {type: KZ_IIN, text: "010305507911"}
+    - {type: PHONE_NUMBER, text: "8 705 999 00 11"}
+    - {type: PERSON, text: "Sophie Turner"}
+    - {type: PERSON, text: "Ләззат Омарова"}

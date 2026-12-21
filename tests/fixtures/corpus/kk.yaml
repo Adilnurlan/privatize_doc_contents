@@ -1,0 +1,82 @@
+- id: kk-contract-01
+  lang: kk
+  kind: contract
+  text: |
+    ҚЫЗМЕТ КӨРСЕТУ ШАРТЫ № 12
+
+    «Алтын Дала» ЖШС атынан директор Нұрлан Әбдіқадыров және азамат Ерлан Сәрсенбаев, ЖСН 951212387791, осы шартты жасасты.
+    Ерлан Сәрсенбаевтың байланыс телефоны: +7 702 345 67 89.
+  entities:
+    - {type: PERSON, text: "Нұрлан Әбдіқадыров"}
+    - {type: PERSON, text: "Ерлан Сәрсенбаев"}
+    - {type: KZ_IIN, text: "951212387791"}
+    - {type: PERSON, text: "Ерлан Сәрсенбаевтың"}
+    - {type: PHONE_NUMBER, text: "+7 702 345 67 89"}
+
+- id: kk-order-01
+  lang: kk
+  kind: hr
+  text: |
+    БҰЙРЫҚ № 45-ж
+
+    Айгүл Серікқызы Жұмабаева 2025 жылғы 1 сәуірден бастап есепші лауазымына қабылдансын.
+    Негіздеме: Жұмабаева А.С. өтініші. Директор Төлегенов Қ.М.
+  entities:
+    - {type: PERSON, text: "Айгүл Серікқызы Жұмабаева"}
+    - {type: PERSON, text: "Жұмабаева А.С."}
+    - {type: PERSON, text: "Төлегенов Қ.М."}
+
+- id: kk-letter-01
+  lang: kk
+  kind: letter
+  text: |
+    Құрметті Бауыржан Ахметұлы!
+
+    Сізді 15 мамырда өтетін кеңеске шақырамыз. Сұрақтар бойынша Гүлнар Төлеуқызына хабарласыңыз: gulnar.toleu@example.kz, тел. 8 727 290 11 22.
+  entities:
+    - {type: PERSON, text: "Бауыржан Ахметұлы"}
+    - {type: PERSON, text: "Гүлнар Төлеуқызына"}
+    - {type: EMAIL_ADDRESS, text: "gulnar.toleu@example.kz"}
+    - {type: PHONE_NUMBER, text: "8 727 290 11 22"}
+
+- id: kk-medical-01
+  lang: kk
+  kind: medical
+  text: |
+    Науқас: Дәулетов Арман Серікұлы, ЖСН 030707615422. Емдеуші дәрігер: Оспанова Сәуле Маратқызы.
+    Науқас Дәулетов Арман Серікұлы үйге шығарылды.
+  entities:
+    - {type: PERSON, text: "Дәулетов Арман Серікұлы"}
+    - {type: KZ_IIN, text: "030707615422"}
+    - {type: PERSON, text: "Оспанова Сәуле Маратқызы"}
+
+- id: kk-news-01
+  lang: kk
+  kind: news
+  text: |
+    Бүгін Астанада өткен жиында Мәдина Қасымова жаңа жобаны таныстырды. Жоба туралы толық ақпаратты Ғалым Нұрпейісов берді.
+  entities:
+    - {type: PERSON, text: "Мәдина Қасымова"}
+    - {type: PERSON, text: "Ғалым Нұрпейісов"}
+
+- id: kk-it-01
+  lang: kk
+  kind: it
+  text: |
+    Сервер 192.168.5.10 жұмыс істемей тұр. Жауапты маман Асқар Бекенов, ұялы телефоны 87471234567.
+  entities:
+    - {type: IP_ADDRESS, text: "192.168.5.10"}
+    - {type: PERSON, text: "Асқар Бекенов"}
+    - {type: PHONE_NUMBER, text: "87471234567"}
+
+- id: kk-form-01
+  lang: kk
+  kind: form
+  text: |
+    Өтініш беруші: Сейітқали Әлия Болатқызы
+    ЖСН: 840229459918
+    Электрондық пошта: aliya.s@mail.kz
+  entities:
+    - {type: PERSON, text: "Сейітқали Әлия Болатқызы"}
+    - {type: KZ_IIN, text: "840229459918"}
+    - {type: EMAIL_ADDRESS, text: "aliya.s@mail.kz"}

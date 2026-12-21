@@ -1,0 +1,73 @@
+"""Quality gates on the synthetic corpus (CLAUDE.md §13).
+
+* Deterministic identifiers: 99 %+ exact precision and recall (the stated target).
+* Negative samples: no detections at all.
+* Names (English, Russian): regression floors, set below the current scores. The corpus is
+  small and was written alongside the heuristics, so these numbers are optimistic; they
+  guard against regressions, they do not prove the 95 % NER target.
+* Kazakh names need the real XLM-R model; that gate is skipped when it is not installed.
+"""
+
+from pathlib import Path
+
+import pytest
+
+from engine.config import EngineSettings
+from engine.core.detection.analyzer import Analyzer
+from engine.evaluation.corpus import BenchmarkResult, evaluate, load_corpus
+from engine.models.registry import KAZAKH_NER, ModelNotInstalledError, models_dir, verify_model_dir
+
+CORPUS = Path(__file__).parents[1] / "fixtures" / "corpus"
+DETERMINISTIC = ("KZ_IIN", "PHONE_NUMBER", "EMAIL_ADDRESS", "IP_ADDRESS")
+SAMPLES = load_corpus(CORPUS.glob("*.yaml"))
+
+
+def test_corpus_is_well_formed() -> None:
+    ids = [s.id for s in SAMPLES]
+    assert len(ids) == len(set(ids))
+    assert {s.lang for s in SAMPLES} == {"en", "ru", "kk", "mixed"}
+    assert sum(len(s.gold) for s in SAMPLES) >= 100
+
+
+@pytest.fixture(scope="module")
+def result(analyzer: Analyzer) -> BenchmarkResult:
+    return evaluate(analyzer, SAMPLES)
+
+
+@pytest.mark.models
+@pytest.mark.parametrize("entity_type", DETERMINISTIC)
+def test_deterministic_identifiers(result: BenchmarkResult, entity_type: str) -> None:
+    counts = result.total(entity_type=entity_type)
+    assert counts.gold > 0
+    assert counts.precision >= 0.99, counts
+    assert counts.recall >= 0.99, counts
+
+
+@pytest.mark.models
+def test_negative_samples_have_no_detections(analyzer: Analyzer) -> None:
+    negatives = [s for s in SAMPLES if s.id.startswith("neg-")]
+    assert negatives
+    assert evaluate(analyzer, negatives).total().predicted == 0
+
+
+@pytest.mark.models
+@pytest.mark.parametrize("lang", ["en", "ru"])
+def test_person_regression_floor(result: BenchmarkResult, lang: str) -> None:
+    counts = result.total(lang=lang, entity_type="PERSON")
+    assert counts.precision >= 0.9, counts
+    assert counts.recall >= 0.9, counts
+    assert counts.coverage >= 0.95, counts
+
+
+@pytest.mark.models
+def test_kazakh_person_with_real_model() -> None:
+    try:
+        verify_model_dir(models_dir() / KAZAKH_NER.directory)
+    except ModelNotInstalledError:
+        pytest.skip("Kazakh NER model not installed (scripts/export_kazakh_ner.py)")
+    analyzer = Analyzer(EngineSettings())
+    counts = evaluate(analyzer, [s for s in SAMPLES if s.lang in ("kk", "mixed")]).total(
+        entity_type="PERSON"
+    )
+    assert counts.overlap_recall >= 0.8, counts
+    assert counts.coverage >= 0.8, counts

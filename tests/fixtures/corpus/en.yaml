@@ -1,0 +1,102 @@
+- id: en-email-01
+  lang: en
+  kind: email
+  text: |
+    Hi Laura,
+
+    Please send the signed NDA to Michael Turner (michael.turner@example.com) by Friday.
+    If anything is unclear, call me on +1 202 555 0147.
+
+    Best regards,
+    Daniel Brooks
+  entities:
+    - {type: PERSON, text: "Laura"}
+    - {type: PERSON, text: "Michael Turner"}
+    - {type: EMAIL_ADDRESS, text: "michael.turner@example.com"}
+    - {type: PHONE_NUMBER, text: "+1 202 555 0147"}
+    - {type: PERSON, text: "Daniel Brooks"}
+
+- id: en-hr-01
+  lang: en
+  kind: hr
+  text: |
+    Employee: Sarah Mitchell
+    Start date: 3 March 2025. Line manager: Robert Chen.
+    Personal e-mail: s.mitchell82@gmail.com, mobile (415) 555-0192.
+  entities:
+    - {type: PERSON, text: "Sarah Mitchell"}
+    - {type: PERSON, text: "Robert Chen"}
+    - {type: EMAIL_ADDRESS, text: "s.mitchell82@gmail.com"}
+    - {type: PHONE_NUMBER, text: "(415) 555-0192"}
+
+- id: en-it-01
+  lang: en
+  kind: it-log
+  text: |
+    2025-02-11 09:14:03 login failed for user jdoe from 203.0.113.45
+    2025-02-11 09:14:09 login ok for user jdoe from 203.0.113.45
+    2025-02-11 09:20:51 admin session from 2001:db8:85a3::8a2e:370:7334 (build 4.12.0.3)
+  entities:
+    - {type: IP_ADDRESS, text: "203.0.113.45"}
+    - {type: IP_ADDRESS, text: "2001:db8:85a3::8a2e:370:7334"}
+
+- id: en-meeting-01
+  lang: en
+  kind: notes
+  text: |
+    Meeting notes. Attendees: Emily Watson, James O'Connor and Priya Sharma.
+    Emily Watson presented the Q3 budget of $1,250,000. James asked about version 2.4.1.
+    Next meeting: 14 May, room 204.
+  entities:
+    - {type: PERSON, text: "Emily Watson"}
+    - {type: PERSON, text: "James O'Connor"}
+    - {type: PERSON, text: "Priya Sharma"}
+    - {type: PERSON, text: "James"}
+
+- id: en-support-01
+  lang: en
+  kind: ticket
+  text: |
+    Ticket #48213: customer Thomas Becker reports that the invoice sent to
+    t.becker@example.de was wrong. He can be reached at +44 20 7946 0321.
+  entities:
+    - {type: PERSON, text: "Thomas Becker"}
+    - {type: EMAIL_ADDRESS, text: "t.becker@example.de"}
+    - {type: PHONE_NUMBER, text: "+44 20 7946 0321"}
+
+- id: en-letter-01
+  lang: en
+  kind: letter
+  text: |
+    Dear Ms. Olivia Grant,
+
+    Thank you for your application. Dr. Henry Walsh will contact you next week.
+
+    Sincerely,
+    Grace Liu, Recruitment
+  entities:
+    - {type: PERSON, text: "Olivia Grant"}
+    - {type: PERSON, text: "Henry Walsh"}
+    - {type: PERSON, text: "Grace Liu"}
+
+- id: en-contract-01
+  lang: en
+  kind: contract
+  text: |
+    This Agreement is made between Northwind Ltd and Kevin Park, residing in Almaty,
+    individual identification number 870423353050, e-mail kevin.park@example.org.
+  entities:
+    - {type: PERSON, text: "Kevin Park"}
+    - {type: KZ_IIN, text: "870423353050"}
+    - {type: EMAIL_ADDRESS, text: "kevin.park@example.org"}
+
+- id: en-chat-01
+  lang: en
+  kind: chat
+  text: |
+    [10:02] user1: can you ping Mark about the server at 10.0.4.17?
+    [10:03] user2: on it, my number is +1 646 555 0110 if you need me
+  entities:
+    - {type: IP_ADDRESS, text: "10.0.4.17"}
+    - {type: PERSON, text: "Mark"}
+    - {type: PHONE_NUMBER, text: "+1 646 555 0110"}

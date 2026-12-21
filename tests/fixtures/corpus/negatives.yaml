@@ -1,0 +1,34 @@
+# Texts with no personal data, full of things that look like it.
+- id: neg-finance-01
+  lang: ru
+  kind: finance
+  text: |
+    Отчёт за 2024 год. Выручка составила 1 250 000 000 тенге, рост на 12,5 %.
+    Номер счёта-фактуры 900101300123 от 15.07.2024. БИН компании 990240001237.
+    Курс доллара 470,15. Код ОКЭД 62.01.0.
+  entities: []
+
+- id: neg-tech-01
+  lang: en
+  kind: it
+  text: |
+    Release 1.2.3.4 is available. Build 10.0.19045.2364 fixes the crash at 12:30:45.
+    Use std::vector instead of arrays. Ratio 1:2:3. MAC 00:1A:2B:3C:4D:5E.
+    Order number 123456789012 shipped on 2025-01-15.
+  entities: []
+
+- id: neg-kk-01
+  lang: kk
+  kind: news
+  text: |
+    Биыл еліміздің экономикасы 4,8 пайызға өсті. Астана мен Алматы арасындағы жаңа жол 2026 жылы ашылады.
+    Жобаның құны 350 миллиард теңге.
+  entities: []
+
+- id: neg-legal-01
+  lang: ru
+  kind: legal
+  text: |
+    Статья 15. Стороны обязуются соблюдать условия, указанные в Приложении А.
+    Раздел Б. Ответственность сторон. Срок действия — 12 месяцев с 01.01.2025.
+  entities: []

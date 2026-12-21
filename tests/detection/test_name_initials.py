@@ -1,6 +1,6 @@
 import pytest
 
-from engine.recognizers.ner.spacy_ner import trim_span
+from engine.recognizers.ner.spacy_ner import refine_person_span, trim_span
 from engine.recognizers.russian.name_initials import NameInitialsRecognizer
 from tests.detection.helpers import found
 
@@ -53,3 +53,25 @@ def test_ignores_non_names(recognizer: NameInitialsRecognizer, text: str) -> Non
 def test_trim_span(text: str, expected: str) -> None:
     start, end = trim_span(text, 0, len(text))
     assert text[start:end] == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Лебедева Е.А. Представитель", ["Лебедева Е.А."]),
+        ("Абдрахманов Р.С.\nСлушали", ["Абдрахманов Р.С."]),
+        ("Абдрахманов Р.С.\r\nСлушали", ["Абдрахманов Р.С."]),
+        ("А.\nРаздел Б. Ответственность", []),
+        ("Раздел Б.", []),
+        ("Петров А.", ["Петров А."]),
+        ("Dear Anna Petrova", ["Anna Petrova"]),
+        ("Уважаемый Алексей Николаевич", ["Алексей Николаевич"]),
+        ("Құрметті Бауыржан Ахметұлы", ["Бауыржан Ахметұлы"]),
+        ("John Smith\nMary Jones", ["John Smith", "Mary Jones"]),
+        ("И.И.", []),
+        ("Марат", ["Марат"]),
+    ],
+)
+def test_refine_person_span(text: str, expected: list[str]) -> None:
+    spans = refine_person_span(text, 0, len(text))
+    assert [text[s:e] for s, e in spans] == expected
