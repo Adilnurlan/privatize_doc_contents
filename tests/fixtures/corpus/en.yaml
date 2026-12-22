@@ -115,3 +115,18 @@
     - {type: KZ_IBAN, text: "KZ88995U000015780042"}
     - {type: PAYMENT_CARD, text: "*9921"}
 
+- id: en-hr-02
+  lang: en
+  kind: hr
+  text: |
+    Employee record
+    Name: Thomas Whitfield
+    Date of birth: 17 September 1979 (passport copy, D.O.B. 09/17/1979)
+    Start date: 2 March 2020. Contract review: 2026-03-02.
+    Emergency contact: Laura Whitfield, spouse, born in 1981.
+  entities:
+    - {type: PERSON, text: "Thomas Whitfield"}
+    - {type: DATE_OF_BIRTH, text: "17 September 1979"}
+    - {type: DATE_OF_BIRTH, text: "09/17/1979"}
+    - {type: PERSON, text: "Laura Whitfield"}
+    - {type: DATE_OF_BIRTH, text: "1981"}

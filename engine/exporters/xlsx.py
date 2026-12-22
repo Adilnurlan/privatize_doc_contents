@@ -6,11 +6,17 @@
   cells get a copy of it, appended to the shared-string table, with their own edits.
 * **Numbers and dates.** A number cell (an IIN stored as a number) that is anonymized
   becomes an inline text cell with the same style; a formula's cached number becomes a
-  cached text result. Reported as an export warning.
+  cached text result. Reported as an export warning. A formula that holds the value
+  itself (``=DATE(1998,3,13)``, ``=35867``, ``=IF(A1,35867)``, ``=TEXT(35867,"…")``)
+  refuses the export: Excel would calculate the original value again when the file is
+  opened (see ``_check_formula``).
+* **Dates that must stay dates.** A file date or a chart's cached point that holds a
+  replaced value is removed, not rewritten; reported as an export warning.
 * **Formulas** change only inside their text literals (the parser exposes nothing
   else); replacement text is escaped (``"`` -> ``""``). Reported as an export warning.
 * **Identifiers.** A replacement in a sheet, defined or table name refuses the export:
-  formulas, charts and pivot tables refer to them by name.
+  formulas, charts and pivot tables refer to them by name. So does one in a date of a
+  pivot cache, which must stay a date.
 * **Identity.** Document properties as in DOCX; comment authors become "Author";
   threaded-comment persons lose their names and account ids; the saved folder path and
   the shared-workbook user name are removed.
@@ -18,12 +24,18 @@
 
 from __future__ import annotations
 
+import ast
 import copy
+import datetime as dt
+import math
+import operator
 from collections import defaultdict
 
+import regex
 from lxml import etree
 
-from engine.core.anonymization.anonymizer import ReplacementPlan
+from engine.core.anonymization.anonymizer import Replacement, ReplacementPlan
+from engine.core.detection.entity_types import DATE_OF_BIRTH
 from engine.core.detection.models import ProcessingWarning
 from engine.core.document_ir.models import DocumentIR
 from engine.exporters.base import ExportResult
@@ -34,17 +46,21 @@ from engine.exporters.ooxml import (
     check_matches,
     remove_document_identity,
     remove_thumbnails,
+    removed_values_warning,
     replacement_edits,
 )
 from engine.parsers.base import DocumentError, SourceFile
+from engine.parsers.ooxml.model import Block, serial_to_text
 from engine.parsers.xlsx import (
     COMMENTS_TYPE,
     PERSONS_TYPE,
     THREADED_AUTHOR_PREFIX,
     XlsxModel,
+    formula_literals,
     read_xlsx,
     x,
 )
+from engine.recognizers.common.dates import date_keys
 
 __all__ = ["XlsxExporter"]
 
@@ -62,12 +78,9 @@ class XlsxExporter:
         for replacement in plan.replacements:
             what = model.identifiers.get(replacement.block_id)
             if what is not None:
-                raise DocumentError(
-                    f"{what} contains a value to anonymize, and names cannot be changed: "
-                    "formulas refer to them. Rename it in Excel and analyze the file again, "
-                    "or reject that detection."
-                )
+                raise DocumentError(_UNCHANGEABLE.get(what, _NAME_MESSAGE).format(what=what))
             block = blocks[replacement.block_id]
+            _check_formula(model, block, replacement)
             by_block[replacement.block_id].extend(replacement_edits(block, replacement, model))
 
         shared = model.shared_block_ids()
@@ -83,7 +96,7 @@ class XlsxExporter:
         changed |= _remove_authors(model)
         removed = remove_thumbnails(model, changed)
 
-        warnings: list[ProcessingWarning] = []
+        warnings = removed_values_warning("xlsx", model, edited_slots)
         if converted:
             warnings.append(
                 ProcessingWarning(
@@ -101,6 +114,159 @@ class XlsxExporter:
                 )
             )
         return ExportResult(model.package.rebuild(changed, removed), warnings)
+
+
+_NAME_MESSAGE = (
+    "{what} contains a value to anonymize, and names cannot be changed: formulas refer to "
+    "them. Rename it in Excel and analyze the file again, or reject that detection."
+)
+_UNCHANGEABLE = {
+    "a pivot table's cached date": (
+        "{what} is a value to anonymize, and the dates of a pivot cache must stay dates for "
+        "Excel to open the file. The cache keeps every column of the pivot table's source "
+        "range, used in the table or not. In Excel, leave the column out of the source range "
+        "and refresh the pivot table, or delete the pivot tables, then analyze the file "
+        "again; or reject that detection."
+    ),
+}
+
+
+# Outside text literals: a number that is not part of a reference ("B2", "$B$2", "2:2",
+# "Sheet1!A1") or a name.
+_FORMULA_NUMBER = regex.compile(r"(?<![\w.$:!\]])\d+(?:\.\d+)?(?:[eE][+-]?\d+)?(?![\w.(:!\[])")
+# DATE() with constant arguments: numbers, operators and brackets.
+_DATE_CALL = regex.compile(
+    r"(?<![\w.])DATE\s*\(\s*([\d.+\-*/()\s]+?)\s*[,;]\s*([\d.+\-*/()\s]+?)\s*[,;]"
+    r"\s*([\d.+\-*/()\s]+?)\s*\)",
+    regex.I,
+)
+_CONSTANT = regex.compile(r"[\d.+\-*/()\s]+")
+_SHEET_NAME = regex.compile(r"'(?:[^']|'')*'")
+_BRACKETS = regex.compile(r"\[[^\[\]]*\]")
+_OPERATORS = regex.compile(r"[\s,;+\-*/^()%&=<>]*")
+
+
+def _check_formula(model: XlsxModel, block: Block, replacement: Replacement) -> None:
+    """Refuse a cell whose anonymized value its formula writes out.
+
+    Excel calculates a formula again when the file is opened, so replacing the result
+    is not enough when the formula holds the value itself: as a constant (``=35867``,
+    ``=1+1``), a number equal to the result (``=IF(A1,35867)``, ``=TEXT(35867,"…")``,
+    ``=VALUE("35867")``), a date of birth as a date serial or as ``DATE(…)`` with
+    constant arguments. A formula that refers to other cells (``=C2``) is kept: those
+    cells are anonymized themselves.
+    """
+    cell = model.formula_cells.get(block.segments[0].slot)
+    if cell is None:
+        return
+    formula_element = cell.find(x("f"))
+    formula = formula_element.text or "" if formula_element is not None else ""
+    if not formula.strip():
+        return  # a shared formula's other cells carry no text: they refer to the first
+    code = _without_literals(formula)
+    cached = _number(model.slots[block.segments[0].slot].element.text)
+    value = block.text[replacement.start : replacement.end]
+    dates = date_keys(value) if replacement.entity_type == DATE_OF_BIRTH else frozenset()
+    numbers = [m.group() for m in _FORMULA_NUMBER.finditer(code)]
+    numbers += [formula[s:e].strip() for s, e in formula_literals(formula)]
+    writes_value = _OPERATORS.fullmatch(_FORMULA_NUMBER.sub("", code)) is not None
+    targets = {n for n in (cached, _number(value.replace(" ", ""))) if n is not None}
+    if cached is not None:
+        dates |= {d for d in (_serial_date(str(cached), model.date1904),) if d is not None}
+    for number in numbers:
+        found = _number(number)
+        if found is not None and (
+            found in targets or _serial_date(number, model.date1904) in dates
+        ):
+            writes_value = True
+    for call in _DATE_CALL.finditer(code):
+        if _date_call(*call.groups()) in dates:
+            writes_value = True
+    if writes_value:
+        origin = block.origin
+        where = f"{origin.sheet}!{origin.cell}" if origin.sheet else (origin.cell or "a cell")
+        raise DocumentError(
+            f"The formula of cell {where} writes out the value to anonymize: Excel would "
+            "calculate it again when the file is opened. Replace the formula with its value "
+            "in Excel and analyze the file again, or reject that detection."
+        )
+
+
+def _serial_date(number: str, date1904: bool) -> str | None:
+    """The date a number literal stands for as a date serial, ``YYYY-MM-DD``."""
+    text = serial_to_text(number, date1904)
+    return text[:10] if text != number else None
+
+
+def _date_call(year: str, month: str, day: str) -> str | None:
+    """``DATE(year, month, day)`` as Excel calculates it, months and days carried over."""
+    try:
+        y, m, d = (int(_constant(part)) for part in (year, month, day))
+    except (ValueError, ZeroDivisionError, OverflowError):
+        return None
+    if 0 <= y < 1900:
+        y += 1900
+    months = y * 12 + m - 1
+    try:
+        start = dt.date(months // 12, months % 12 + 1, 1)
+        return (start + dt.timedelta(days=d - 1)).isoformat()
+    except (ValueError, OverflowError):
+        return None
+
+
+_BINARY = {
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.Div: operator.truediv,
+}
+
+
+def _constant(expression: str) -> float:
+    """A constant made of numbers, + - * / and brackets; ValueError for anything else."""
+    if _CONSTANT.fullmatch(expression) is None or len(expression) > 100:
+        raise ValueError(expression)
+    expression = regex.sub(r"(?<![\d.])0+(?=\d)", "", expression.strip())  # "03" is 3
+    try:
+        tree = ast.parse(expression, mode="eval")
+    except SyntaxError as error:
+        raise ValueError(expression) from error
+    return _evaluate(tree.body)
+
+
+def _evaluate(node: ast.expr) -> float:
+    if isinstance(node, ast.Constant) and isinstance(node.value, int | float):
+        return float(node.value)
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.UAdd | ast.USub):
+        value = _evaluate(node.operand)
+        return -value if isinstance(node.op, ast.USub) else value
+    if isinstance(node, ast.BinOp) and type(node.op) in _BINARY:
+        result: float = _BINARY[type(node.op)](_evaluate(node.left), _evaluate(node.right))
+        return result
+    raise ValueError("not a constant")
+
+
+def _without_literals(formula: str) -> str:
+    parts: list[str] = []
+    index = 0
+    for start, end in formula_literals(formula):
+        parts.append(formula[index : start - 1])
+        index = end + 1
+    parts.append(formula[index:])
+    code = '""'.join(parts)
+    code = _SHEET_NAME.sub("''", code)
+    while True:  # structured references, innermost first: Table1[[#This Row],[Col 1]]
+        code, count = _BRACKETS.subn("R", code)  # a reference stays one: "[@DOB]"
+        if not count:
+            return code
+
+
+def _number(text: str | None) -> float | None:
+    try:
+        value = float(text or "")
+    except ValueError:
+        return None
+    return value if math.isfinite(value) else None
 
 
 def _split_shared_strings(

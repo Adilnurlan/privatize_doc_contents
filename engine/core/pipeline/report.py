@@ -70,10 +70,11 @@ WARNING_KINDS: dict[str, WarningKind] = {
     "xlsx_revision_log": WarningKind.NOT_INSPECTED,
     # limited detection
     "csv_unterminated_quote": WarningKind.LIMITED,
+    "dates_without_birth_label": WarningKind.LIMITED,
     "encoding_cp1251": WarningKind.LIMITED,
     "kk_ner_unavailable": WarningKind.LIMITED,
     "placeholder_collision": WarningKind.LIMITED,
-    "xlsx_date_cells": WarningKind.LIMITED,
+    "xlsx_formulas_without_values": WarningKind.LIMITED,
     # worth a look
     "docx_comments": WarningKind.ATTENTION,
     "docx_hidden_text": WarningKind.ATTENTION,
@@ -90,6 +91,7 @@ WARNING_KINDS: dict[str, WarningKind] = {
     "csv_encoding_changed": WarningKind.CHANGED,
     "docx_identity_removed": WarningKind.CHANGED,
     "docx_thumbnail_removed": WarningKind.CHANGED,
+    "docx_values_removed": WarningKind.CHANGED,
     "pdf_identity_removed": WarningKind.CHANGED,
     "pdf_layout_changed": WarningKind.CHANGED,
     "pdf_placeholder_small": WarningKind.CHANGED,
@@ -98,6 +100,7 @@ WARNING_KINDS: dict[str, WarningKind] = {
     "xlsx_identity_removed": WarningKind.CHANGED,
     "xlsx_numbers_to_text": WarningKind.CHANGED,
     "xlsx_thumbnail_removed": WarningKind.CHANGED,
+    "xlsx_values_removed": WarningKind.CHANGED,
 }
 
 

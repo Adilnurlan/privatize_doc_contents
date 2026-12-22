@@ -28,6 +28,9 @@ def plausible(text: str, span: str) -> bool:
         ("Счёт на оплату № 47", "Счёт"),
         ("Алушы: «Жібек Жолы» ЖШС", "Алушы"),
         ("Payee: Northwind", "Payee"),
+        # Headings of meeting minutes.
+        ("Слушали: Морозову Е.В. о плане продаж.", "Слушали"),
+        ("Постановили: утвердить план.", "Постановили"),
     ],
 )
 def test_not_names(text: str, span: str) -> None:

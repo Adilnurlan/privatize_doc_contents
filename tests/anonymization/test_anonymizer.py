@@ -247,3 +247,341 @@ def test_verification_catches_an_iban_respaced_beyond_the_recognizer(
     for copy in ("KZ89    998K    ZT00    0001    2345", "KZ89-998K-ZT00-0001-2345"):
         output = f"ИИК [KZ_IBAN_001], копия: {copy}"
         assert verify_output(output, [iban], [], []).residual_by_type == {"KZ_IBAN": 1}
+
+
+DOB_TEXT = (
+    "Анкета. Дата рождения: 12.08.1992.\n"
+    "Повторно: 12 августа 1992 г.; отец 1960 г.р.; договор от 01.09.2015.\n"
+    "Ким Виталий, 07.02.1983, ИИН 830207350400."
+)
+
+
+def test_dates_of_birth_are_replaced_and_other_dates_kept(deterministic: Analyzer) -> None:
+    document, analysis = analyze(deterministic, DOB_TEXT)
+    result = anonymize(document, analysis)
+    assert result.report.verification.passed
+    assert result.text == (
+        "Анкета. Дата рождения: [DATE_OF_BIRTH_001].\n"
+        "Повторно: [DATE_OF_BIRTH_001] г.; отец [DATE_OF_BIRTH_002] г.р.; "
+        "договор от 01.09.2015.\n"
+        "Ким Виталий, [DATE_OF_BIRTH_003], ИИН [KZ_IIN_001]."
+    )
+    (warning,) = [w for w in analysis.warnings if w.code == "dates_without_birth_label"]
+    assert warning.message.startswith("1 date(s)")
+
+
+def test_verification_catches_a_date_of_birth_written_another_way(
+    deterministic: Analyzer,
+) -> None:
+    document, analysis = analyze(deterministic, DOB_TEXT)
+    copy = next(e for e in analysis.entities if e.original_text == "12 августа 1992")
+    analysis.entities.remove(copy)
+    report = anonymize(document, analysis).report
+    assert report.verification.residual_by_type == {"DATE_OF_BIRTH": 1}
+
+
+def test_a_birth_year_elsewhere_is_not_a_residual(deterministic: Analyzer) -> None:
+    from engine.core.verification.residual import default_scanners, verify_output
+
+    _, analysis = analyze(deterministic, "Отец 1960 г.р.")
+    (year,) = analysis.entities
+    scanners = default_scanners(["DATE_OF_BIRTH"])
+    ok = verify_output(
+        "Отец [DATE_OF_BIRTH_001] г.р., дом построен в 1960 году.", [year], [], scanners
+    )
+    assert ok.passed
+    # The same year with its label is found again by the fresh scan.
+    left = verify_output("Отец [DATE_OF_BIRTH_001] г.р., мать 1960 г.р.", [year], [], scanners)
+    assert left.unreviewed_by_type == {"DATE_OF_BIRTH": 1}
+
+
+def test_dates_of_birth_can_be_left_out(deterministic: Analyzer) -> None:
+    settings = deterministic.settings.model_copy(
+        update={"entities": deterministic.settings.entities - {"DATE_OF_BIRTH"}}
+    )
+    analyzer = Analyzer(settings, kazakh_ner_factory=None)
+    document, analysis = analyze(analyzer, DOB_TEXT)
+    assert {e.entity_type for e in analysis.entities} == {"KZ_IIN"}
+    assert "dates_without_birth_label" not in {w.code for w in analysis.warnings}
+    assert "12.08.1992" in anonymize(document, analysis).text
+
+
+def test_blackout_does_not_lend_a_birth_label_to_the_next_date(deterministic: Analyzer) -> None:
+    # Placeholders stop a label with their digits; a blackout bar must too, or the fresh
+    # scan reads "Дата рождения: █████; 01.09.2015" as an unreviewed date of birth.
+    text = (
+        "Дата рождения: 13.03.1998; 01.09.2015 принят.\nРодился 13.03.1998 в г. Алматы, 01.09.2015."
+    )
+    document, analysis = analyze(deterministic, text)
+    result = anonymize(document, analysis, mode=AnonymizationMode.BLACKOUT)
+    assert result.report.verification.passed
+    assert result.text.count("01.09.2015") == 2
+
+
+def test_a_replacement_without_digits_does_not_lend_a_label(deterministic: Analyzer) -> None:
+    # "Дата рождения: [скрыто], выдан 01.02.2015": the fresh scan would read the next
+    # date as labelled, but the analysis saw that date in the source.
+    document, analysis = analyze(deterministic, "Дата рождения: 13.03.1998, выдан 01.02.2015.")
+    (dob,) = analysis.entities
+    set_status(analysis, dob.id, ReviewStatus.APPROVED, replacement="[скрыто]")
+    result = anonymize(document, analysis)
+    assert result.text == "Дата рождения: [скрыто], выдан 01.02.2015."
+    assert result.report.verification.passed
+
+
+def test_the_fresh_scan_still_finds_a_labelled_date_the_source_did_not_have() -> None:
+    from engine.core.verification.residual import default_scanners, verify_output
+
+    scanners = default_scanners(["DATE_OF_BIRTH"])
+    output = "Дата рождения: 13.03.1998"
+    assert verify_output(output, [], [], scanners).unreviewed_by_type == {"DATE_OF_BIRTH": 1}
+    seen = verify_output(output, [], [], scanners, known_dates=frozenset({"1998-03-13"}))
+    assert seen.passed
+
+
+def test_document_dates_holds_every_reading_month_and_year() -> None:
+    from engine.core.verification.residual import document_dates
+
+    assert document_dates(["05/06/1979; март 1998", "в 2015 году"]) == {
+        "1979-06-05",
+        "1979-05-06",
+        "1998-03",
+        "1979",
+        "1998",
+        "2015",
+    }
+
+
+def test_verification_reads_a_date_in_a_spreadsheet_formula(deterministic: Analyzer) -> None:
+    from engine.core.verification.residual import verify_output
+
+    _, analysis = analyze(deterministic, "Дата рождения: 13.03.1998")
+    (dob,) = analysis.entities
+    report = verify_output("<f>DATE(1998,3,13)</f><v>[DATE_OF_BIRTH_001]</v>", [dob], [], [])
+    assert report.residual_by_type == {"DATE_OF_BIRTH": 1}
+    assert verify_output("<f>DATE(1998,3,14)</f>", [dob], [], []).passed
+
+
+def test_verification_compares_either_reading_of_a_date(deterministic: Analyzer) -> None:
+    from engine.core.verification.residual import verify_output
+
+    _, analysis = analyze(deterministic, "Date of birth: 5 June 1979")
+    (dob,) = analysis.entities
+    assert verify_output("Copy: 05/06/1979", [dob], [], []).residual_by_type == {"DATE_OF_BIRTH": 1}
+
+
+def test_a_birth_month_elsewhere_is_not_a_residual(deterministic: Analyzer) -> None:
+    from engine.core.verification.residual import verify_output
+
+    _, analysis = analyze(deterministic, "Дата рождения: март 1998")
+    (month,) = analysis.entities
+    assert month.original_text == "март 1998"
+    assert verify_output("Отчёт за март 1998 года", [month], [], []).passed
+
+
+def test_one_decision_covers_every_spelling_of_a_date(deterministic: Analyzer) -> None:
+    document, analysis = analyze(deterministic, DOB_TEXT)
+    first = next(e for e in analysis.entities if e.original_text == "12.08.1992")
+    assert {e.original_text for e in occurrences(analysis, first.id)} == {
+        "12.08.1992",
+        "12 августа 1992",
+    }
+    assert set_status_everywhere(analysis, first.id, ReviewStatus.REJECTED) == 2
+    text = anonymize(document, analysis).text
+    assert "12.08.1992" in text
+    assert "12 августа 1992" in text
+
+    _, analysis = analyze(deterministic, DOB_TEXT)
+    assert set_status_where(analysis, ReviewStatus.REJECTED, text="1992-08-12") == 2
+
+
+def test_a_manual_date_of_birth_marks_every_spelling(deterministic: Analyzer) -> None:
+    document = build_text_document("Ким В.: 1998-03-13.\n\nСправка: 13 марта 1998; 14.03.1998.")
+    analysis = deterministic.analyze(document)
+    assert add_manual_entity(document, analysis, "13.03.1998", "DATE_OF_BIRTH") == 2
+    manual = sorted(e.original_text for e in analysis.entities if e.recognizer == "manual")
+    assert manual == ["13 марта 1998", "1998-03-13"]
+    assert anonymize(document, analysis).report.verification.passed
+
+
+@pytest.mark.parametrize(
+    ("text", "values"),
+    [
+        ("Date of birth: 03/04/2015\nInvoice date: 4 March 2015", 1),
+        ("Дата рождения: 05.06.1979\nПриказ № 7 от 06/05/1979", 1),
+        # "03.04.2015" says which reading is meant: 4 March is another date.
+        ("DOB: 03.04.2015\nDate of birth: 03/04/2015\nInvoice date: 4 March 2015", 2),
+    ],
+)
+def test_an_ambiguous_date_linked_to_a_kept_date_is_one_value(
+    deterministic: Analyzer, text: str, values: int
+) -> None:
+    document, analysis = analyze(deterministic, text)
+    births = [e for e in analysis.entities if e.entity_type == "DATE_OF_BIRTH"]
+    # Linked by its only matching reading, the other date is the same value.
+    assert len({e.suggested_replacement for e in births}) == values
+    # The reviewer keeps the other document's date; the date of birth is replaced.
+    kept = max(births, key=lambda e: e.start)  # the other document's date, last
+    for entity in births:
+        status = ReviewStatus.REJECTED if entity is kept else ReviewStatus.APPROVED
+        set_status(analysis, entity.id, status)
+    result = anonymize(document, analysis)
+    assert kept.original_text in result.text
+    assert result.report.verification.passed
+    assert result.report.verification.kept_by_reviewer == 1
+
+
+def test_an_ambiguous_date_of_birth_still_finds_its_other_spelling(
+    deterministic: Analyzer,
+) -> None:
+    from engine.core.verification.residual import verify_output
+
+    _, analysis = analyze(deterministic, "Date of birth: 03/04/2015")
+    (dob,) = analysis.entities
+    # Not kept by the reviewer: a copy read either way is a residual.
+    for copy in ("4 March 2015", "3 April 2015"):
+        assert verify_output(copy, [dob], [], []).residual_by_type == {"DATE_OF_BIRTH": 1}
+
+
+def test_two_extensions_of_one_line_are_two_values(deterministic: Analyzer) -> None:
+    text = "Бухгалтерия: +7 727 250 00 00 доб. 100\nКадры: +7 727 250 00 00 доб. 345"
+    document, analysis = analyze(deterministic, text)
+    phones = [e for e in analysis.entities if e.entity_type == "PHONE_NUMBER"]
+    assert len({e.suggested_replacement for e in phones}) == 2
+    set_status(analysis, phones[1].id, ReviewStatus.REJECTED)
+    assert set_status_everywhere(analysis, phones[0].id, ReviewStatus.APPROVED) == 1
+    result = anonymize(document, analysis)
+    assert "доб. 345" in result.text
+    assert "доб. 100" not in result.text
+    assert result.report.verification.passed
+
+
+def test_a_reviewers_replacement_next_to_a_date_is_checked_again(
+    deterministic: Analyzer,
+) -> None:
+    # "[ФИО]" brings the birth label next to a date the analysis did not mark.
+    document, analysis = analyze(
+        deterministic, "Дата рождения Сапаровой Айгерим Болатовны: 13.03.1998"
+    )
+    assert add_manual_entity(document, analysis, "Сапаровой Айгерим Болатовны", "PERSON") == 1
+    (person,) = (e for e in analysis.entities if e.entity_type == "PERSON")
+    set_status(analysis, person.id, ReviewStatus.APPROVED, replacement="[ФИО]")
+    result = anonymize(document, analysis)
+    assert result.text == "Дата рождения [ФИО]: 13.03.1998"
+    assert result.report.verification.unreviewed_by_type == {"DATE_OF_BIRTH": 1}
+
+
+@pytest.mark.parametrize(
+    "source", ["Сапаров А.Б., 1998 г.р., принят 01.02.2020.", "Дата рождения: март 1998."]
+)
+def test_a_year_or_month_of_birth_left_in_the_output_fails(
+    deterministic: Analyzer, source: str
+) -> None:
+    from engine.core.anonymization.anonymizer import plan_replacements, verify_surfaces
+
+    document, analysis = analyze(deterministic, source)
+    plan = plan_replacements(document, analysis)
+    assert plan.replacements
+    # An exporter that changed nothing: the date of birth is still there.
+    report = verify_surfaces([source], plan, analysis.entity_types)
+    assert not report.passed
+    assert "DATE_OF_BIRTH" in report.unreviewed_by_type
+
+
+def test_a_kept_ambiguous_date_does_not_hide_a_copy_of_the_date_of_birth() -> None:
+    from engine.core.verification.residual import verify_output
+
+    document = build_text_document("Дата рождения: 04.03.2015. Анкета от 03/04/2015.")
+    dob, form = (
+        e.model_copy(update={"entity_type": "DATE_OF_BIRTH"})
+        for e in Analyzer(EngineSettings(ner_languages=frozenset()), kazakh_ner_factory=None)
+        .analyze(document)
+        .entities
+    )
+    assert (dob.original_text, form.original_text) == ("04.03.2015", "03/04/2015")
+    # "03/04/2015" (3 April here) is kept; it can be read as 4 March too, but the copy
+    # "4 марта 2015" is the date of birth, not that kept date.
+    output = "Дата рождения: [DATE_OF_BIRTH_001]. Анкета от 03/04/2015. Копия: 4 марта 2015"
+    report = verify_output(output, [dob], [form], [])
+    assert report.residual_by_type == {"DATE_OF_BIRTH": 1}
+    output = "Дата рождения: [DATE_OF_BIRTH_001]. Анкета от 03/04/2015."
+    assert verify_output(output, [dob], [form], []).passed
+
+
+@pytest.mark.parametrize("main_line", ["+7 727 250 00 00", "8 (727) 250-00-00"])
+def test_a_replaced_number_inside_a_kept_one_is_kept(
+    deterministic: Analyzer, main_line: str
+) -> None:
+    # The kept extension number holds the main line, written either way.
+    text = f"Приёмная: тел. {main_line}.\nИванов И.И.: тел. +7 727 250 00 00 доб. 100."
+    document, analysis = analyze(deterministic, text)
+    for entity in analysis.entities:
+        rejected = "доб." in entity.original_text
+        set_status(
+            analysis, entity.id, ReviewStatus.REJECTED if rejected else ReviewStatus.APPROVED
+        )
+    result = anonymize(document, analysis)
+    assert "+7 727 250 00 00 доб. 100" in result.text
+    assert result.report.verification.passed
+    assert result.report.verification.kept_by_reviewer == 1
+    # A copy of the main line outside the kept one is still a residual.
+    from engine.core.verification.residual import verify_output
+
+    plan_phone = next(e for e in analysis.entities if e.original_text == main_line)
+    kept = next(e for e in analysis.entities if "доб." in e.original_text)
+    output = result.text + " Факс: 8 727 250 00 00."
+    assert verify_output(output, [plan_phone], [kept], []).residual_by_type == {"PHONE_NUMBER": 1}
+
+
+def test_two_peoples_dates_stay_two_values_beside_an_ambiguous_date(
+    deterministic: Analyzer,
+) -> None:
+    text = (
+        "Иванов И.И., дата рождения: 03.04.2015.\n"
+        "Петров П.П., дата рождения: 04.03.2015.\n"
+        "Договор от 03/04/2015."
+    )
+    _, analysis = analyze(deterministic, text)
+    births = {
+        e.original_text: e.suggested_replacement
+        for e in analysis.entities
+        if e.entity_type == "DATE_OF_BIRTH"
+    }
+    assert births["03.04.2015"] != births["04.03.2015"]
+
+
+@pytest.mark.parametrize("guest", ["Ли Минжан", "Ли Ен"])
+def test_a_name_inside_another_name_than_the_kept_one_is_a_residual(guest: str) -> None:
+    from engine.core.detection.models import DetectedEntity, DetectionMethod
+    from engine.core.document_ir.models import Language
+    from engine.core.verification.residual import verify_output
+
+    text = f"Ответственный: Ли. Докладчик: Ли Мин (министр). Гость: {guest}."
+    document = build_text_document(text)
+    block = document.blocks[0]
+
+    def person(value: str, status: ReviewStatus) -> DetectedEntity:
+        start = block.text.index(value)
+        return DetectedEntity(
+            entity_type="PERSON",
+            original_text=value,
+            block_id=block.id,
+            start=start,
+            end=start + len(value),
+            score=0.9,
+            language=Language.RU,
+            location=document.location(block.id, start),
+            detection_method=DetectionMethod.NER,
+            recognizer="spacy",
+            status=status,
+            suggested_replacement="[PERSON_001]",
+        )
+
+    replaced = person("Ли", ReviewStatus.APPROVED)
+    kept = person("Ли Мин", ReviewStatus.REJECTED)
+    output = f"Ответственный: [PERSON_001]. Докладчик: Ли Мин (министр). Гость: {guest}."
+    # "Ли" inside the kept "Ли Мин" is that kept name; in the guest's name it is not,
+    # even where the guest's name starts with the kept one.
+    assert verify_output(output, [replaced], [kept], []).residual_by_type == {"PERSON": 1}
+    output = "Ответственный: [PERSON_001]. Докладчик: Ли Мин (министр)."
+    assert verify_output(output, [replaced], [kept], []).passed

@@ -23,11 +23,16 @@ from engine.core.detection.models import DetectionMethod
 
 __all__ = [
     "DETECTION_METHOD_KEY",
+    "REDACTION_MARK",
     "Candidate",
     "DeterministicRecognizer",
     "context_pattern",
+    "has_barrier",
     "has_context",
+    "has_label_after",
     "has_label_before",
+    "label_regex",
+    "same_line_after",
 ]
 
 DETECTION_METHOD_KEY = "detection_method"
@@ -57,8 +62,17 @@ def context_pattern(words: Iterable[str]) -> regex.Pattern[str]:
     alternatives = sorted({w.casefold() for w in words if w}, key=len, reverse=True)
     if not alternatives:
         return regex.compile(r"(?!)")
-    joined = "|".join(regex.escape(w) for w in alternatives)
+    joined = "|".join(label_regex(w) for w in alternatives)
     return regex.compile(rf"(?<!\w)(?:{joined})", regex.IGNORECASE)
+
+
+def label_regex(label: str) -> str:
+    """A label as a regex: a space in it matches any run of whitespace (no-break spaces,
+    common in PDF and DOCX, or a line break where the label wraps), and a dot inside it
+    may be followed by spaces ("г.р" matches "г. р")."""
+    return r"\s+".join(
+        r"\.\s*".join(regex.escape(piece) for piece in part.split(".")) for part in label.split()
+    )
 
 
 def has_context(
@@ -71,7 +85,7 @@ def has_context(
 ) -> bool:
     """True if a context word occurs near the match, on the same line."""
     left = _same_line_before(text, start, before)
-    right = _same_line_after(text, end, after)
+    right = same_line_after(text, end, after)
     return pattern.search(left + " " + right) is not None
 
 
@@ -81,35 +95,71 @@ def has_label_before(
     """True if a context word directly labels the match: "ИИН: 900…", "IIN 900…".
 
     Stricter than :func:`has_context`: the word must be close, before the match, and
-    nothing between them may contain a digit (so a label does not cover the next number).
+    nothing between them may contain a digit (so a label does not cover the next number)
+    or a redaction mark (a blacked-out value took the label with it). A format hint in
+    brackets after the label does not count towards the distance ("Дата рождения
+    (число, месяц, год): …").
+
     The label may end the previous line when the match starts its own line, as when a PDF
     line wraps after the label ("card ending in\n*9921"); a blank line in between
-    separates them, and so do words before the match ("ИИН:\nДоговор № 1234…").
+    separates them, and so do words before the match ("ИИН:\nДоговор № 1234…"). A label
+    may itself wrap ("Дата\nрождения: …").
     """
-    left = _label_window(text, start, max_distance + 40)
+    left = text[max(0, start - (max_distance + 80)) : start]
     for found in pattern.finditer(left):
+        if _BLANK_LINE.search(found.group()):
+            continue  # "Дата" and "рождения" in two paragraphs are not one label
         gap = left[found.end() :]
+        if has_barrier(gap):
+            continue
+        breaks = list(_LINE_BREAK.finditer(gap))
+        if len(breaks) > 1 or (breaks and gap[breaks[-1].end() :].strip()):
+            continue  # a blank line between, or words before the match on its line
         tail = regex.sub(r"^\w*", "", gap)  # rest of the label word, e.g. "ИИН" -> "ИИН:"
-        if len(tail) <= max_distance and not any(c.isdigit() for c in gap):
+        tail = _FORMAT_HINT.sub("", tail, count=1)
+        if len(tail) <= max_distance:
             return True
     return False
 
 
+# "(число, месяц, год)", "(полностью)", "(дд.мм.гггг)": not "(не указана)". Also after
+# a word of the label's own ("Дата рождения заявителя (полностью): ...").
+_FORMAT_HINT = regex.compile(
+    r"\s*\((?![^)]*(?<!\w)(?:не|нет|not|жоқ|n/a)(?!\w))[^()\d\r\n]{1,60}\)", regex.IGNORECASE
+)
+
+
+# What a blackout replacement is made of. In anonymized output it stands where a value
+# was; a label before it belonged to that value, not to the next one, just as a
+# placeholder's digits ("[KZ_IIN_001]") stop it.
+REDACTION_MARK = "█"
+
+
+def has_barrier(gap: str) -> bool:
+    """Whether text between a label and a value separates them: a digit or a redaction
+    mark."""
+    return any(c.isdigit() or c == REDACTION_MARK for c in gap)
+
+
+def has_label_after(
+    text: str, end: int, pattern: regex.Pattern[str], max_distance: int = 8
+) -> bool:
+    """True if a context word directly follows the match on its line: "1998 г.р.".
+
+    Nothing between them may contain a digit or a redaction mark, and the label must
+    start within ``max_distance`` characters of the match.
+    """
+    right = same_line_after(text, end, max_distance + 40)
+    found = pattern.search(right)
+    return (
+        found is not None
+        and found.start() <= max_distance
+        and not has_barrier(right[: found.start()])
+    )
+
+
 _LINE_BREAK = regex.compile(r"\r\n|\r|\n")
-
-
-def _label_window(text: str, start: int, size: int) -> str:
-    """Up to ``size`` characters before ``start`` on its line; when the match starts the
-    line, the end of the previous line instead, unless that line is blank."""
-    window = text[max(0, start - size) : start]
-    breaks = list(_LINE_BREAK.finditer(window))
-    if not breaks:
-        return window
-    last = breaks[-1]
-    if window[last.end() :].strip():
-        return window[last.end() :]  # words before the match on its own line
-    previous_start = breaks[-2].end() if len(breaks) > 1 else 0
-    return window[previous_start:]
+_BLANK_LINE = regex.compile(r"(?:\r\n|\r|\n)[^\S\r\n]*(?:\r\n|\r|\n)")
 
 
 def _same_line_before(text: str, start: int, size: int) -> str:
@@ -118,7 +168,8 @@ def _same_line_before(text: str, start: int, size: int) -> str:
     return window[cut + 1 :]
 
 
-def _same_line_after(text: str, end: int, size: int) -> str:
+def same_line_after(text: str, end: int, size: int) -> str:
+    """Up to ``size`` characters after ``end``, up to the end of its line."""
     window = text[end : end + size]
     breaks = [i for i in (window.find("\n"), window.find("\r")) if i >= 0]
     return window[: min(breaks)] if breaks else window

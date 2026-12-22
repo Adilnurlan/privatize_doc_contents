@@ -20,6 +20,12 @@ from engine.core.document_ir.text_builder import build_text_document
         ("KZ_IBAN", "KZ89 998K ZT00\n0001 2345", "KZ89998KZT0000012345"),
         ("PAYMENT_CARD", "4111 1111 1111 1111", "4111-1111-1111-1111"),
         ("BIC", "PRMRKZKAXXX", "PRMRKZKA"),
+        ("DATE_OF_BIRTH", "12.08.1992", "12 августа 1992"),
+        ("DATE_OF_BIRTH", "1992-08-12", "12/08/1992"),
+        ("DATE_OF_BIRTH", "1992 жылғы 12 тамыз", "12 August 1992"),
+        ("DATE_OF_BIRTH", "1960", " 1960 "),
+        ("DATE_OF_BIRTH", "март 1998", "March 1998"),
+        ("DATE_OF_BIRTH", "12.08.1992 г.", "12.08.1992"),
     ],
 )
 def test_equivalent_values_share_a_key(entity_type: str, a: str, b: str) -> None:
@@ -28,6 +34,10 @@ def test_equivalent_values_share_a_key(entity_type: str, a: str, b: str) -> None
 
 def test_different_values_differ() -> None:
     assert normalization_key("PERSON", "Иванов") != normalization_key("PERSON", "Иванова")
+    # A year is not the full date in that year.
+    assert normalization_key("DATE_OF_BIRTH", "1992") != normalization_key(
+        "DATE_OF_BIRTH", "12.08.1992"
+    )
 
 
 def _entities(text: str, items: list[tuple[str, str, int]]) -> list[DetectedEntity]:

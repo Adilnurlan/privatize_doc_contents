@@ -4,26 +4,45 @@ A table cell has no sentence around it, so NER often misses a bare "Иванов
 IIN with a typo gets no "ИИН" label next to it. The column header supplies that context:
 in a column titled "ФИО", every value is a candidate person name; in a column titled
 "ИИН", every value with enough digits is a candidate IIN, valid checksum or not; the same
-for BINs, IBANs ("ИИК"), card numbers and, when asked for, BICs. A "ИИН/БИН" column
-types each value by its shape.
+for BINs, IBANs ("ИИК"), card numbers, dates of birth ("Дата рождения": a date or a
+year) and, when asked for, BICs. A "ИИН/БИН" column types each value by its shape.
 
 Hints are candidates for review (method ``context``, score 0.6), never silent decisions.
-The header is the first row of a table (a sheet, a DOCX table, or the whole CSV file)
-with at least one recognized column title, among its first rows: a sheet often starts
-with a caption such as "Список сотрудников" above the real header. Keywords are a small
-fixed list, compared after normalization (case, "ё", punctuation, spaces); a header
-matches when it *is* a keyword, so "Наименование товара" or "Name of product" do not
-make a column personal.
+A table is a sheet, a DOCX table or the whole CSV file; a cell is all its paragraphs.
+Keywords are a small fixed list, compared after normalization (case, "ё", punctuation,
+spaces); a title matches when it *is* a keyword, so "Наименование товара" or "Name of
+product" do not make a column personal. A format hint in brackets and whose it is do
+not count: "Дата рождения (дд.мм.гггг)" and "Дата рождения сотрудника" are "дата
+рождения".
+
+Forms put the label to the left of its value: a row "Дата рождения | 13.03.1998" of an
+анкета, or "Ответственный: | Сидоров А." above a table. A keyword is a form label when
+it ends with a colon before a value, or when its column holds keywords of two types or
+more, each before a plausible value (a column of labels); its value is the next
+non-empty cell to its right, so a label merged over two columns still reaches it. A
+column of one repeated keyword ("Клиент", "Сотрудник" as a contact type) is data.
+
+The header row is, among the first rows, the one with the most titles: keywords that
+are not form labels, with nothing above them but other titles, captions (a row of one
+cell, "Список сотрудников") and form rows. A keyword under a non-keyword title ("Тип" |
+"Клиент") is a value. Below the header, every cell of a titled column is a candidate,
+except the title repeated (a header row repeated on every page) and form labels.
+
+A date-of-birth hint covers the dates in its cell ("13.03.1998" of "13.03.1998, г.
+Алматы" under "Дата и место рождения") or the year ("1998" of "1998 г."), or the whole
+cell when nothing but a time or punctuation is next to its one date.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 
 import regex
 
 from engine.core.detection.entity_types import (
     BIC,
+    DATE_OF_BIRTH,
     EMAIL_ADDRESS,
     IP_ADDRESS,
     KZ_BIN,
@@ -35,6 +54,8 @@ from engine.core.detection.entity_types import (
 )
 from engine.core.detection.models import DetectedEntity, DetectionMethod
 from engine.core.document_ir.models import BlockKind, DocumentIR, Language, TextBlock
+from engine.recognizers.common.date_of_birth import NOUN_LABELS, PLURAL_LABELS
+from engine.recognizers.common.dates import find_dates, find_month_years
 from engine.recognizers.kazakh.bin import is_bin_shaped
 from engine.recognizers.kazakh.iban import compact_iban
 
@@ -156,6 +177,16 @@ HEADER_KEYWORDS: dict[str, frozenset[str]] = {
         }
     ),
     BIC: frozenset({"бик", "бик банка", "bic", "swift", "swift код", "swift code", "бск"}),
+    DATE_OF_BIRTH: frozenset(
+        {
+            # The recognizer's labels ("Дата и место рождения", "Туылған күні"), and:
+            *NOUN_LABELS,
+            *PLURAL_LABELS,
+            "born",
+            "г.р",  # a column of birth years
+            "г/р",
+        }
+    ),
 }
 
 # A column of both kinds of 12-digit identifiers ("ИИН/БИН" of counterparties): each
@@ -186,8 +217,39 @@ _NORMALIZED_KEYWORDS = {
 _NORMALIZED_MIXED = frozenset(normalize_header(k) for k in MIXED_ID_HEADERS)
 
 
+_ALL_TYPES = frozenset(HEADER_KEYWORDS)
+# "Дата рождения (дд.мм.гггг)", "ФИО (полностью)": the title without its hint.
+_BRACKETED_HINT = regex.compile(r"\s*\([^()]*\)\s*:?\s*$")
+# "Дата рождения сотрудника", "Телефон клиента": a title and whose it is.
+_OWNER = regex.compile(
+    r"\s+(?:сотрудника|работника|клиента|заявителя|ребенка|ребёнка|пациента|студента|"
+    r"абонента|заемщика|заёмщика|владельца|гражданина|участника|кандидата|супруга|супруги)"
+    r"\s*:?\s*$",
+    regex.IGNORECASE,
+)
+
+
 def _keyword_type(header: str, wanted: frozenset[str]) -> str | None:
-    normalized = normalize_header(header)
+    for variant in _header_variants(header):
+        found = _match_keyword(normalize_header(variant), wanted)
+        if found is not None:
+            return found
+    return None
+
+
+def _header_variants(header: str) -> list[str]:
+    variants = [header]
+    bare = _BRACKETED_HINT.sub("", header)
+    if bare != header and bare.strip():
+        variants.append(bare)
+    for text in list(variants):
+        owner_less = _OWNER.sub("", text)
+        if owner_less != text and owner_less.strip():
+            variants.append(owner_less)
+    return variants
+
+
+def _match_keyword(normalized: str, wanted: frozenset[str]) -> str | None:
     if normalized in _NORMALIZED_MIXED and wanted & {KZ_IIN, KZ_BIN}:
         return IIN_OR_BIN
     for entity_type, keywords in _NORMALIZED_KEYWORDS.items():
@@ -210,6 +272,8 @@ _LETTERS = regex.compile(r"\p{L}")
 _IBAN_LIKE = regex.compile(r"KZ[0-9A-Z]{14,22}")
 _CARD_CHARS = regex.compile(r"[\d*xX•∗]")
 _BIC_LIKE = regex.compile(r"(?i)[a-z]{4}[a-z]{2}[0-9a-z]{2}(?:[0-9a-z]{3})?")
+# A birth year as lists write it: "1998", "1998 г.", "1997г.", "1985 года", "1990 ж.".
+_YEAR = regex.compile(r"((?:19|20)\d\d)\s*(?:(?:г|гг|ж)\.?|года?|год|жыл\p{L}*)?\.?", regex.I)
 
 # Is a cell's text plausible for the type at all? Keeps "-", "н/д" and totals out.
 _PLAUSIBLE: dict[str, Callable[[str], bool]] = {
@@ -222,7 +286,134 @@ _PLAUSIBLE: dict[str, Callable[[str], bool]] = {
     KZ_IBAN: lambda t: _IBAN_LIKE.fullmatch(compact_iban(t)) is not None,
     PAYMENT_CARD: lambda t: len(_DIGITS.findall(t)) >= 4 and len(_CARD_CHARS.findall(t)) >= 12,
     BIC: lambda t: _BIC_LIKE.fullmatch(t.strip()) is not None,
+    DATE_OF_BIRTH: lambda t: (
+        bool(find_dates(t) or find_month_years(t)) or _YEAR.fullmatch(t.strip()) is not None
+    ),
 }
+_NO_LETTERS = regex.compile(r"[^\p{L}]*")
+
+
+def _hint_spans(entity_type: str, text: str) -> list[tuple[int, int]]:
+    """Where a hint goes in a cell: the cell, or for dates of birth the dates in it."""
+    start = len(text) - len(text.lstrip())
+    end = len(text.rstrip())
+    if entity_type != DATE_OF_BIRTH:
+        return [(start, end)]
+    dates = find_dates(text)
+    spans = [(d.start, d.end) for d in dates] or [
+        (m.start, m.end) for m in find_month_years(text, dates)
+    ]
+    if not spans:
+        year = _YEAR.fullmatch(text, start, end)
+        return [year.span(1)] if year else [(start, end)]  # "1998 г." -> "1998"
+    if len(spans) == 1:
+        rest = text[: spans[0][0]] + text[spans[0][1] :]
+        if _NO_LETTERS.fullmatch(rest.replace("T", " ")):
+            return [(start, end)]  # "1998-03-13 08:30:00", "13.03.1998;"
+    return spans
+
+
+@dataclass
+class _Cell:
+    """A table cell: its blocks (a DOCX cell has one per paragraph) and their text."""
+
+    row: int
+    column: int
+    blocks: list[TextBlock]
+    text: str = ""
+    keyword: str | None = None  # the type its text is a title of, any type
+    label: bool = False  # a form label: its value is to its right
+
+
+def _table_cells(blocks: list[TextBlock]) -> dict[int, list[_Cell]]:
+    """Rows of cells, in column order, of one table's blocks."""
+    by_place: dict[tuple[int, int], _Cell] = {}
+    for block in blocks:
+        place = (block.origin.row or 0, block.origin.column or 0)
+        cell = by_place.get(place)
+        if cell is None:
+            cell = by_place[place] = _Cell(place[0], place[1], [])
+        cell.blocks.append(block)
+    rows: dict[int, list[_Cell]] = {}
+    for cell in by_place.values():
+        cell.text = " ".join(b.text.strip() for b in cell.blocks if b.text.strip())
+        cell.keyword = _keyword_type(cell.text, _ALL_TYPES) if cell.text else None
+        rows.setdefault(cell.row, []).append(cell)
+    for cells in rows.values():
+        cells.sort(key=lambda c: c.column)
+    return dict(sorted(rows.items()))
+
+
+def _right_of(row: list[_Cell], cell: _Cell) -> _Cell | None:
+    """The next non-empty cell to the right: a merged label spans the columns between."""
+    return next((c for c in row if c.column > cell.column and c.text), None)
+
+
+def _plausible_value(entity_type: str, text: str) -> bool:
+    chosen = _cell_type(entity_type, text, _ALL_TYPES)
+    return chosen is not None and _PLAUSIBLE[chosen](text)
+
+
+def _mark_labels(rows: dict[int, list[_Cell]]) -> None:
+    """Find the form labels: keywords whose value is to their right.
+
+    A keyword ending with a colon before a value is one ("Ответственный:" | name). So is
+    every keyword of a column of labels: one with keywords of two types or more, each
+    with a plausible value to its right ("ФИО" | name, "Дата рождения" | date). A column
+    of one repeated keyword ("Клиент", "Сотрудник" as a type of contact) is data.
+    """
+    confirmed: dict[int, set[str]] = {}
+    for row in rows.values():
+        for cell in row:
+            if cell.keyword is None:
+                continue
+            value = _right_of(row, cell)
+            if value is None or value.keyword is not None:
+                continue
+            if cell.text.rstrip().endswith(":"):
+                cell.label = True
+            if _plausible_value(cell.keyword, value.text):
+                confirmed.setdefault(cell.column, set()).add(cell.keyword)
+    label_columns = {column for column, types in confirmed.items() if len(types) >= 2}
+    for row in rows.values():
+        for cell in row:
+            if cell.keyword is not None and cell.column in label_columns:
+                cell.label = True
+
+
+def _header(rows: dict[int, list[_Cell]], wanted: frozenset[str]) -> tuple[int, dict[int, str]]:
+    """The header row and the types of its columns.
+
+    A title is a keyword that is not a form label, in a column that is not a column of
+    labels, with nothing above it but other titles, captions (a row of one cell) and form
+    rows: a keyword under a title such as "Тип" is a value of that column. Of the first
+    rows, the one with the most titles is the header.
+    """
+    label_columns = {c.column for row in rows.values() for c in row if c.label}
+    above: dict[int, bool] = {}  # column -> a data cell is above
+    best_row, best_titles = 0, list[_Cell]()
+    for number, row in list(rows.items())[:HEADER_SEARCH_ROWS]:
+        titles = [
+            c
+            for c in row
+            if c.keyword is not None
+            and not c.label
+            and c.column not in label_columns
+            and not above.get(c.column, False)
+        ]
+        if len(titles) > len(best_titles):
+            best_row, best_titles = number, titles
+        filled = [c for c in row if c.text]
+        if len(filled) >= 2 and not any(c.label for c in row):
+            for cell in filled:
+                if cell.keyword is None:
+                    above[cell.column] = True
+    types: dict[int, str] = {}
+    for cell in best_titles:
+        entity_type = _keyword_type(cell.text, wanted)
+        if entity_type is not None:
+            types[cell.column] = entity_type
+    return best_row, types
 
 
 def column_hints(
@@ -230,7 +421,8 @@ def column_hints(
     entity_types: Iterable[str],
     language_of: Callable[[TextBlock], Language],
 ) -> list[DetectedEntity]:
-    """A candidate entity for every plausible cell under a recognized header."""
+    """A candidate entity for every plausible cell under a recognized header, and for
+    every value of a form label."""
     wanted = frozenset(entity_types)
     tables: dict[tuple[str | None, str | None], list[TextBlock]] = {}
     for block in document.blocks:
@@ -238,33 +430,53 @@ def column_hints(
             tables.setdefault((block.origin.sheet, block.origin.table), []).append(block)
 
     hints: list[DetectedEntity] = []
-    for cells in tables.values():
-        header_row, column_types = _header(cells, wanted)
-        if not column_types:
-            continue
-        for cell in cells:
-            column_type = column_types.get(cell.origin.column or 0)
-            if column_type is None or (cell.origin.row or 0) <= header_row:
+    hinted: set[tuple[str, int, int]] = set()
+
+    def add(cell: _Cell, label_type: str) -> None:
+        for block in cell.blocks:
+            entity_type = _cell_type(label_type, block.text, wanted)
+            if entity_type is None or not _PLAUSIBLE[entity_type](block.text):
                 continue
-            entity_type = _cell_type(column_type, cell.text, wanted)
-            if entity_type is None or not _PLAUSIBLE[entity_type](cell.text):
-                continue
-            start = len(cell.text) - len(cell.text.lstrip())
-            end = len(cell.text.rstrip())
-            hints.append(
-                DetectedEntity(
-                    entity_type=entity_type,
-                    original_text=cell.text[start:end],
-                    block_id=cell.id,
-                    start=start,
-                    end=end,
-                    score=HINT_SCORE,
-                    language=language_of(cell),
-                    location=document.location(cell.id, start),
-                    detection_method=DetectionMethod.CONTEXT,
-                    recognizer=RECOGNIZER,
+            for start, end in _hint_spans(entity_type, block.text):
+                if (block.id, start, end) in hinted:
+                    continue
+                hinted.add((block.id, start, end))
+                hints.append(
+                    DetectedEntity(
+                        entity_type=entity_type,
+                        original_text=block.text[start:end],
+                        block_id=block.id,
+                        start=start,
+                        end=end,
+                        score=HINT_SCORE,
+                        language=language_of(block),
+                        location=document.location(block.id, start),
+                        detection_method=DetectionMethod.CONTEXT,
+                        recognizer=RECOGNIZER,
+                    )
                 )
-            )
+
+    for blocks in tables.values():
+        rows = _table_cells(blocks)
+        _mark_labels(rows)
+        header_row, column_types = _header(rows, wanted)
+        for number, row in rows.items():
+            for cell in row:
+                # Under a title, except the title repeated and form labels.
+                column_type = column_types.get(cell.column)
+                if (
+                    column_type is not None
+                    and number > header_row
+                    and not cell.label
+                    and cell.keyword != column_type
+                ):
+                    add(cell, column_type)
+                # The value of a form label: "Дата рождения" | "13.03.1998".
+                if cell.label:
+                    label_type = _keyword_type(cell.text, wanted)
+                    value = _right_of(row, cell)
+                    if label_type is not None and value is not None and value.keyword is None:
+                        add(value, label_type)
     return hints
 
 
@@ -301,21 +513,3 @@ def author_hints(
             )
         )
     return hints
-
-
-def _header(cells: list[TextBlock], wanted: frozenset[str]) -> tuple[int, dict[int, str]]:
-    """The header row and its recognized columns: the first of the first rows that has
-    a recognized title."""
-    rows = sorted({cell.origin.row or 0 for cell in cells})[:HEADER_SEARCH_ROWS]
-    by_row: dict[int, list[TextBlock]] = {}
-    for cell in cells:
-        by_row.setdefault(cell.origin.row or 0, []).append(cell)
-    for row in rows:
-        column_types: dict[int, str] = {}
-        for cell in by_row[row]:
-            entity_type = _keyword_type(cell.text, wanted) if cell.origin.column else None
-            if entity_type and cell.origin.column:
-                column_types[cell.origin.column] = entity_type
-        if column_types:
-            return row, column_types
-    return 0, {}

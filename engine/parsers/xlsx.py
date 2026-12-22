@@ -9,8 +9,11 @@ What becomes a block (all of them are analyzed and can be anonymized):
 
 * every cell with a value on every sheet, hidden ones included: shared strings (with
   rich text and phonetic runs), inline strings, numbers (an IIN is often stored as a
-  number), dates stored as text, and cached results of formulas (``=A1`` keeps a copy
-  of A1). Cells are table cells with sheet, row and column, for column hints;
+  number), dates (a number in a date format, or an ISO date of type ``d``, is read as
+  ``1998-03-13``, the way the sheet shows it; an edited one is written back as text),
+  and cached results of formulas (``=A1`` keeps a copy of A1). Cells are table cells
+  with sheet, row and column, for column hints. Formulas saved without a result are
+  counted in a warning;
 * text literals in formulas: cell formulas, defined names, data validation lists,
   conditional formats, table formulas. Only the inside of ``"..."`` literals is a
   block, so a replacement can never change a reference or a function;
@@ -18,13 +21,18 @@ What becomes a block (all of them are analyzed and can be anonymized):
 * page headers and footers, without their formatting codes;
 * hyperlink display text and tooltips, external link targets, data validation prompts,
   filter values, table column names, text in number formats;
-* text in shapes, charts (titles, cached series values) and alt text;
-* pivot caches (copies of cell data), connections, cached values of external links;
-* document properties as in DOCX, and any text node of any other XML part.
+* text in shapes, charts (titles, cached series values; a cache in a date format is
+  read as dates, and an edited point is removed) and alt text;
+* pivot caches (copies of cell data, their dates included), connections, cached values
+  of external links;
+* document properties as in DOCX, the file's own dates (created, saved, printed,
+  threaded comments' dates) as ``timestamp`` blocks, and any text node of any other
+  XML part.
 
 Sheet names, defined names and table names are blocks too, but they are identifiers
 that formulas refer to: a replacement in one refuses the export (renaming them is not
-in Phase 2).
+in Phase 2). So do the dates of a pivot cache (``<d v="1998-03-13T00:00:00"/>``,
+``minDate``): they must stay dates for Excel to open the file.
 
 Not inspected: images (OCR is Phase 4); embedded objects, macros and shared-workbook
 revision logs, which are blocking warnings (decision 5).
@@ -55,9 +63,11 @@ from engine.parsers.ooxml.model import (
     SlotSlice,
     Syntax,
     add_authors,
+    add_timestamps,
     all_xml_text,
     embedded_warning,
     find_thumbnails,
+    is_date_code,
     is_font,
     is_media,
     is_vml,
@@ -153,6 +163,12 @@ _TEXT_ATTRIBUTES: dict[str, tuple[str, ...]] = {
     "textPr": ("sourceFile",),
 }
 _PIVOT_ATTRIBUTES = ("n", "caption", "name")
+# Dates of a pivot cache: items, the range of a date field, date grouping.
+_PIVOT_DATES: dict[str, tuple[str, ...]] = {
+    "d": ("v",),
+    "sharedItems": ("minDate", "maxDate"),
+    "rangePr": ("startDate", "endDate"),
+}
 # What a block outside the cells is, for the reviewer (BlockOrigin.field).
 _FIELD_NAMES = {
     "oddHeader": "header",
@@ -198,6 +214,12 @@ class XlsxModel(OoxmlModel):
     # Slot of a number or date cell's <v> -> (cell, has a formula).
     value_cells: dict[int, tuple[etree._Element, bool]] = field(default_factory=dict)
     formula_slots: set[int] = field(default_factory=set)
+    # Slot of a formula cell's cached result -> the cell, whatever the result's type.
+    formula_cells: dict[int, etree._Element] = field(default_factory=dict)
+    # Formula cells saved without a result (written by a program, not by Excel).
+    uncalculated: int = 0
+    # The workbook's dates count days from 1904-01-01 (old Mac Excel), not from 1900.
+    date1904: bool = False
     # Block id -> what the identifier is ("a sheet name").
     identifiers: dict[str, str] = field(default_factory=dict)
     sheet_names: dict[str, str] = field(default_factory=dict, repr=False)  # part -> name
@@ -217,7 +239,6 @@ class _Counts:
     hidden_sheets: int = 0
     hidden_rows: bool = False
     comments: int = 0
-    date_cells: int = 0
 
 
 def read_xlsx(data: bytes) -> XlsxModel:
@@ -233,6 +254,8 @@ def read_xlsx(data: bytes) -> XlsxModel:
     if root.tag != x("workbook"):
         raise DocumentError("unknown workbook format")
 
+    properties = root.find(x("workbookPr"))
+    model.date1904 = properties is not None and properties.get("date1904") in ("1", "true")
     counts = _Counts()
     sheets = _sheets(model, root, counts)
     owners = _owners(package, sheets)
@@ -266,9 +289,9 @@ def read_xlsx(data: bytes) -> XlsxModel:
         elif content_type == STYLES_TYPE:
             _read_number_formats(model, name)
         elif content_type == SHEET_DRAWING_TYPE:
-            read_drawing(model, name, BlockKind.TEXT_BOX)
+            read_drawing(model, name, BlockKind.TEXT_BOX, model.date1904)
         elif content_type in DRAWING_TYPES:
-            read_drawing(model, name)
+            read_drawing(model, name, date1904=model.date1904)
         elif content_type in REVISION_TYPES:
             counts.revisions += 1
         elif content_type == CORE_TYPE:
@@ -288,7 +311,7 @@ def read_xlsx(data: bytes) -> XlsxModel:
             counts.external_links += 1
             read_other_xml(model, name)
         elif package.is_xml(name):
-            read_other_xml(model, name)
+            read_other_xml(model, name, date1904=model.date1904)
         elif content_type == PRINTER_SETTINGS_TYPE:
             counts.printer_settings += 1
         elif is_media(package, name):
@@ -425,7 +448,7 @@ def _read_sheet(
     short = short_name(part).removeprefix("worksheets/")
     data = root.find(x("sheetData"))
     if data is not None:
-        _read_cells(model, part, short, sheet, data, date_styles, counts)
+        _read_cells(model, part, short, sheet, data, date_styles)
     counts.hidden_rows |= any(
         element.get("hidden") in ("1", "true") for element in root.iter(x("row"), x("col"))
     )
@@ -445,7 +468,6 @@ def _read_cells(
     sheet: str | None,
     data: etree._Element,
     date_styles: frozenset[int],
-    counts: _Counts,
 ) -> None:
     row_number = 0
     for row in data.iterchildren(x("row")):
@@ -468,11 +490,21 @@ def _read_cells(
                 if inline is not None:
                     model.add(block_id, BlockKind.TABLE_CELL, _rich_pieces(part, inline), origin)
             elif value is not None and cell_type in (*_VALUE_TYPES, "str"):
-                block = model.add(block_id, BlockKind.TABLE_CELL, [Slot(part, value)], origin)
+                slot = Slot(part, value)
+                if cell_type == "n" and _int(cell.get("s"), 0) in date_styles:
+                    # Shown as a date: read as one, so a date of birth can be found.
+                    slot = Slot(part, value, syntax=Syntax.DATE_SERIAL, date1904=model.date1904)
+                elif cell_type == "d":
+                    slot = Slot(part, value, syntax=Syntax.ISO_DATE)
+                block = model.add(block_id, BlockKind.TABLE_CELL, [slot], origin)
                 if block is not None and cell_type in _VALUE_TYPES:
                     model.value_cells[block.segments[0].slot] = (cell, formula is not None)
-                    if cell_type == "n" and _int(cell.get("s"), 0) in date_styles:
-                        counts.date_cells += 1
+                if block is not None and formula is not None:
+                    model.formula_cells[block.segments[0].slot] = cell
+            # An empty text result is a result (t="str"); no value at all is none.
+            empty = value is None or not (value.text or "").strip()
+            if formula is not None and empty and (value is None or cell_type != "str"):
+                model.uncalculated += 1
             if formula is not None:
                 _add_formula(
                     model,
@@ -680,6 +712,17 @@ def _read_threaded_comments(model: XlsxModel, part: str, sheet: str | None) -> i
         origin = _comment_origin(part, sheet, comment.get("ref", "").upper(), "threaded comment")
         if model.add(f"{short}#c{number}", BlockKind.COMMENT, [Slot(part, text)], origin):
             count += 1
+    add_timestamps(
+        model,
+        f"{short}#dates",
+        part,
+        (
+            Slot(part, c, "dT", removable=True)
+            for c in root.iter(f"{{{TC_NS}}}threadedComment")
+            if c.get("dT")
+        ),
+        "threaded comment dates",
+    )
     return count
 
 
@@ -737,6 +780,15 @@ def _read_pivot(model: XlsxModel, part: str) -> None:
                 [Slot(part, node, attribute)],
                 BlockOrigin(part=part, field="pivot cache"),
             )
+        for attribute in _PIVOT_DATES.get(local, ()):
+            block_id = f"{short}#{local}{number}.{attribute}"
+            if model.add(
+                block_id,
+                BlockKind.OTHER_TEXT,
+                [Slot(part, node, attribute)],
+                BlockOrigin(part=part, field="pivot cache"),
+            ):
+                model.identifiers[block_id] = "a pivot table's cached date"
 
 
 def _read_number_formats(model: XlsxModel, part: str) -> None:
@@ -754,7 +806,7 @@ def _read_number_formats(model: XlsxModel, part: str) -> None:
 
 def _date_styles(package: OoxmlPackage) -> frozenset[int]:
     """Indices of cell styles that show numbers as dates."""
-    from openpyxl.styles.numbers import BUILTIN_FORMATS, is_date_format
+    from openpyxl.styles.numbers import BUILTIN_FORMATS
 
     parts = [n for n in package.names if package.content_type(n) == STYLES_TYPE]
     if not parts:
@@ -768,7 +820,7 @@ def _date_styles(package: OoxmlPackage) -> frozenset[int]:
     for index, xf in enumerate(xfs.iterchildren(x("xf"))):
         format_id = _int(xf.get("numFmtId"), 0)
         code = custom.get(format_id) or BUILTIN_FORMATS.get(format_id, "")
-        if code and is_date_format(code):
+        if code and is_date_code(code):
             dates.add(index)
     return frozenset(dates)
 
@@ -817,20 +869,24 @@ def _warnings(model: XlsxModel, counts: _Counts) -> None:
                 "authors are replaced by 'Author'.",
             )
         )
-    if counts.date_cells:
-        add(
-            ProcessingWarning(
-                code="xlsx_date_cells",
-                message=f"{counts.date_cells} cell(s) hold dates stored as numbers. Dates of "
-                "birth in such cells are not detected yet: check them yourself.",
-            )
-        )
     if counts.pivots:
         add(
             ProcessingWarning(
                 code="xlsx_pivot_caches",
-                message="Pivot tables keep a cached copy of their source data. The copy is "
-                "analyzed and anonymized; refresh pivot tables after opening the file.",
+                message="Pivot tables keep a cached copy of their source data. Its text is "
+                "analyzed and anonymized; its dates are analyzed but cannot be changed, so a "
+                "date to anonymize there refuses the export. Refresh pivot tables after "
+                "opening the file.",
+            )
+        )
+    if model.uncalculated:
+        add(
+            ProcessingWarning(
+                code="xlsx_formulas_without_values",
+                message=f"{model.uncalculated} formula cell(s) were saved without their "
+                "calculated value (the file was written by a program, not by Excel), so "
+                "their results are not analyzed. Open the file in Excel, save it, and "
+                "analyze it again.",
             )
         )
     if counts.external_links:

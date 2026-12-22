@@ -3,10 +3,29 @@
 1. **Residuals.** No replaced value may still occur in the output: neither verbatim
    (case-insensitive, at word boundaries) nor, for phone numbers, IINs, BINs and card
    numbers, as the same digit sequence written differently, nor, for IBANs, with
-   different spacing. Values the reviewer explicitly rejected somewhere
-   in the document are allowed to remain; they are counted separately.
+   different spacing, nor, for dates of birth, as the same calendar date written another
+   way (either reading of "05/06/1979"; a spreadsheet formula's ``DATE(1979,6,5)``). A
+   date of birth that is a year alone, or a month and a year, is checked by the fresh
+   scan only: "1998" elsewhere in the output is not that person's birth year. Values the
+   reviewer explicitly rejected somewhere in the document are allowed to remain; they
+   are counted separately. So is a replaced value found only inside kept ones (a phone
+   line inside a kept number with its extension, an ambiguous date through a reading of
+   a kept date): every copy of it, in each way it is compared, must lie within a kept
+   value of the same type, found at word boundaries and also when split over two XML
+   text nodes (``"\n"`` between runs); one copy outside them is a residual.
 2. **Fresh scan.** The deterministic recognizers for the selected entity types run again on
-   the output. Identifiers they find that the reviewer did not reject were never reviewed.
+   the output. Identifiers they find that the reviewer did not reject were never reviewed;
+   one within a kept value of its own type is that kept value.
+   A date of birth is found by its label, and an output can put a label next to a date
+   the analysis saw without one: a removed value leaves "Дата рождения:" at the end of a
+   PDF line, a CSV header ends the line before the first record, the shared strings of a
+   workbook put a header before a cell's text. So a date the source document already had
+   (``known_dates``) is not a new finding there: the analysis looked at it and counted it
+   among the dates without a birth label. A replaced date of birth is never such a date.
+   Inside a block, a replacement can bring a label closer to a date ("Дата рождения
+   [ФИО]: 13.03.1998" from a long name): the changed blocks, with the plan applied
+   (``rescans``), are read again for dates of birth, a replaced date of birth standing
+   as a redaction mark (its label went with it).
 
 Verification fails on any residual and on any unreviewed identifier: the output is not
 written. The report contains counts only, never values.
@@ -14,14 +33,16 @@ written. The report contains counts only, never values.
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from collections import Counter
 from collections.abc import Iterable, Sequence
 
 import regex
 
 from engine.core.anonymization.models import VerificationReport
-from engine.core.anonymization.placeholders import normalization_key
+from engine.core.anonymization.placeholders import EXTENSION, normalization_key
 from engine.core.detection.entity_types import (
+    DATE_OF_BIRTH,
     KZ_BIN,
     KZ_IBAN,
     KZ_IIN,
@@ -30,9 +51,16 @@ from engine.core.detection.entity_types import (
     PHONE_NUMBER,
 )
 from engine.core.detection.models import DetectedEntity
-from engine.core.text_search import WordIndex
+from engine.core.text_search import NOT_AFTER_WORD, NOT_BEFORE_WORD, WordIndex
 from engine.recognizers.base import DeterministicRecognizer
 from engine.recognizers.common.bic import BicRecognizer
+from engine.recognizers.common.date_of_birth import DateOfBirthRecognizer
+from engine.recognizers.common.dates import (
+    date_keys,
+    find_dates,
+    find_month_years,
+    month_year_key,
+)
 from engine.recognizers.common.email import EmailRecognizer
 from engine.recognizers.common.ip_address import IpRecognizer
 from engine.recognizers.common.payment_card import PaymentCardRecognizer
@@ -41,7 +69,7 @@ from engine.recognizers.kazakh.bin import KzBinRecognizer
 from engine.recognizers.kazakh.iban import KzIbanRecognizer, compact_iban
 from engine.recognizers.kazakh.iin import KzIinRecognizer
 
-__all__ = ["default_scanners", "verify_output"]
+__all__ = ["default_scanners", "document_dates", "verify_output"]
 
 _DIGIT_RUN = regex.compile(r"\+?\d[\d\s().\-]{5,}\d")
 _DIGIT_TYPES = {PHONE_NUMBER, KZ_IIN, KZ_BIN, PAYMENT_CARD}
@@ -61,6 +89,7 @@ def default_scanners(
         KzIbanRecognizer("ru"),
         PaymentCardRecognizer("ru"),
         BicRecognizer("ru"),
+        DateOfBirthRecognizer("ru"),
     ]
     return [s for s in scanners if s.ENTITY in wanted]
 
@@ -71,8 +100,173 @@ def _occurs(value: str, index: WordIndex, entity_type: str) -> bool:
     return index.contains(value.strip(), ignore_case=entity_type != PERSON)
 
 
-def _digit_keys(text: str, entity_type: str) -> set[str]:
-    return {normalization_key(entity_type, m.group()) for m in _DIGIT_RUN.finditer(text)}
+# A date in a spreadsheet formula, as the XML holds it: "DATE(1998,3,13)".
+_DATE_CALL = regex.compile(
+    r"(?<![\w.])DATE\s*\(\s*(\d{4})\s*[,;]\s*(\d{1,2})\s*[,;]\s*(\d{1,2})\s*\)", regex.I
+)
+_YEAR = regex.compile(r"(?<!\d)\d{4}(?!\d)")
+
+
+def _scan_keys(value: str) -> frozenset[str]:
+    """What a date of birth the fresh scan found is: its readings, month or year."""
+    readings = date_keys(value)
+    if readings:
+        return readings
+    month = month_year_key(value)
+    if month is not None:
+        return frozenset({month})
+    return frozenset(m.group() for m in _YEAR.finditer(value))
+
+
+def document_dates(texts: Iterable[str]) -> frozenset[str]:
+    """Every date, month and year in ``texts``, as :func:`verify_output` takes them in
+    ``known_dates``."""
+    keys: set[str] = set()
+    for text in texts:
+        dates = find_dates(text)
+        keys.update(k for d in dates for k in d.keys)
+        keys.update(m.key for m in find_month_years(text, dates))
+        keys.update(m.group() for m in _YEAR.finditer(text))
+    return frozenset(keys)
+
+
+Span = tuple[int, int]
+
+
+def _digit_spans(text: str, entity_type: str) -> dict[str, list[Span]]:
+    spans: dict[str, list[Span]] = {}
+    for m in _DIGIT_RUN.finditer(text):
+        spans.setdefault(normalization_key(entity_type, m.group()), []).append(m.span())
+    return spans
+
+
+def _date_spans(text: str) -> dict[str, list[Span]]:
+    """The calendar dates of a text by key (every reading), a formula's DATE(y,m,d) too."""
+    spans: dict[str, list[Span]] = {}
+    for date in find_dates(text):
+        for key in date.keys:
+            spans.setdefault(key, []).append((date.start, date.end))
+    for m in _DATE_CALL.finditer(text):
+        year, month, day = (int(g) for g in m.groups())
+        if 1 <= month <= 12 and 1 <= day <= 31:
+            spans.setdefault(f"{year:04d}-{month:02d}-{day:02d}", []).append(m.span())
+    return spans
+
+
+_IBAN_PIECE = regex.compile(r"[^\s-]+")
+
+
+def _compact_positions(text: str) -> tuple[str, list[int]]:
+    """The text as :func:`compact_iban` writes it, and where each character came from."""
+    pieces: list[str] = []
+    positions: list[int] = []
+    for m in _IBAN_PIECE.finditer(text):
+        piece = compact_iban(m.group())
+        if len(piece) == len(m.group()):
+            pieces.append(piece)
+            positions.extend(range(m.start(), m.end()))
+            continue
+        for offset, char in enumerate(m.group()):  # upper case made it longer ("ß")
+            compact = compact_iban(char)
+            pieces.append(compact)
+            positions.extend([m.start() + offset] * len(compact))
+    return "".join(pieces), positions
+
+
+def _value_pattern(value: str) -> str:
+    """A value as a pattern that also matches it split over XML text nodes, which the
+    XML surfaces join with line breaks (a Word run, a rich-text run)."""
+    parts: list[str] = []
+    for piece in regex.split(r"(\s+)", value):
+        if piece.isspace():
+            parts.append(r"\s+")
+        elif piece:
+            parts.append(r"\n?".join(regex.escape(char) for char in piece))
+    return "".join(parts)
+
+
+def _kept_spans(text: str, rejected: Sequence[DetectedEntity]) -> dict[str, list[Span]]:
+    """Where the values the reviewer kept are, by type, merged: at word boundaries, names
+    case-sensitively, as :func:`_occurs` matches them."""
+    values: dict[str, set[str]] = {}
+    for entity in rejected:
+        value = entity.original_text.strip()
+        if value:
+            values.setdefault(entity.entity_type, set()).add(value)
+    kept: dict[str, list[Span]] = {}
+    for entity_type, texts in values.items():
+        alternatives = "|".join(_value_pattern(v) for v in sorted(texts, key=len, reverse=True))
+        pattern = regex.compile(
+            rf"{NOT_AFTER_WORD}(?:{alternatives}){NOT_BEFORE_WORD}",
+            0 if entity_type == PERSON else regex.I,
+        )
+        spans = sorted(m.span() for m in pattern.finditer(text, overlapped=True))
+        merged: list[Span] = []
+        for start, end in spans:
+            if merged and start <= merged[-1][1]:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+            else:
+                merged.append((start, end))
+        kept[entity_type] = merged
+    return kept
+
+
+class _Surface:
+    """The output as the residual check reads it, with what it computes once."""
+
+    def __init__(self, text: str, rejected: Sequence[DetectedEntity]) -> None:
+        self.text = text
+        self.index = WordIndex(text)
+        self._kept = _kept_spans(text, rejected)
+        self._kept_starts = {t: [s for s, _ in spans] for t, spans in self._kept.items()}
+        self._digits: dict[str, dict[str, list[Span]]] = {}
+        self._compact: tuple[str, list[int]] | None = None
+        self._dates: dict[str, list[Span]] | None = None
+
+    def inside_kept(self, entity_type: str, span: Span) -> bool:
+        """Whether ``span`` lies inside a value of this type the reviewer kept."""
+        starts = self._kept_starts.get(entity_type)
+        if not starts:
+            return False
+        index = bisect_right(starts, span[0]) - 1
+        return index >= 0 and self._kept[entity_type][index][1] >= span[1]
+
+    def hits(self, entity: DetectedEntity, key: str) -> list[Span]:
+        """Every place a replaced value still is: as text, as the same digits, IBAN or
+        calendar date written another way."""
+        value, entity_type = entity.original_text.strip(), entity.entity_type
+        if entity_type == DATE_OF_BIRTH:
+            return self._date_hits(value)
+        spans = list(self.index.find(value, ignore_case=entity_type != PERSON))
+        # A digit run has no extension: a phone with one is matched as text and rescanned.
+        if entity_type in _DIGIT_TYPES and EXTENSION not in key:
+            if entity_type not in self._digits:
+                self._digits[entity_type] = _digit_spans(self.text, entity_type)
+            spans += self._digits[entity_type].get(key, [])
+        if entity_type == KZ_IBAN and len(key) >= 8:
+            if self._compact is None:
+                self._compact = _compact_positions(self.text)
+            compact, positions = self._compact
+            start = compact.find(key)
+            while start >= 0:
+                spans.append((positions[start], positions[start + len(key) - 1] + 1))
+                start = compact.find(key, start + 1)
+        return spans
+
+    def _date_hits(self, value: str) -> list[Span]:
+        readings = date_keys(value)
+        if not readings:
+            # A year, or a month and a year, is left to the fresh scan; anything else is
+            # matched as text.
+            if regex.fullmatch(r"\d{4}", value) or month_year_key(value) is not None:
+                return []
+            return list(self.index.find(value, ignore_case=True))
+        spans = list(self.index.find(value, ignore_case=True))
+        if self._dates is None:
+            self._dates = _date_spans(self.text)
+        for reading in readings:
+            spans += self._dates.get(reading, [])
+        return spans
 
 
 def verify_output(
@@ -80,6 +274,8 @@ def verify_output(
     replaced: Sequence[DetectedEntity],
     rejected: Sequence[DetectedEntity],
     scanners: Iterable[DeterministicRecognizer],
+    known_dates: frozenset[str] = frozenset(),
+    rescans: Sequence[str] = (),
 ) -> VerificationReport:
     rejected_keys = {
         (e.entity_type, normalization_key(e.entity_type, e.original_text)) for e in rejected
@@ -88,36 +284,50 @@ def verify_output(
 
     residual: Counter[str] = Counter()
     kept = 0
-    index = WordIndex(output)
-    digit_keys: dict[str, set[str]] = {}  # computed once per type, on first need
-    compact: str | None = None  # the output without whitespace, upper case, for IBANs
-    seen: set[tuple[str, str]] = set()
+    surface = _Surface(output, rejected)
+    seen: set[tuple[str, ...]] = set()
     for entity in replaced:
         key = (entity.entity_type, normalization_key(entity.entity_type, entity.original_text))
-        if key in seen:
+        # A date is checked by all its readings: "03/04/2015" and "03.04.2015" differ.
+        readings = date_keys(entity.original_text) if entity.entity_type == DATE_OF_BIRTH else ()
+        seen_key = (*key, *sorted(readings))
+        if seen_key in seen:
             continue
-        seen.add(key)
-        found = _occurs(entity.original_text, index, entity.entity_type)
-        if not found and entity.entity_type in _DIGIT_TYPES:
-            if entity.entity_type not in digit_keys:
-                digit_keys[entity.entity_type] = _digit_keys(output, entity.entity_type)
-            found = key[1] in digit_keys[entity.entity_type]
-        if not found and entity.entity_type == KZ_IBAN:
-            if compact is None:
-                compact = compact_iban(output)
-            found = len(key[1]) >= 8 and key[1] in compact
-        if not found:
+        seen.add(seen_key)
+        hits = surface.hits(entity, key[1])
+        if not hits:
             continue
         if key in rejected_keys or entity.original_text.casefold() in rejected_texts:
+            kept += 1
+        elif all(surface.inside_kept(entity.entity_type, hit) for hit in hits):
+            # Only inside values the reviewer kept: "+7 727 250 00 00" in the kept "+7 727
+            # 250 00 00 доб. 100", "03/04/2015" read as the kept "4 March 2015".
             kept += 1
         else:
             residual[entity.entity_type] += 1
 
+    replaced_dates = {
+        k for e in replaced if e.entity_type == DATE_OF_BIRTH for k in _scan_keys(e.original_text)
+    }
+    seen_dates = known_dates - replaced_dates
     unreviewed: Counter[str] = Counter()
+    scanners = list(scanners)
+    for scanner in scanners:
+        if scanner.ENTITY != DATE_OF_BIRTH:
+            continue
+        for text in rescans:
+            for result in scanner.analyze(text, None):
+                value = text[result.start : result.end]
+                if (DATE_OF_BIRTH, normalization_key(DATE_OF_BIRTH, value)) not in rejected_keys:
+                    unreviewed[DATE_OF_BIRTH] += 1
     for scanner in scanners:
         for result in scanner.analyze(output, None):
+            if surface.inside_kept(result.entity_type, (result.start, result.end)):
+                continue  # part of a value the reviewer kept: its main line, a date in it
             value = output[result.start : result.end]
             key = (result.entity_type, normalization_key(result.entity_type, value))
+            if result.entity_type == DATE_OF_BIRTH and not _scan_keys(value).isdisjoint(seen_dates):
+                continue  # the analysis saw this date in the source
             if key not in rejected_keys:
                 unreviewed[result.entity_type] += 1
 

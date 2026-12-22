@@ -70,8 +70,9 @@ def test_every_warning_code_has_a_kind() -> None:
     for path in ENGINE.rglob("*.py"):
         text = path.read_text(encoding="utf-8")
         codes.update(re.findall(r'code="([a-z0-9_]+)"', text))
-        if 'code=f"{prefix}_thumbnail_removed"' in text:
-            codes.update({"docx_thumbnail_removed", "xlsx_thumbnail_removed"})
+        for suffix in ("thumbnail_removed", "values_removed"):
+            if f'code=f"{{prefix}}_{suffix}"' in text:
+                codes.update({f"docx_{suffix}", f"xlsx_{suffix}"})
     assert len(codes) > 30
     assert sorted(codes - set(WARNING_KINDS)) == []
     assert sorted(set(WARNING_KINDS) - codes) == []  # no stale entries
@@ -131,9 +132,16 @@ def test_report_holds_no_values(case: object, analyzer: Analyzer) -> None:
     assert report.verification is not None
     assert report.verification.passed
     assert report.output_sha256 is not None
-    text = report.model_dump_json()
+    # A year of birth ("1985") turns up by chance in a hash or a size, which change with
+    # PyMuPDF's timestamps: numbers are matched as whole numbers, outside the hashes.
+    hashes = {"source_sha256", "output_sha256"}
+    assert all(re.fullmatch(r"[0-9a-f]{64}", getattr(report, name)) for name in hashes)
+    text = report.model_dump_json(exclude=hashes)
     for gold in case.gold:
-        assert gold.text not in text, gold.text
+        if gold.text.isdigit():
+            assert re.search(rf"(?<!\d){gold.text}(?!\d)", text) is None, gold.text
+        else:
+            assert gold.text not in text, gold.text
     assert case.name not in text
     assert "corpus-" not in text
     for sheet in ("Заметки", "Архив", "Реестр", "Notes", "Archive", "Register", "Тізілім"):

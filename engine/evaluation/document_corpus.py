@@ -23,7 +23,7 @@ import posixpath
 import zipfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 from xml.sax.saxutils import escape
 
@@ -48,6 +48,7 @@ KZ_IIN = "KZ_IIN"
 PHONE = "PHONE_NUMBER"
 EMAIL = "EMAIL_ADDRESS"
 KZ_IBAN = "KZ_IBAN"
+DATE_OF_BIRTH = "DATE_OF_BIRTH"
 
 # Where anonymizers usually miss text.
 TRAPS: Mapping[str, str] = {
@@ -55,6 +56,7 @@ TRAPS: Mapping[str, str] = {
     "deleted": "DOCX: tracked deletion (w:delText is still in the file)",
     "hidden-sheet": "XLSX: a hidden sheet",
     "number-cell": "XLSX: an IIN stored as a number",
+    "date-cell": "XLSX: a date of birth stored as a date (a number shown as a date)",
     "formula": "XLSX: a formula's string literal and its cached result",
     "chart-cache": "XLSX: a chart's cached copy of its labels",
     "invisible-layer": "PDF: invisible text over an image (an OCR layer)",
@@ -86,19 +88,21 @@ class _Labels:
     archive_sheet: str
     register_sheet: str
     account: str
+    birth: str
 
 
 _EN = _Labels(
     "Name", "IIN", "Phone", "Email", "Note", "See the comment.", "Removed:",
-    "Responsible:", "Score", "Notes", "Archive", "Register", "IBAN",
+    "Responsible:", "Score", "Notes", "Archive", "Register", "IBAN", "Date of birth",
 )  # fmt: skip
 _RU = _Labels(
     "ФИО", "ИИН", "Телефон", "Email", "Примечание", "См. комментарий.", "Удалено:",
-    "Ответственный:", "Ставка", "Заметки", "Архив", "Реестр", "ИИК",
+    "Ответственный:", "Ставка", "Заметки", "Архив", "Реестр", "ИИК", "Дата рождения",
 )  # fmt: skip
 _KK = _Labels(
     "Аты-жөні", "ЖСН", "Телефон", "Email", "Ескертпе", "Түсініктемені қараңыз.",
     "Жойылды:", "Жауапты:", "Ставка", "Жазбалар", "Мұрағат", "Тізілім", "ЖСК",
+    "Туған күні",
 )  # fmt: skip
 _LABELS = {"en": _EN, "ru": _RU, "kk": _KK, "mixed": _RU}
 
@@ -134,6 +138,7 @@ class _Row:
     email: str
     note: str
     account: str
+    birth: str
 
 
 def build_cases(samples: Sequence[Sample]) -> list[DocumentCase]:
@@ -149,7 +154,10 @@ def build_cases(samples: Sequence[Sample]) -> list[DocumentCase]:
 
 def all_text(document_format: DocumentFormat, data: bytes) -> str:
     """Everything a file holds as text, read without the engine's parsers."""
-    if document_format in (DocumentFormat.DOCX, DocumentFormat.XLSX):
+    if document_format is DocumentFormat.XLSX:
+        # A date cell holds a number; what it shows is the date.
+        return _ooxml_text(data, ("*",), raw=True) + "\n" + _workbook_dates(data)
+    if document_format is DocumentFormat.DOCX:
         return _ooxml_text(data, ("*",), raw=True)
     if document_format is DocumentFormat.PDF:
         return _pdf_all_text(data)
@@ -171,14 +179,46 @@ def _first(sample: Sample, entity_type: str) -> str:
 
 
 def _row(sample: Sample) -> _Row:
+    iin = _first(sample, KZ_IIN)
     return _Row(
         _first(sample, PERSON),
-        _first(sample, KZ_IIN),
+        iin,
         _first(sample, PHONE),
         _first(sample, EMAIL),
         sample.text.strip(),
         _first(sample, KZ_IBAN),
+        _first(sample, DATE_OF_BIRTH) or _iin_birth(iin),
     )
+
+
+_CENTURY = {"1": 1800, "2": 1800, "3": 1900, "4": 1900, "5": 2000, "6": 2000}
+
+
+def _iin_birth(iin: str) -> str:
+    """A register lists a person's date of birth next to their IIN: the date it encodes."""
+    century = _CENTURY.get(iin[6:7])
+    if len(iin) != 12 or century is None:
+        return ""
+    try:
+        birth = date(century + int(iin[:2]), int(iin[2:4]), int(iin[4:6]))
+    except ValueError:
+        return ""
+    return birth.strftime("%d.%m.%Y")
+
+
+def _row_birth(row: _Row, values: Sequence[tuple[str, str]], place: str) -> list[Gold]:
+    """Gold for a birth date the row adds (one derived from the IIN)."""
+    if not row.birth or (row.birth, DATE_OF_BIRTH) in values:
+        return []
+    return [Gold(row.birth, DATE_OF_BIRTH, place)]
+
+
+def _calendar_date(text: str) -> date | None:
+    """``03.11.1987`` as a date, to store it the way a spreadsheet does."""
+    try:
+        return datetime.strptime(text, "%d.%m.%Y").date()
+    except ValueError:
+        return None
 
 
 def _lines(sample: Sample) -> list[str]:
@@ -208,7 +248,8 @@ def _build_docx(group: str, samples: Sequence[Sample]) -> DocumentCase:
     revision = 100
     places = ("body", "split-runs", "table", "header", "footer", "comment", "deleted")
     for place, sample in _deal(samples, places):
-        gold += [Gold(text, kind, place) for text, kind in _values(sample)]
+        values = _values(sample)
+        gold += [Gold(text, kind, place) for text, kind in values]
         lines = _lines(sample)
         if place == "body":
             for line in lines:
@@ -222,6 +263,7 @@ def _build_docx(group: str, samples: Sequence[Sample]) -> DocumentCase:
                     run.italic = index % 12 == 0
         elif place == "table":
             rows.append(_row(sample))
+            gold += _row_birth(rows[-1], values, place)
         elif place in ("header", "footer"):
             story = section.header if place == "header" else section.footer
             for line in lines:
@@ -244,18 +286,23 @@ def _build_docx(group: str, samples: Sequence[Sample]) -> DocumentCase:
                 )
                 paragraph._p.append(deletion)
     if rows:
-        table = document.add_table(rows=1, cols=6)
-        for cell, title in zip(
-            table.rows[0].cells,
-            (labels.name, labels.iin, labels.phone, labels.email, labels.note, labels.account),
-            strict=True,
-        ):
+        titles = (
+            labels.name,
+            labels.iin,
+            labels.phone,
+            labels.email,
+            labels.note,
+            labels.account,
+            labels.birth,
+        )
+        table = document.add_table(rows=1, cols=len(titles))
+        for cell, title in zip(table.rows[0].cells, titles, strict=True):
             cell.text = title
         for row in rows:
             cells = table.add_row().cells
-            values = (row.name, row.iin, row.phone, row.email, row.note, row.account)
-            for cell, value in zip(cells, values, strict=True):
-                cell.text = value
+            texts = (row.name, row.iin, row.phone, row.email, row.note, row.account, row.birth)
+            for cell, text in zip(cells, texts, strict=True):
+                cell.text = text
     buffer = io.BytesIO()
     document.save(buffer)
     main = ("word/document.xml",)
@@ -308,6 +355,8 @@ def _build_xlsx(group: str, samples: Sequence[Sample]) -> DocumentCase:
             for text, kind in values:
                 numeric = kind == KZ_IIN and text == row.iin and not text.startswith("0")
                 gold.append(Gold(text, kind, "number-cell" if numeric else "table"))
+            if _calendar_date(row.birth) is None:
+                gold += _row_birth(row, values, "table")
             continue
         gold += [Gold(text, kind, place) for text, kind in values]
         if place == "cell":
@@ -328,12 +377,18 @@ def _build_xlsx(group: str, samples: Sequence[Sample]) -> DocumentCase:
             labels.note,
             labels.score,
             labels.account,
+            labels.birth,
         ]
     )
     cached: dict[str, str] = {}
     for index, row in enumerate(rows, start=2):
         iin: str | int = int(row.iin) if row.iin and not row.iin.startswith("0") else row.iin
-        register.append([row.name, iin, row.phone, row.email, row.note, index * 10, row.account])
+        birth: str | date = _calendar_date(row.birth) or row.birth
+        if isinstance(birth, date):
+            gold.append(Gold(birth.isoformat(), DATE_OF_BIRTH, "date-cell"))
+        register.append(
+            [row.name, iin, row.phone, row.email, row.note, index * 10, row.account, birth]
+        )
         if row.email:
             register.cell(row=index, column=4).hyperlink = f"mailto:{row.email}"
             gold.append(Gold(row.email, EMAIL, "hyperlink"))
@@ -369,6 +424,7 @@ def _build_xlsx(group: str, samples: Sequence[Sample]) -> DocumentCase:
         "hidden-sheet": _sheet(labels.archive_sheet),
         "table": _sheet(labels.register_sheet),
         "number-cell": _sheet(labels.register_sheet),
+        "date-cell": _sheet_dates(labels.register_sheet),
         "hyperlink": _sheet(labels.register_sheet, relationships=True),
         "comment": _parts(("xl/comments*",)),
         "chart-cache": _parts(("xl/charts/*",)),
@@ -486,6 +542,26 @@ def _sheet(title: str, relationships: bool = False) -> Locator:
         return "\n".join(texts)
 
     return read
+
+
+def _sheet_dates(title: str) -> Locator:
+    """The dates a sheet's cells hold as dates (numbers in a date format), ISO, read
+    with openpyxl: a date anonymized into text is no longer one."""
+    return lambda data: _workbook_dates(data, title)
+
+
+def _workbook_dates(data: bytes, title: str | None = None) -> str:
+    from openpyxl import load_workbook
+
+    workbook = load_workbook(io.BytesIO(data))
+    sheets = [workbook[title]] if title is not None else workbook.worksheets
+    return "\n".join(
+        cell.value.date().isoformat()
+        for sheet in sheets
+        for row in sheet.iter_rows()
+        for cell in row
+        if isinstance(cell.value, datetime)
+    )
 
 
 def _target(folder: str, target: str) -> str:
@@ -658,7 +734,11 @@ def _pdf_all_text(data: bytes) -> str:
                 if kind == "string":
                     texts.append(value)
             if document.xref_is_stream(xref):
-                texts.append((document.xref_stream(xref) or b"").decode("latin-1"))
+                stream = (document.xref_stream(xref) or b"").decode("latin-1")
+                # A font's ToUnicode map lists glyph codes in hex ("<0008> <2019>"), not
+                # document text; a year such as "2019" would match one of its codes.
+                if "begincmap" not in stream:
+                    texts.append(stream)
     return "\n".join(texts)
 
 
@@ -674,15 +754,28 @@ def _build_csv(group: str, samples: Sequence[Sample]) -> DocumentCase:
     buffer = io.StringIO()
     writer = csv.writer(buffer, delimiter=delimiter, lineterminator=newline)
     writer.writerow(
-        ["№", labels.name, labels.iin, labels.phone, labels.email, labels.note, labels.account]
+        [
+            "№",
+            labels.name,
+            labels.iin,
+            labels.phone,
+            labels.email,
+            labels.note,
+            labels.account,
+            labels.birth,
+        ]
     )
     gold = []
     for number, sample in enumerate(samples, start=1):
         row = _row(sample)
-        columns = {row.name, row.iin, row.phone, row.email, row.account}
-        writer.writerow([number, row.name, row.iin, row.phone, row.email, row.note, row.account])
-        for text, kind in _values(sample):
+        columns = {row.name, row.iin, row.phone, row.email, row.account, row.birth}
+        writer.writerow(
+            [number, row.name, row.iin, row.phone, row.email, row.note, row.account, row.birth]
+        )
+        values = _values(sample)
+        for text, kind in values:
             gold.append(Gold(text, kind, "column" if text in columns else "note"))
+        gold += _row_birth(row, values, "column")
     locators: dict[str, Locator] = {"column": decode_text, "note": decode_text}
     data = buffer.getvalue().encode(encoding)
     return _case(group, DocumentFormat.CSV, "csv", data, gold, locators)

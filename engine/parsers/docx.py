@@ -20,7 +20,10 @@ What becomes a block (all of them are analyzed and can be anonymized):
 * document properties: title, subject, keywords, description, category, template,
   custom properties. Author, "last modified by", company and manager are removed on
   export instead (decision 4);
-* any text node in any other XML part (custom XML data, unknown parts).
+* any text node in any other XML part (custom XML data, unknown parts);
+* the file's own dates, one ``timestamp`` block per part: when the file was created,
+  saved and printed, when revisions and comments were made, the date a date picker
+  stores. One that holds a replaced value is removed on export (it must stay a date).
 
 A block is a sequence of *segments*, each the whole text of one XML text node or
 attribute ("slot"), joined by virtual separators for tabs and breaks. The exporter maps
@@ -51,6 +54,7 @@ from engine.parsers.ooxml.model import (
     Slot,
     SlotSlice,
     add_authors,
+    add_timestamps,
     all_xml_text,
     embedded_warning,
     find_thumbnails,
@@ -75,6 +79,8 @@ W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 V_NS = "urn:schemas-microsoft-com:vml"
 O_NS = "urn:schemas-microsoft-com:office:office"
 W15_NS = "http://schemas.microsoft.com/office/word/2012/wordml"
+W16CEX_NS = "http://schemas.microsoft.com/office/word/2018/wordml/cex"
+W16DU_NS = "http://schemas.microsoft.com/office/word/2023/wordml/word16du"
 
 
 def w(tag: str) -> str:
@@ -96,6 +102,7 @@ STORY_KINDS: dict[str, BlockKind] = {
 }
 MAIN_TYPES = frozenset(t for t in STORY_KINDS if t.endswith("main+xml"))
 PEOPLE_TYPE = f"{_WML}.people+xml"
+COMMENTS_EXTENSIBLE_TYPE = f"{_WML}.commentsExtensible+xml"
 SETTINGS_TYPE = f"{_WML}.settings+xml"
 
 _TEXT = {w("t"), w("delText")}
@@ -150,8 +157,23 @@ def read_docx(data: bytes) -> DocxModel:
                 (Slot(name, p, f"{{{W15_NS}}}author") for p in root.iter(f"{{{W15_NS}}}person")),
                 "people",
             )
+        elif content_type == COMMENTS_EXTENSIBLE_TYPE:
+            root = package.xml(name).getroot()
+            read_other_xml(model, name, root)
+            date = f"{{{W16CEX_NS}}}dateUtc"
+            add_timestamps(
+                model,
+                f"{short_name(name)}#dates",
+                name,
+                (Slot(name, e, date, removable=True) for e in root.iter() if e.get(date)),
+                "comment dates",
+            )
         elif package.is_xml(name):
-            read_other_xml(model, name)
+            root = package.xml(name).getroot()
+            read_other_xml(model, name, root)
+            if is_wordprocessing(root):
+                # Styles and numbering keep formatting revisions (w:rPrChange) too.
+                _read_revisions(model, name, root)
         elif is_media(package, name):
             media += 1
         elif is_font(package, name):
@@ -186,12 +208,7 @@ def _read_story(model: DocxModel, part: str, story_kind: BlockKind) -> None:
         codes = [piece for piece, _, _ in items if _is_field(piece)]
         model.add(f"{base}:fld", BlockKind.FIELD_CODE, [_slot(part, p) for p in codes], origin)
 
-    add_authors(
-        model,
-        part,
-        (Slot(part, e, w("author")) for e in root.iter() if e.get(w("author")) is not None),
-        "revision or comment author",
-    )
+    _read_revisions(model, part, root)
     for number, element in enumerate(_attribute_holders(root), 1):
         for attribute in element.attrib:
             local = etree.QName(attribute).localname
@@ -206,6 +223,56 @@ def _read_story(model: DocxModel, part: str, story_kind: BlockKind) -> None:
                 )
 
 
+def is_wordprocessing(root: etree._Element) -> bool:
+    """A WordprocessingML part (document, styles, numbering, settings …)."""
+    return etree.QName(root).namespace == W_NS
+
+
+def _read_revisions(model: DocxModel, part: str, root: etree._Element) -> None:
+    """Who made a part's revisions and comments, and when."""
+    add_authors(
+        model,
+        part,
+        (Slot(part, e, w("author")) for e in root.iter() if e.get(w("author")) is not None),
+        "revision or comment author",
+    )
+    _read_timestamps(model, part, root)
+
+
+def _read_timestamps(model: DocxModel, part: str, root: etree._Element) -> None:
+    """When revisions and comments were made (TIMESTAMP), and the dates date pickers
+    store (OTHER_TEXT: they are the document's content)."""
+    short = short_name(part)
+    add_timestamps(
+        model,
+        f"{short}#dates",
+        part,
+        (
+            Slot(part, e, attribute, removable=True)
+            for e in root.iter()
+            for attribute in _REVISION_DATES
+            if e.get(attribute) is not None
+        ),
+        "revision and comment dates",
+    )
+    add_timestamps(
+        model,
+        f"{short}#datepickers",
+        part,
+        (
+            Slot(part, e, w("fullDate"), removable=True)
+            for e in root.iter(w("date"))
+            if e.get(w("fullDate")) is not None
+        ),
+        "date picker values",
+        # Content, not the file's own date: counted among the dates without a label
+        # when nothing marks it (a picker that shows "13 марта" holds the year too).
+        BlockKind.OTHER_TEXT,
+    )
+
+
+# Word writes a revision's local time, and Microsoft 365 its UTC time too.
+_REVISION_DATES = (w("date"), f"{{{W16DU_NS}}}dateUtc")
 _ATTRIBUTE_BLOCKS = {
     w("instr"),  # fldSimple
     w("tooltip"),  # hyperlink

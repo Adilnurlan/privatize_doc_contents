@@ -440,3 +440,467 @@ def test_identifiers_stored_as_numbers_are_found_and_removed(
     assert outcome.report.verification.passed
     assert raw not in sheet_xml(outcome.data)
     assert f"[{entity_type}_001]" in cell_xml(outcome.data, "B1")
+
+
+# --- dates ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("raw", "date1904", "text"),
+    [
+        ("35867", False, "1998-03-13"),
+        ("35867.5", False, "1998-03-13 12:00:00"),
+        ("34405", True, "1998-03-13"),  # the same day, counted from 1904
+        ("61", False, "1900-03-01"),
+        ("60", False, "60"),  # Excel's fictional 1900-02-29 and the days before it
+        ("0.75", False, "0.75"),  # a time of day alone
+        ("0", True, "0"),
+        ("-5", False, "-5"),
+        ("1e10", False, "1e10"),  # past year 9999
+        ("nan", False, "nan"),
+        ("abc", False, "abc"),
+    ],
+)
+def test_date_serials_read_as_dates(raw: str, date1904: bool, text: str) -> None:
+    from engine.parsers.ooxml.model import serial_to_text
+
+    assert serial_to_text(raw, date1904) == text
+
+
+def _dates_workbook(epoch: object = None) -> bytes:
+    import datetime as dt
+
+    workbook = openpyxl.Workbook()
+    if epoch is not None:
+        workbook.epoch = epoch
+    sheet = workbook.active
+    assert sheet is not None
+    sheet.append(["ФИО", "Дата рождения", "Дата договора", "Сумма"])
+    sheet.append(["Ким Виталий", dt.date(1998, 3, 13), dt.date(2025, 3, 1), 35867])
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    return buffer.getvalue()
+
+
+def test_date_cells_are_read_as_dates_and_numbers_stay_numbers() -> None:
+    from openpyxl.utils.datetime import CALENDAR_MAC_1904
+
+    for epoch in (None, CALENDAR_MAC_1904):
+        loaded = load_document(SourceFile("a.xlsx", _dates_workbook(epoch)))
+        cells = block_texts(loaded, BlockKind.TABLE_CELL)
+        # An amount of 35867 is a number: only a cell in a date format is a date.
+        assert [cells[f"sheet1!{r}"] for r in ("B2", "C2", "D2")] == [
+            "1998-03-13",
+            "2025-03-01",
+            "35867",
+        ]
+        assert "xlsx_date_cells" not in {w.code for w in loaded.warnings}
+
+
+def test_a_date_of_birth_cell_is_replaced_by_text(deterministic: Analyzer) -> None:
+    loaded = load_document(SourceFile("a.xlsx", _dates_workbook()))
+    analysis = deterministic.analyze(loaded.document)
+    dates = [
+        (e.block_id, e.original_text) for e in analysis.entities if e.entity_type == "DATE_OF_BIRTH"
+    ]
+    assert dates == [("sheet1!B2", "1998-03-13")]  # under "Дата рождения"
+    assert "dates_without_birth_label" in {w.code for w in analysis.warnings}
+    outcome = export_document(loaded, analysis)
+    assert outcome.report.verification.passed
+    assert 't="inlineStr"' in cell_xml(outcome.data, "B2")
+    assert "[DATE_OF_BIRTH_001]" in cell_xml(outcome.data, "B2")
+    assert "<v>45717</v>" in cell_xml(outcome.data, "C2")  # the contract date is kept
+    assert "xlsx_numbers_to_text" in {w.code for w in outcome.report.warnings}
+    reopened = openpyxl.load_workbook(io.BytesIO(outcome.data))
+    sheet = reopened.active
+    assert sheet is not None
+    assert sheet["B2"].value == "[DATE_OF_BIRTH_001]"
+
+
+def _birth_formula_workbook(formula: str, cached: str, cell_type: str | None = None) -> bytes:
+    """A date-of-birth cell holding a formula, with Excel's cached value."""
+    workbook = openpyxl.Workbook()
+    sheet = workbook.active
+    assert sheet is not None
+    sheet.append(["ФИО", "Дата рождения"])
+    sheet.append(["Ким Виталий", formula])
+    sheet["B2"].number_format = "DD.MM.YYYY"
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    files = parts(buffer.getvalue())
+    xml = files["xl/worksheets/sheet1.xml"].decode()
+    head = f' t="{cell_type}">' if cell_type else ">"
+    xml = re.sub(
+        r'(<c r="B2"[^>]*)>(<f>[^<]*</f>)(?:<v\s*/>|<v>[^<]*</v>)?',
+        lambda m: f"{m.group(1)}{head}{m.group(2)}<v>{cached}</v>",
+        xml,
+    )
+    files["xl/worksheets/sheet1.xml"] = xml.encode()
+    return zip_of(files)
+
+
+@pytest.mark.parametrize(
+    ("formula", "cached", "cell_type"),
+    [
+        ("=DATE(1998,3,13)", "35867", None),
+        ("=35867", "35867", None),
+        ("=DATE(1998,3,13)+0", "35867", None),
+        ("=DATE(1998,1+2,13)", "35867", None),  # arguments calculated
+        ("=DATE(1998,3,13.0)", "35867", None),
+        ("=DATE(98,3,13)", "35867", None),  # a year below 1900 counts from 1900
+        ("=DATE(1997,15,13)", "35867", None),  # month 15 of 1997 is March 1998
+        ('=VALUE("35867")', "35867", None),  # a number in a text literal
+        ("=1+1", "35867", None),  # a constant: Excel calculates it again
+        ('=TEXT(35867,"dd.mm.yyyy")', "13.03.1998", "str"),  # a text result
+        ('=IF(A2="","",TEXT(DATE(1998,3,13),"dd.mm.yyyy"))', "13.03.1998", "str"),
+    ],
+)
+def test_a_formula_that_writes_out_a_date_of_birth_refuses_the_export(
+    deterministic: Analyzer, formula: str, cached: str, cell_type: str | None
+) -> None:
+    data = _birth_formula_workbook(formula, cached, cell_type)
+    loaded = load_document(SourceFile("a.xlsx", data))
+    analysis = deterministic.analyze(loaded.document)
+    dates = {(e.block_id, e.entity_type) for e in analysis.entities}
+    assert ("sheet1!B2", "DATE_OF_BIRTH") in dates
+    with pytest.raises(DocumentError, match="The formula of cell Sheet!B2 writes out"):
+        export_document(loaded, analysis)
+
+
+def test_a_date_literal_in_a_formula_is_replaced(deterministic: Analyzer) -> None:
+    data = _birth_formula_workbook('=DATEVALUE("1998-03-13")', "35867")
+    loaded = load_document(SourceFile("a.xlsx", data))
+    analysis = deterministic.analyze(loaded.document)
+    outcome = export_document(loaded, analysis)
+    assert outcome.report.verification.passed
+    assert "1998-03-13" not in sheet_xml(outcome.data)
+    assert 'DATEVALUE("[DATE_OF_BIRTH_001]")' in cell_xml(outcome.data, "B2")
+
+
+@pytest.mark.parametrize(
+    "formula",
+    [
+        "=C2",
+        "=E2",  # "E" is a column here, not an exponent
+        "=e2",
+        "=E2+0",
+        "=E2*1",
+        '=IF(C2="",DATE(1900,1,1),C2)',  # a default that is not the value
+        "=MAX(C2,DATE(1950,1,1))",
+        "=[@DOB]",  # a structured reference is a reference, not an empty constant
+    ],
+)
+def test_a_formula_that_refers_to_other_cells_is_kept(
+    deterministic: Analyzer, formula: str
+) -> None:
+    data = _birth_formula_workbook(formula, "35867")
+    loaded = load_document(SourceFile("a.xlsx", data))
+    analysis = deterministic.analyze(loaded.document)
+    outcome = export_document(loaded, analysis)
+    assert f"<f>{formula[1:]}</f><v>[DATE_OF_BIRTH_001]</v>" in cell_xml(outcome.data, "B2")
+
+
+def test_a_formula_saved_without_its_value_is_reported() -> None:
+    workbook = openpyxl.Workbook()
+    sheet = workbook.active
+    assert sheet is not None
+    sheet.append(["ФИО", "Дата рождения"])
+    sheet.append(["Ким Виталий", "=DATE(1998,3,13)"])
+    buffer = io.BytesIO()
+    workbook.save(buffer)  # openpyxl does not calculate: <v></v>
+    loaded = load_document(SourceFile("a.xlsx", buffer.getvalue()))
+    warning = next(w for w in loaded.warnings if w.code == "xlsx_formulas_without_values")
+    assert warning.message.startswith("1 formula cell(s)")
+
+
+def test_iso_date_cells_are_read_like_date_serials(deterministic: Analyzer) -> None:
+    import datetime as dt
+
+    workbook = openpyxl.Workbook(iso_dates=True)
+    sheet = workbook.active
+    assert sheet is not None
+    sheet.append(["ФИО", "Дата рождения"])
+    sheet.append(["Ким Виталий", dt.datetime(1998, 3, 13)])
+    sheet.append(["Ли Анна", dt.datetime(1999, 4, 14, 10, 30)])
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    assert 't="d"><v>1998-03-13T00:00:00</v>' in sheet_xml(buffer.getvalue())
+    loaded = load_document(SourceFile("a.xlsx", buffer.getvalue()))
+    cells = block_texts(loaded, BlockKind.TABLE_CELL)
+    assert (cells["sheet1!B2"], cells["sheet1!B3"]) == ("1998-03-13", "1999-04-14 10:30:00")
+    outcome = export_document(loaded, deterministic.analyze(loaded.document))
+    assert outcome.report.verification.passed
+    assert "<t>[DATE_OF_BIRTH_001]</t>" in cell_xml(outcome.data, "B2")
+    assert "<t>[DATE_OF_BIRTH_002]</t>" in cell_xml(outcome.data, "B3")
+
+
+def _chart_over_birth_dates(
+    epoch: object = None, serials: tuple[int, int] = (35867, 36264)
+) -> bytes:
+    import datetime as dt
+
+    from openpyxl.chart import LineChart, Reference
+
+    workbook = openpyxl.Workbook()
+    if epoch is not None:
+        workbook.epoch = epoch
+    sheet = workbook.active
+    assert sheet is not None
+    for row in (
+        ["ФИО", "Дата рождения", "Стаж"],
+        ["Ким Виталий", dt.date(1998, 3, 13), 5],
+        ["Ли Анна", dt.date(1999, 4, 14), 3],
+    ):
+        sheet.append(row)
+    chart = LineChart()
+    chart.add_data(Reference(sheet, min_col=3, min_row=1, max_row=3), titles_from_data=True)
+    chart.set_categories(Reference(sheet, min_col=2, min_row=2, max_row=3))
+    sheet.add_chart(chart, "E2")
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    files = parts(buffer.getvalue())
+    # Excel caches the categories in the column's date format.
+    files["xl/charts/chart1.xml"] = re.sub(
+        r"(<cat><numRef><f>[^<]*</f>)",
+        r'\1<numCache><formatCode>dd\\.mm\\.yyyy</formatCode><ptCount val="2"/>'
+        rf'<pt idx="0"><v>{serials[0]}</v></pt><pt idx="1"><v>{serials[1]}</v></pt></numCache>',
+        files["xl/charts/chart1.xml"].decode(),
+    ).encode()
+    return zip_of(files)
+
+
+@pytest.mark.parametrize("in_1904", [False, True])
+def test_dates_cached_in_a_chart_are_found_and_removed(
+    deterministic: Analyzer, in_1904: bool
+) -> None:
+    from openpyxl.utils.datetime import CALENDAR_MAC_1904
+
+    # A chart that names no date system counts like its workbook (34405 is 1998-03-13
+    # from 1904).
+    data = (
+        _chart_over_birth_dates(CALENDAR_MAC_1904, (34405, 34802))
+        if in_1904
+        else _chart_over_birth_dates()
+    )
+    loaded = load_document(SourceFile("a.xlsx", data))
+    chart = {b.id: b.text for b in loaded.document.blocks if b.id.startswith("charts/")}
+    assert sorted(t for t in chart.values() if t.startswith("19")) == ["1998-03-13", "1999-04-14"]
+    analysis = deterministic.analyze(loaded.document)
+    in_chart = [e for e in analysis.entities if e.block_id in chart]
+    assert sorted(e.entity_type for e in in_chart) == ["DATE_OF_BIRTH"] * 2
+    outcome = export_document(loaded, analysis)
+    assert outcome.report.verification.passed
+    xml = parts(outcome.data)["xl/charts/chart1.xml"].decode()
+    assert "<v>" not in xml.split("<cat>")[1].split("</cat>")[0]
+    assert '<ptCount val="2"/></numCache>' in xml  # the points go, the cache stays valid
+    assert "xlsx_values_removed" in {w.code for w in outcome.report.warnings}
+    openpyxl.load_workbook(io.BytesIO(outcome.data))
+
+
+def _pivot_over_birth_dates() -> bytes:
+    import datetime as dt
+
+    workbook = openpyxl.Workbook()
+    sheet = workbook.active
+    assert sheet is not None
+    sheet.append(["ФИО", "Дата рождения"])
+    sheet.append(["Ким Виталий", dt.date(1998, 3, 13)])
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    files = parts(buffer.getvalue())
+    namespace = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    files["xl/pivotCache/pivotCacheDefinition1.xml"] = (
+        f'<?xml version="1.0"?><pivotCacheDefinition xmlns="{namespace}" recordCount="1">'
+        '<cacheSource type="worksheet"><worksheetSource ref="A1:B2" sheet="Sheet"/>'
+        '</cacheSource><cacheFields count="1"><cacheField name="Дата рождения" numFmtId="14">'
+        '<sharedItems containsDate="1" containsNonDate="0" containsSemiMixedTypes="0" '
+        'containsString="0" minDate="1998-03-13T00:00:00" maxDate="1998-03-13T00:00:00" '
+        'count="1"><d v="1998-03-13T00:00:00"/></sharedItems></cacheField></cacheFields>'
+        "</pivotCacheDefinition>"
+    ).encode()
+    content_type = "application/vnd.openxmlformats-officedocument.spreadsheetml"
+    types = (
+        files["[Content_Types].xml"]
+        .decode()
+        .replace(
+            "</Types>",
+            '<Override PartName="/xl/pivotCache/pivotCacheDefinition1.xml" '
+            f'ContentType="{content_type}.pivotCacheDefinition+xml"/></Types>',
+        )
+    )
+    files["[Content_Types].xml"] = types.encode()
+    return zip_of(files)
+
+
+def test_pivot_cache_dates_are_read_and_cannot_be_changed(deterministic: Analyzer) -> None:
+    loaded = load_document(SourceFile("a.xlsx", _pivot_over_birth_dates()))
+    pivot = {b.id: b.text for b in loaded.document.blocks if b.origin.field == "pivot cache"}
+    assert (
+        sorted(t for t in pivot.values() if t.startswith("1998")) == ["1998-03-13T00:00:00"] * 3
+    )  # the item, minDate and maxDate
+    analysis = deterministic.analyze(loaded.document)
+    copies = [e for e in analysis.entities if e.block_id in pivot]
+    assert {(e.entity_type, e.original_text) for e in copies} == {("DATE_OF_BIRTH", "1998-03-13")}
+    with pytest.raises(DocumentError, match="pivot table's cached date") as refused:
+        export_document(loaded, analysis)
+    # Leaving the field out of the layout does not empty the cache: that is no advice.
+    assert "source range" in str(refused.value)
+    assert "remove that field" not in str(refused.value)
+    # Kept by the reviewer, the copies stay and the export goes through.
+    for entity in copies:
+        entity.status = ReviewStatus.REJECTED
+    outcome = export_document(loaded, analysis)
+    assert outcome.report.verification.passed
+    assert "[DATE_OF_BIRTH_001]" in cell_xml(outcome.data, "B2")
+
+
+def test_a_merged_form_label_reaches_its_value(deterministic: Analyzer) -> None:
+    workbook = openpyxl.Workbook()
+    sheet = workbook.active
+    assert sheet is not None
+    rows = [("ФИО", "Иванов Иван Иванович"), ("Дата рождения", "13.03.1998")]
+    for row, (label, value) in enumerate(rows, 1):
+        sheet.cell(row, 1, label)
+        sheet.merge_cells(start_row=row, start_column=1, end_row=row, end_column=2)
+        sheet.cell(row, 3, value)
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    loaded = load_document(SourceFile("a.xlsx", buffer.getvalue()))
+    analysis = deterministic.analyze(loaded.document)
+    found = {(e.block_id, e.entity_type) for e in analysis.entities}
+    assert {("sheet1!C1", "PERSON"), ("sheet1!C2", "DATE_OF_BIRTH")} <= found
+    outcome = export_document(loaded, analysis)
+    assert outcome.report.verification.passed
+
+
+def _add_part(files: dict[str, bytes], name: str, content: str, content_type: str) -> None:
+    files[name] = content.encode()
+    types = (
+        files["[Content_Types].xml"]
+        .decode()
+        .replace("</Types>", f'<Override PartName="/{name}" ContentType="{content_type}"/></Types>')
+    )
+    files["[Content_Types].xml"] = types.encode()
+
+
+def test_dates_cached_in_an_excel_2016_chart_are_found_and_removed(
+    deterministic: Analyzer,
+) -> None:
+    files = parts(_dates_workbook())
+    namespace = "http://schemas.microsoft.com/office/drawing/2014/chartex"
+    _add_part(
+        files,
+        "xl/charts/chartEx1.xml",
+        f'<?xml version="1.0"?><cx:chartSpace xmlns:cx="{namespace}"><cx:chartData>'
+        '<cx:data id="0"><cx:numDim type="val"><cx:f>Sheet!$B$2</cx:f>'
+        '<cx:lvl ptCount="1" formatCode="dd\\.mm\\.yyyy"><cx:pt idx="0">35867</cx:pt>'
+        "</cx:lvl></cx:numDim></cx:data></cx:chartData></cx:chartSpace>",
+        "application/vnd.ms-office.chartex+xml",
+    )
+    loaded = load_document(SourceFile("a.xlsx", zip_of(files)))
+    analysis = deterministic.analyze(loaded.document)
+    assert ("DATE_OF_BIRTH", "1998-03-13") in {
+        (e.entity_type, e.original_text) for e in analysis.entities if "chartEx" in e.block_id
+    }
+    outcome = export_document(loaded, analysis)
+    assert outcome.report.verification.passed
+    assert "35867" not in parts(outcome.data)["xl/charts/chartEx1.xml"].decode()
+
+
+_FMTID = 'fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}"'
+
+
+def _with_custom_properties(data: bytes, properties: str) -> bytes:
+    files = parts(data)
+    _add_part(
+        files,
+        "docProps/custom.xml",
+        '<?xml version="1.0"?><Properties xmlns="http://schemas.openxmlformats.org/'
+        'officeDocument/2006/custom-properties" xmlns:vt="http://schemas.openxmlformats.org/'
+        f'officeDocument/2006/docPropsVTypes">{properties}</Properties>',
+        "application/vnd.openxmlformats-officedocument.custom-properties+xml",
+    )
+    files["_rels/.rels"] = (
+        files["_rels/.rels"]
+        .decode()
+        .replace(
+            "</Relationships>",
+            '<Relationship Id="rIdCustom" Type="http://schemas.openxmlformats.org/'
+            'officeDocument/2006/relationships/custom-properties" Target="docProps/custom.xml"/>'
+            "</Relationships>",
+        )
+        .encode()
+    )
+    return zip_of(files)
+
+
+@pytest.mark.parametrize(
+    "birth",
+    [
+        "<vt:filetime>1998-03-13T00:00:00Z</vt:filetime>",
+        "<vt:date>1998-03-13T00:00:00Z</vt:date>",
+        # A list of dates: the whole property goes, as one item cannot be taken out alone.
+        '<vt:vector size="2" baseType="filetime"><vt:filetime>2024-01-09T00:00:00Z'
+        "</vt:filetime><vt:filetime>1998-03-13T00:00:00Z</vt:filetime></vt:vector>",
+    ],
+)
+def test_a_date_property_that_is_the_date_of_birth_is_removed(
+    deterministic: Analyzer, birth: str
+) -> None:
+    data = _with_custom_properties(
+        _dates_workbook(),
+        f'<property {_FMTID} pid="2" name="Принят"><vt:filetime>2025-03-01T00:00:00Z'
+        f'</vt:filetime></property><property {_FMTID} pid="3" name="Рождён">{birth}</property>',
+    )
+    loaded = load_document(SourceFile("a.xlsx", data))
+    outcome = export_document(loaded, deterministic.analyze(loaded.document))
+    assert outcome.report.verification.passed
+    assert "xlsx_values_removed" in {w.code for w in outcome.report.warnings}
+    custom = parts(outcome.data)["docProps/custom.xml"].decode()
+    assert "1998" not in custom
+    assert 'name="Рождён"' not in custom  # the property goes: a date must stay a date
+    assert "2025-03-01T00:00:00Z" in custom
+    openpyxl.load_workbook(io.BytesIO(outcome.data))
+
+
+def test_a_kept_value_in_rich_text_is_still_the_kept_value(deterministic: Analyzer) -> None:
+    kept = "+7 727 250 00 00 доб. 100"
+    files = parts(
+        workbook_with({"A1": "Приёмная", "B1": "+7 727 250 00 00", "A2": "Бухгалтерия", "B2": kept})
+    )
+    strings = files["xl/sharedStrings.xml"].decode()
+    rich = (
+        '<si><r><t xml:space="preserve">+7 727 250 00 00</t></r>'
+        '<r><rPr><b/></rPr><t xml:space="preserve"> доб. 100</t></r></si>'
+    )
+    assert f"<si><t>{kept}</t></si>" in strings
+    files["xl/sharedStrings.xml"] = strings.replace(f"<si><t>{kept}</t></si>", rich).encode()
+    loaded = load_document(SourceFile("a.xlsx", zip_of(files)))
+    analysis = deterministic.analyze(loaded.document)
+    for entity in analysis.entities:
+        rejected = entity.original_text == kept or entity.entity_type == "PERSON"
+        entity.status = ReviewStatus.REJECTED if rejected else ReviewStatus.APPROVED
+    outcome = export_document(loaded, analysis)
+    # The replaced main line inside the kept number, split over two runs, is that number.
+    assert outcome.report.verification.passed
+    assert outcome.report.verification.kept_by_reviewer >= 1
+
+
+@pytest.mark.parametrize("code", ["[h]:mm", "[mm]:ss", "0.00"])
+def test_durations_are_numbers_not_dates(code: str) -> None:
+    workbook = openpyxl.Workbook()
+    sheet = workbook.active
+    assert sheet is not None
+    sheet.append(["Сотрудник", "Итого часов"])
+    sheet.append(["Ким Виталий", 62.5])  # 1500 hours: day 62.5 would be 1900-03-02
+    sheet["B2"].number_format = code
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    loaded = load_document(SourceFile("a.xlsx", buffer.getvalue()))
+    assert block_texts(loaded, BlockKind.TABLE_CELL)["sheet1!B2"] == "62.5"
+
+
+def test_an_empty_text_result_is_a_result() -> None:
+    data = _birth_formula_workbook('=IF(A2="","",A2)', "", "str")
+    loaded = load_document(SourceFile("a.xlsx", data))
+    assert "xlsx_formulas_without_values" not in {w.code for w in loaded.warnings}

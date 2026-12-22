@@ -35,6 +35,7 @@ from engine.core.anonymization.models import (
 )
 from engine.core.anonymization.placeholders import fill_missing_placeholders
 from engine.core.detection.conflicts import priority
+from engine.core.detection.entity_types import DATE_OF_BIRTH
 from engine.core.detection.models import (
     AnalysisResult,
     DetectedEntity,
@@ -42,8 +43,8 @@ from engine.core.detection.models import (
     ReviewStatus,
 )
 from engine.core.document_ir.models import DocumentIR
-from engine.core.verification.residual import default_scanners, verify_output
-from engine.recognizers.base import DeterministicRecognizer
+from engine.core.verification.residual import default_scanners, document_dates, verify_output
+from engine.recognizers.base import REDACTION_MARK, DeterministicRecognizer
 from engine.safe_logging import sensitive_values
 
 __all__ = [
@@ -57,7 +58,7 @@ __all__ = [
     "verify_surfaces",
 ]
 
-BLACKOUT_TEXT = "█████"
+BLACKOUT_TEXT = REDACTION_MARK * 5
 # Surfaces are joined with a blank line so that no value can run across two of them.
 SURFACE_SEPARATOR = "\n\n"
 
@@ -84,6 +85,12 @@ class ReplacementPlan:
     rejected: tuple[DetectedEntity, ...] = field(repr=False)
     approved: int = 0
     pending_redacted: int = 0
+    # Every date, month and year of the source document: a date of birth the fresh scan
+    # finds among them was seen by the analysis (see verify_output). Values, kept in memory.
+    known_dates: frozenset[str] = field(default=frozenset(), repr=False)
+    # The changed blocks with the plan applied, a replaced date of birth as a redaction
+    # mark: what the date-of-birth scan reads again (see verify_output).
+    rescans: tuple[str, ...] = field(default=(), repr=False)
 
     def by_block(self) -> dict[str, list[Replacement]]:
         grouped: dict[str, list[Replacement]] = {}
@@ -113,15 +120,36 @@ def plan_replacements(
         ]
         rejected = [e for e in entities if e.status is ReviewStatus.REJECTED]
         order = {block.id: index for index, block in enumerate(document.blocks)}
+        replacements = tuple(_merge(replaced, mode, order))
+        births = DATE_OF_BIRTH in analysis.entity_types
         return ReplacementPlan(
             mode=mode,
             pending_policy=pending,
-            replacements=tuple(_merge(replaced, mode, order)),
+            replacements=replacements,
             replaced=tuple(replaced),
             rejected=tuple(rejected),
             approved=sum(e.status is ReviewStatus.APPROVED for e in entities),
             pending_redacted=len(pending_entities) if pending is PendingPolicy.REDACT else 0,
+            known_dates=(
+                document_dates(block.text for block in document.blocks) if births else frozenset()
+            ),
+            rescans=_rescans(document, replacements) if births else (),
         )
+
+
+def _rescans(document: DocumentIR, replacements: Sequence[Replacement]) -> tuple[str, ...]:
+    by_block: dict[str, list[Replacement]] = {}
+    for replacement in replacements:
+        by_block.setdefault(replacement.block_id, []).append(replacement)
+    texts = []
+    for block_id, block_replacements in by_block.items():
+        text = document.block(block_id).text
+        for r in sorted(block_replacements, key=lambda r: r.start, reverse=True):
+            # A replaced date of birth took its label with it, whatever replaced it.
+            new = BLACKOUT_TEXT if r.entity_type == DATE_OF_BIRTH else r.text
+            text = text[: r.start] + new + text[r.end :]
+        texts.append(text)
+    return tuple(texts)
 
 
 def _merge(
@@ -181,6 +209,8 @@ def verify_surfaces(
             plan.replaced,
             plan.rejected,
             scanners if scanners is not None else default_scanners(entity_types),
+            plan.known_dates,
+            plan.rescans,
         )
 
 

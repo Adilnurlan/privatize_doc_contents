@@ -35,3 +35,30 @@ removed with the rest and must be rejected in review to keep them.
 * Model DATE, ORG and LOC labels as detections: low precision on the corpus, and no
   model separates a birth date from a contract date.
 * Removing every place name: too common, little gain, and documents become unreadable.
+
+## Amendment (step 2, 2026-12-22)
+
+Two kinds of date count as dates of birth without a label next to them, because the
+document itself says whose birth date they are: the same calendar date as a labelled
+date of birth elsewhere in the document (written another way), and a date equal to the
+birth date encoded in a valid IIN detected in the document. A year alone, or a month
+and a year, is never spread this way. Both are listed in
+`docs/architecture/categories.md`, step 2.
+
+The fresh scan of verification does not count a date of birth whose date the source
+document already had: the analysis saw that date and counted it among the dates without
+a birth label. Without this, an anonymized output that puts a label next to such a date
+(a removed value leaving its label, a CSV header before the first record, a reviewer's
+own replacement text) failed verification with a value the reviewer was never shown.
+Residuals are still checked by key against every date of the output.
+
+Two refinements after the second review. First, a replacement can itself put a label
+next to a date (a name replaced by the reviewer's "[ФИО]" right after "Дата рождения"),
+which the rule above would hide; so the blocks the plan changes are scanned again for
+dates of birth, with the plan applied, and one found there that the reviewer did not
+reject fails verification. Second, the file's own dates (creation and revision dates, a
+date picker's stored value, a chart's cached dates) are read as blocks: when one is a
+replaced date of birth it is removed on export, because it must stay a date and cannot
+take a placeholder. Before, such a file failed verification with nothing the reviewer
+could decide.
+

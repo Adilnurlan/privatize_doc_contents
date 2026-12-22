@@ -161,3 +161,166 @@ def test_no_keyword_belongs_to_two_types() -> None:
             assert keyword not in seen, (keyword, seen.get(keyword), entity_type)
             assert keyword not in _NORMALIZED_MIXED, keyword
             seen[keyword] = entity_type
+
+
+def test_date_of_birth_column_takes_dates_and_years() -> None:
+    found = hints(
+        "ФИО;Дата рождения;Дата приёма\n"
+        "Ким Виталий;07.02.1983;01.09.2015\n"
+        "Ли Анна;1985;01.09.2016\n"
+        "Пак Олег;-;н/д\n"
+        "Цой Инна;не указана;\n",
+        types=("DATE_OF_BIRTH",),
+    )
+    assert [(h.block_id, h.original_text) for h in found] == [
+        ("r2c2", "07.02.1983"),
+        ("r3c2", "1985"),
+    ]
+
+
+def test_a_form_labels_each_value_from_the_cell_on_its_left() -> None:
+    found = hints(
+        "ФИО;Иванова Анна Сергеевна\n"
+        "Дата рождения;13.03.1998\n"
+        "Телефон;+7 701 555 12 34\n"
+        "Адрес;г. Алматы\n",
+        types=("PERSON", "DATE_OF_BIRTH", "PHONE_NUMBER"),
+    )
+    assert sorted((h.block_id, h.entity_type, h.original_text) for h in found) == [
+        ("r1c2", "PERSON", "Иванова Анна Сергеевна"),
+        ("r2c2", "DATE_OF_BIRTH", "13.03.1998"),
+        ("r3c2", "PHONE_NUMBER", "+7 701 555 12 34"),
+    ]
+
+
+def test_a_single_label_needs_a_colon() -> None:
+    types = ("DATE_OF_BIRTH",)
+    assert [h.original_text for h in hints("Дата рождения:;13.03.1998\n", types=types)] == [
+        "13.03.1998"
+    ]
+    # One keyword in a row of data is a value, not a label: "Клиент" as a category.
+    assert hints("Тип;Описание\nКлиент;Новый договор\n", types=("PERSON",)) == []
+
+
+def test_a_header_may_have_a_format_hint() -> None:
+    found = hints(
+        "ФИО;Дата рождения (дд.мм.гггг)\nКим Виталий;07.02.1983\n", types=("DATE_OF_BIRTH",)
+    )
+    assert [h.original_text for h in found] == ["07.02.1983"]
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "Дата и место рождения",
+        "День рождения",
+        "Туылған күні",
+        "Date and place of birth",
+        "Д/р",
+        "Г.р.",
+        "Год рожд.",
+        "Дата рождения сотрудника",
+        "Число, месяц, год рождения",
+        "Туған күні, айы, жылы",
+        "Туған күні мен жері",
+    ],
+)
+def test_birth_headers_are_the_recognizer_labels(header: str) -> None:
+    found = hints(f"ФИО;{header}\nКим Виталий;07.02.1983\n", types=("DATE_OF_BIRTH",))
+    assert [h.original_text for h in found] == ["07.02.1983"]
+
+
+def test_a_birth_hint_covers_the_date_in_its_cell() -> None:
+    found = hints(
+        "ФИО;Дата и место рождения\n"
+        'Ким Виталий;"07.02.1983, г. Алматы"\n'
+        "Ли Анна;1985-04-02 08:30:00\n"
+        "Пак Олег;март 1990\n",
+        types=("DATE_OF_BIRTH",),
+    )
+    assert [h.original_text for h in found] == ["07.02.1983", "1985-04-02 08:30:00", "март 1990"]
+
+
+def test_a_column_of_labels_is_not_a_data_column() -> None:
+    # The first row of a form looks like a header ("ФИО" over a column), but the column
+    # under it holds labels, and they are not names.
+    found = hints(
+        "ФИО;Иванова Анна\nДата рождения;13.03.1998\nИИН;980313450123\nДолжность;бухгалтер\n",
+        types=("PERSON", "DATE_OF_BIRTH", "KZ_IIN"),
+    )
+    assert {h.block_id for h in found} == {"r1c2", "r2c2", "r3c2"}
+
+
+def test_a_repeated_header_row_keeps_the_column() -> None:
+    found = hints("ФИО;Сумма\nКим Виталий;100\nФИО;Сумма\nЛи Анна;200\nПак Олег;300\n")
+    assert [h.original_text for h in found] == ["Ким Виталий", "Ли Анна", "Пак Олег"]
+
+
+def test_a_form_whose_other_labels_are_unknown() -> None:
+    # Only "ФИО" and "Дата рождения" are keywords; the other labels are not names.
+    found = hints(
+        "ФИО;Иванов Иван Иванович\nДолжность;Менеджер\nОтдел;Продажи\nСтаж;5 лет\n"
+        "Дата рождения;13.03.1998\n",
+        types=("PERSON", "DATE_OF_BIRTH"),
+    )
+    assert sorted((h.block_id, h.entity_type) for h in found) == [
+        ("r1c2", "PERSON"),
+        ("r5c2", "DATE_OF_BIRTH"),
+    ]
+
+
+def test_a_form_line_above_the_table_is_not_its_header() -> None:
+    found = hints(
+        "Ведомость;;;\nОтветственный:;Сидоров А.А.;;\n;;;\n"
+        "№;ФИО;Город;Дата рождения\n1;Иванов Иван;Алматы;13.03.1998\n",
+        types=("PERSON", "DATE_OF_BIRTH"),
+    )
+    values = {(h.entity_type, h.original_text) for h in found}
+    assert {("PERSON", "Иванов Иван"), ("DATE_OF_BIRTH", "13.03.1998")} <= values
+    assert ("PERSON", "Город") not in values
+
+
+def test_a_birth_year_may_have_a_year_word() -> None:
+    found = hints(
+        "ФИО;Год рождения;Город\nИванов Иван;1998 г.;Алматы\nПетров Петр;1997г.;Астана\n"
+        "Сидоров Олег;1985 года;Шымкент\nКим Анна;1990 ж.;Алматы\n",
+        types=("DATE_OF_BIRTH",),
+    )
+    assert [h.original_text for h in found] == ["1998", "1997", "1985", "1990"]
+
+
+@pytest.mark.parametrize(
+    ("text", "types"),
+    [
+        # Keywords as values of a category column, a glossary, an inventory, events.
+        (
+            "Тип;Статус;Город\nКлиент;Активен;Алматы\nСотрудник;Уволен;Астана\n"
+            "Клиент;Новый;Шымкент\n",
+            ("PERSON",),
+        ),
+        (
+            "Термин;Определение\nКлиент;Физическое или юридическое лицо\n"
+            "Сотрудник;Работник Исполнителя\n",
+            ("PERSON",),
+        ),
+        (
+            "Наименование;Инв. номер;Кол-во\nТелефон;INV-100234;1\nТелефон;INV-100235;1\n",
+            ("PHONE_NUMBER",),
+        ),
+        (
+            "Event;Date;Place\nBirthday;13.03.2024;Office\nBirthday;20.05.2024;Cafe\n",
+            ("DATE_OF_BIRTH",),
+        ),
+    ],
+)
+def test_keywords_among_data_are_no_labels(text: str, types: tuple[str, ...]) -> None:
+    assert hints(text, types=types) == []
+
+
+def test_a_surname_equal_to_a_keyword_is_still_a_name() -> None:
+    found = hints(
+        "First name,Last name,Email\nTaylor,Swift,t.s@example.com\nWei,Pan,w.pan@example.com\n"
+        "John,Card,j.c@example.com\n".replace(",", ";"),
+        types=("PERSON",),
+    )
+    assert [h.original_text for h in found] == ["Taylor", "Swift", "Wei", "Pan", "John", "Card"]

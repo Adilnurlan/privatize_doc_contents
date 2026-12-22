@@ -74,6 +74,11 @@ class BlockKind(StrEnum):
     # that copies of it in the text are found.
     AUTHOR = "author"
     CHART_TEXT = "chart_text"
+    # Machine dates of the file: when it was created, saved or printed, when a revision or
+    # a comment was made, the value a date picker stores. Nobody reads them as text, but
+    # they can be the date of birth (a newborn's record made that day). One that gets a
+    # replacement is removed on export: a placeholder is no date.
+    TIMESTAMP = "timestamp"
     # Text found in a part the parser has no specific model for.
     OTHER_TEXT = "other_text"
 

@@ -64,9 +64,9 @@ NOT_PERSON_TERMS: frozenset[str] = frozenset(
         "TypeScript", "Ubuntu", "Vercel", "Vite", "Vue", "VueJS", "Webpack", "Zustand",
     )
 )  # fmt: skip
-# Labels of payment documents that models tag as people at the start of a line
-# ("Счёт на оплату", "Алушы: …"). None is a name. Compared like the terms above, with
-# "ё" read as "е".
+# Labels of payment documents and minutes that models tag as people at the start of a
+# line ("Счёт на оплату", "Алушы: …", "Слушали: …"). None is a name. Compared like the
+# terms above, with "ё" read as "е".
 DOCUMENT_LABELS: frozenset[str] = frozenset(
     {
         # ru
@@ -78,6 +78,13 @@ DOCUMENT_LABELS: frozenset[str] = frozenset(
         "отправитель",
         "контрагент",
         "реквизиты",
+        # headings of meeting minutes: "Слушали: …", "Постановили: …"
+        "слушали",
+        "постановили",
+        "решили",
+        "присутствовали",
+        "выступили",
+        "голосовали",
         # kk
         "алушы",
         "төлеуші",

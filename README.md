@@ -21,12 +21,13 @@ Status: Phase 2 (documents: TXT, CSV, DOCX, XLSX, PDF). See `CLAUDE.md` for requ
 | `EMAIL_ADDRESS` | structural validation, internationalized domains |
 | `IP_ADDRESS` | IPv4 / IPv6 via `ipaddress` |
 | `PERSON` | spaCy (English, Russian), XLM-RoBERTa KazNERD (Kazakh), names with initials |
+| `DATE_OF_BIRTH` | a date (ru/kk/en forms), a month and a year, or a year with a birth label ("Дата рождения", "г.р.", "туған күні", "DOB"), in a birth column or form row; the same date elsewhere; a date an IIN of the document encodes |
 | `BIC` | БИК / SWIFT of Kazakh banks. Off by default: it names a bank, not a person |
 
 Every type is on by default except `BIC`. Choose types with `--entities`, e.g.
-`--entities PERSON,KZ_IIN,KZ_BIN,KZ_IBAN,PAYMENT_CARD,PHONE_NUMBER,EMAIL_ADDRESS,IP_ADDRESS,BIC`
-to add BICs. Not detected yet: dates of birth, addresses, organization names (planned,
-`docs/architecture/categories.md`).
+`--entities PERSON,KZ_IIN,KZ_BIN,KZ_IBAN,PAYMENT_CARD,PHONE_NUMBER,EMAIL_ADDRESS,IP_ADDRESS,DATE_OF_BIRTH,BIC`
+to add BICs. Dates without a birth label are left and counted in the report. Not
+detected yet: addresses, organization names (planned, `docs/architecture/categories.md`).
 
 Languages: English, Russian, Kazakh, also mixed inside one document.
 
@@ -53,7 +54,8 @@ privacy-engine process contract.txt                 # analyze + anonymize, no re
 ```
 
 * Review: approving or rejecting a value decides every pending occurrence of it (same
-  text and type); `a1` / `r1` decide one occurrence only. `--approve-text` and
+  text and type, or the same normalized value: `12.08.1992` and `12 августа 1992`,
+  `87011234567` and `+7 701 123 4567`); `a1` / `r1` decide one occurrence only. `--approve-text` and
   `--reject-text` decide a value without the interactive loop.
 * Formats: plain text, CSV/TSV, DOCX, XLSX and PDF. The format is detected from the
   file's content; `privacy-engine doctor` lists what is supported.
@@ -65,7 +67,17 @@ privacy-engine process contract.txt                 # analyze + anonymize, no re
   cannot be read refuse the export (OCR is Phase 4). Check the pages named in a
   `pdf_layout_changed` warning.
 * XLSX: a value found in a sheet name, defined name or table name refuses the export
-  (formulas refer to those names): rename it in Excel, or reject that detection.
+  (formulas refer to those names): rename it in Excel, or reject that detection. So
+  does a date in a pivot table's cache (it must stay a date: leave the column out of the
+  pivot's source range and refresh, or delete the pivot table), and a cell whose formula
+  holds the value (`=DATE(1998,3,13)`, `=35867`, `=TEXT(35867,"dd.mm.yyyy")`): Excel
+  would calculate it again. A formula that refers to other cells is kept. Formulas saved
+  without their value (files written by a program) are reported: open and save the file
+  in Excel first.
+* DOCX and XLSX: the file's own dates (created, saved, printed, revision and comment
+  dates, a date picker's stored date, date-typed custom properties) and a chart's
+  cached dates are checked too; one that holds a replaced date of birth is removed, as
+  a placeholder is no date.
 * Detections nobody reviewed are replaced by default (`--pending redact`);
   `--pending fail` refuses to anonymize until everything is reviewed.
 * `--mode placeholder` (default): `[PERSON_001]`, the same value always gets the

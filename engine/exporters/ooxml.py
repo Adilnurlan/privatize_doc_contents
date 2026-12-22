@@ -13,6 +13,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Iterator
 
 from engine.core.anonymization.anonymizer import Replacement
+from engine.core.detection.models import ProcessingWarning
 from engine.core.document_ir.models import DocumentIR
 from engine.parsers.base import DocumentError
 from engine.parsers.ooxml.model import (
@@ -36,6 +37,7 @@ __all__ = [
     "merge_edits",
     "remove_document_identity",
     "remove_thumbnails",
+    "removed_values_warning",
     "replacement_edits",
 ]
 
@@ -95,6 +97,23 @@ def apply_edits(model: OoxmlModel, edits: Iterable[SlotEdit]) -> set[str]:
         slot.set(apply_to_value(slot.get(), slot_edits))
         changed.add(slot.part)
     return changed
+
+
+def removed_values_warning(
+    prefix: str, model: OoxmlModel, slots: Iterable[int]
+) -> list[ProcessingWarning]:
+    """How many values that must stay dates or numbers were removed, not replaced."""
+    count = sum(1 for index in set(slots) if model.slots[index].removable)
+    if not count:
+        return []
+    return [
+        ProcessingWarning(
+            code=f"{prefix}_values_removed",
+            message=f"{count} value(s) that must stay dates or numbers (when the file, a "
+            "revision or a comment was made, a date picker's date, a chart's cached point) "
+            "held what was anonymized and were removed instead of replaced.",
+        )
+    ]
 
 
 def remove_document_identity(model: OoxmlModel) -> set[str]:

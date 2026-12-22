@@ -16,6 +16,9 @@ classification of binary parts (images, fonts, embedded objects).
 
 from __future__ import annotations
 
+import datetime as dt
+import math
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -50,11 +53,14 @@ __all__ = [
     "SlotSlice",
     "Syntax",
     "add_authors",
+    "add_timestamps",
     "all_xml_text",
     "embedded_warning",
     "find_thumbnails",
+    "is_date_code",
     "is_font",
     "is_media",
+    "iso_to_text",
     "media_warning",
     "read_app",
     "read_core",
@@ -62,6 +68,7 @@ __all__ = [
     "read_drawing",
     "read_other_xml",
     "read_relationships",
+    "serial_to_text",
     "thumbnail_warning",
     "to_document",
 ]
@@ -72,8 +79,11 @@ A_NS = "http://schemas.openxmlformats.org/drawingml/2006/main"
 C_NS = "http://schemas.openxmlformats.org/drawingml/2006/chart"
 CP_NS = "http://schemas.openxmlformats.org/package/2006/metadata/core-properties"
 DC_NS = "http://purl.org/dc/elements/1.1/"
+DCTERMS_NS = "http://purl.org/dc/terms/"
 APP_NS = "http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"
 CUSTOM_NS = "http://schemas.openxmlformats.org/officeDocument/2006/custom-properties"
+VT_NS = "http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"
+CX_NS = "http://schemas.microsoft.com/office/drawing/2014/chartex"
 THUMBNAIL_REL = "http://schemas.openxmlformats.org/package/2006/relationships/metadata/thumbnail"
 
 CORE_TYPE = "application/vnd.openxmlformats-package.core-properties+xml"
@@ -94,6 +104,11 @@ _FONT_TYPES = ("application/vnd.openxmlformats-officedocument.obfuscatedFont", "
 # Document properties that become blocks; identity properties are removed on export.
 CORE_TEXT_FIELDS = ("title", "subject", "keywords", "description", "category", "contentStatus")
 CORE_IDENTITY_FIELDS = ((DC_NS, "creator"), (CP_NS, "lastModifiedBy"))
+CORE_TIMESTAMP_FIELDS = (
+    (DCTERMS_NS, "created"),
+    (DCTERMS_NS, "modified"),
+    (CP_NS, "lastPrinted"),
+)
 APP_TEXT_FIELDS = ("Template", "HyperlinkBase")
 APP_IDENTITY_FIELDS = ("Company", "Manager")
 
@@ -110,6 +125,10 @@ _PRESERVE_SPACE = frozenset(
     )
 )
 _ALT_TEXT_ATTRIBUTES = ("descr", "title")
+_CHART_POINT = f"{{{C_NS}}}pt"
+# A removed value takes these with it: a chart cache's point, a custom property.
+_WRAPPERS = frozenset({_CHART_POINT, f"{{{CUSTOM_NS}}}property"})
+_CUSTOM_DATES = frozenset({f"{{{VT_NS}}}filetime", f"{{{VT_NS}}}date"})
 
 
 class Syntax(StrEnum):
@@ -119,6 +138,55 @@ class Syntax(StrEnum):
     FORMULA = "formula"  # inside a "..." literal of a spreadsheet formula
     HEADER_FOOTER = "header_footer"  # spreadsheet page header/footer, "&" starts a code
     NUMBER_FORMAT = "number_format"  # inside a "..." literal of a number format
+    # A spreadsheet number shown as a date: read as an ISO date ("1998-03-13"), so date
+    # recognizers see what the reader of the sheet sees. Written back as text.
+    DATE_SERIAL = "date_serial"
+    # An ISO 8601 date and time (a spreadsheet cell of type "d"): read like DATE_SERIAL,
+    # "1998-03-13T00:00:00" as "1998-03-13". Written back as text.
+    ISO_DATE = "iso_date"
+
+
+_EPOCH_1900 = dt.datetime(1899, 12, 30)  # serial 1 is 1900-01-01 (from serial 61 on)
+_EPOCH_1904 = dt.datetime(1904, 1, 1)
+# Serials 1..60 of the 1900 system straddle Excel's fictional 1900-02-29: left as numbers.
+_FIRST_SERIAL_1900 = 61
+_ISO_DATE = re.compile(
+    r"(\d{4}-\d{2}-\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?"
+)
+
+
+def serial_to_text(raw: str, date1904: bool = False) -> str:
+    """A date serial as ``YYYY-MM-DD`` (``YYYY-MM-DD HH:MM:SS`` with a time of day).
+
+    Anything that is not a plain date serial (a time alone, the 1900 leap-year bug's
+    range, an unparseable or out-of-range value) is returned unchanged.
+    """
+    try:
+        serial = float(raw)
+    except ValueError:
+        return raw
+    if not math.isfinite(serial) or serial < (1 if date1904 else _FIRST_SERIAL_1900):
+        return raw
+    try:
+        value = (_EPOCH_1904 if date1904 else _EPOCH_1900) + dt.timedelta(
+            seconds=round(serial * 86400)
+        )
+    except OverflowError:
+        return raw
+    if value.time() == dt.time():
+        return value.date().isoformat()
+    return value.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def iso_to_text(raw: str) -> str:
+    """An ISO 8601 date and time as :func:`serial_to_text` writes one; anything else as is."""
+    match = _ISO_DATE.fullmatch(raw.strip())
+    if match is None:
+        return raw
+    date, hour, minute, second = match.groups()
+    if hour is None or (hour, minute, second or "00") == ("00", "00", "00"):
+        return date
+    return f"{date} {hour}:{minute}:{second or '00'}"
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -129,19 +197,50 @@ class Slot:
     element: etree._Element = field(repr=False)
     attribute: str | None = None
     syntax: Syntax = Syntax.TEXT
+    # DATE_SERIAL only: the workbook counts days from 1904-01-01, not from 1900.
+    date1904: bool = False
+    # An edited value is removed instead of rewritten: a placeholder is no timestamp
+    # (BlockKind.TIMESTAMP) and no number of a chart's cache.
+    removable: bool = False
 
     def get(self) -> str:
         if self.attribute is None:
-            return self.element.text or ""
-        return self.element.get(self.attribute) or ""
+            raw = self.element.text or ""
+        else:
+            raw = self.element.get(self.attribute) or ""
+        if self.syntax is Syntax.DATE_SERIAL:
+            return serial_to_text(raw, self.date1904)
+        if self.syntax is Syntax.ISO_DATE:
+            return iso_to_text(raw)
+        return raw
 
     def set(self, value: str) -> None:
+        if self.removable:
+            if value != self.get():
+                self.remove()
+            return
         if self.attribute is not None:
             self.element.set(self.attribute, value)
             return
         self.element.text = value
         if self.element.tag in _PRESERVE_SPACE and value != value.strip():
             self.element.set(_XML_SPACE, "preserve")
+
+    def remove(self) -> None:
+        """The attribute goes, or the element; a chart value with its point (a cache
+        without a point has no value at that index), a custom property's value with the
+        property."""
+        if self.attribute is not None:
+            self.element.attrib.pop(self.attribute, None)
+            return
+        element = self.element
+        for ancestor in element.iterancestors():
+            if ancestor.tag in _WRAPPERS:
+                element = ancestor
+                break
+        parent = element.getparent()
+        if parent is not None:
+            parent.remove(element)
 
     def escape(self, text: str) -> str:
         """Replacement text written so that the slot's syntax reads it back literally."""
@@ -254,8 +353,16 @@ def short_name(part: str) -> str:
 # --- shared parts --------------------------------------------------------------------
 
 
-def read_drawing(model: OoxmlModel, part: str, kind: BlockKind = BlockKind.CHART_TEXT) -> None:
-    """DrawingML text (shapes, charts, SmartArt), chart caches and alt text."""
+def read_drawing(
+    model: OoxmlModel,
+    part: str,
+    kind: BlockKind = BlockKind.CHART_TEXT,
+    date1904: bool = False,
+) -> None:
+    """DrawingML text (shapes, charts, SmartArt), chart caches and alt text.
+
+    ``date1904``: the workbook's date system, for a chart that does not name its own.
+    """
     root = model.package.xml(part).getroot()
     short = short_name(part)
     for number, paragraph in enumerate(root.iter(f"{{{A_NS}}}p"), 1):
@@ -263,10 +370,17 @@ def read_drawing(model: OoxmlModel, part: str, kind: BlockKind = BlockKind.CHART
         for element in paragraph.iter(f"{{{A_NS}}}t", f"{{{A_NS}}}br"):
             pieces.append("\n" if element.tag == f"{{{A_NS}}}br" else Slot(part, element))
         model.add(f"{short}#p{number}", kind, pieces, BlockOrigin(part=part))
+    dates = _chart_date_values(root)
+    own = root.find(f"{{{C_NS}}}date1904")
+    in_1904 = date1904 if own is None else own.get("val", "1") in ("1", "true")
     for number, value in enumerate(root.iter(f"{{{C_NS}}}v"), 1):
-        model.add(
-            f"{short}#v{number}", BlockKind.CHART_TEXT, [Slot(part, value)], BlockOrigin(part=part)
-        )
+        slot = Slot(part, value)
+        if value in dates:
+            # A cached date of a chart: read as a date, so the copies of a date of birth
+            # in a chart are found; an edited point is removed (Excel and Word read the
+            # cells again, and the point holds no number any more).
+            slot = Slot(part, value, syntax=Syntax.DATE_SERIAL, date1904=in_1904, removable=True)
+        model.add(f"{short}#v{number}", BlockKind.CHART_TEXT, [slot], BlockOrigin(part=part))
     number = 0
     for element in root.iter():
         if not isinstance(element.tag, str):
@@ -283,6 +397,29 @@ def read_drawing(model: OoxmlModel, part: str, kind: BlockKind = BlockKind.CHART
             )
 
 
+def is_date_code(code: str) -> bool:
+    """A number format that shows a date: not a duration ("[h]:mm" shows 1500 hours)."""
+    from openpyxl.styles.numbers import is_date_format, is_timedelta_format
+
+    return bool(code) and is_date_format(code) and not is_timedelta_format(code)
+
+
+def _chart_date_values(root: etree._Element) -> set[etree._Element]:
+    """The c:v of the points of number caches and literals shown in a date format, and
+    the points of an Excel 2016 chart's (chartEx) levels in one."""
+    values: set[etree._Element] = set()
+    for cache in root.iter(f"{{{C_NS}}}numCache", f"{{{C_NS}}}numLit"):
+        code = cache.findtext(f"{{{C_NS}}}formatCode") or ""
+        for point in cache.iterchildren(_CHART_POINT):
+            value = point.find(f"{{{C_NS}}}v")
+            if value is not None and is_date_code(point.get("formatCode") or code):
+                values.add(value)
+    for level in root.iter(f"{{{CX_NS}}}lvl"):
+        if is_date_code(level.get("formatCode") or ""):
+            values.update(level.iterchildren(f"{{{CX_NS}}}pt"))
+    return values
+
+
 def read_core(model: OoxmlModel, part: str) -> None:
     root = model.package.xml(part).getroot()
     identity = {f"{{{namespace}}}{local}" for namespace, local in CORE_IDENTITY_FIELDS}
@@ -297,6 +434,14 @@ def read_core(model: OoxmlModel, part: str) -> None:
                 [Slot(part, element)],
                 BlockOrigin(part=part, field=f"core:{local}"),
             )
+    timestamps = {f"{{{namespace}}}{local}" for namespace, local in CORE_TIMESTAMP_FIELDS}
+    add_timestamps(
+        model,
+        "core#dates",
+        part,
+        (Slot(part, e, removable=True) for e in root if e.tag in timestamps),
+        "core:created, modified, printed",
+    )
 
 
 def read_app(model: OoxmlModel, part: str) -> None:
@@ -325,12 +470,21 @@ def read_app(model: OoxmlModel, part: str) -> None:
 def read_custom(model: OoxmlModel, part: str) -> None:
     root = model.package.xml(part).getroot()
     for number, prop in enumerate(root.iter(f"{{{CUSTOM_NS}}}property"), 1):
-        for value in prop:
+        name = prop.get("name", "")
+        # The name labels the value ("Дата рождения: 1998-03-13T00:00:00Z"); it is not
+        # changed. The items of a vector or an array are values of their own.
+        label = f"{name}: " if name.strip() else ""
+        values = [
+            v for v in prop.iter() if v is not prop and isinstance(v.tag, str) and len(v) == 0
+        ]
+        for index, value in enumerate(values):
+            # A date must stay a date: one that holds a replaced value goes, with its
+            # property (a vector's size would be wrong without the item).
             model.add(
-                f"custom#{number}",
+                f"custom#{number}" + (f".{index}" if index else ""),
                 BlockKind.METADATA,
-                [Slot(part, value)],
-                BlockOrigin(part=part, field=f"custom:{prop.get('name', '')}"),
+                [label, Slot(part, value, removable=value.tag in _CUSTOM_DATES)],
+                BlockOrigin(part=part, field=f"custom:{name}"),
             )
 
 
@@ -350,6 +504,22 @@ def add_authors(model: OoxmlModel, part: str, slots: Iterable[Slot], what: str) 
         )
 
 
+def add_timestamps(
+    model: OoxmlModel,
+    block_id: str,
+    part: str,
+    slots: Iterable[Slot],
+    what: str,
+    kind: BlockKind = BlockKind.TIMESTAMP,
+) -> None:
+    """One block of a part's machine dates, one per line (TIMESTAMP by default)."""
+    pieces: list[Slot | SlotSlice | str] = []
+    for slot in slots:
+        if slot.get().strip():
+            pieces.extend(("\n", slot) if pieces else (slot,))
+    model.add(block_id, kind, pieces, BlockOrigin(part=part, field=what))
+
+
 def read_relationships(model: OoxmlModel, part: str) -> None:
     """External targets: mailto: links, file paths of templates and linked files."""
     root = model.package.xml(part).getroot()
@@ -363,20 +533,27 @@ def read_relationships(model: OoxmlModel, part: str) -> None:
             )
 
 
-def read_other_xml(model: OoxmlModel, part: str, root: etree._Element | None = None) -> None:
-    """Every non-blank text node of a part the reader has no specific model for."""
+def read_other_xml(
+    model: OoxmlModel, part: str, root: etree._Element | None = None, date1904: bool = False
+) -> None:
+    """Every non-blank text node of a part the reader has no specific model for.
+
+    The cached dates of an Excel 2016 chart (chartEx) are read as dates, as in
+    :func:`read_drawing`; ``date1904`` is the workbook's date system.
+    """
     if root is None:
         root = model.package.xml(part).getroot()
+    dates = _chart_date_values(root)
     number = 0
     for element in root.iter():
         if isinstance(element.tag, str) and (element.text or "").strip():
             number += 1
-            model.add(
-                f"{part}#x{number}",
-                BlockKind.OTHER_TEXT,
-                [Slot(part, element)],
-                BlockOrigin(part=part),
-            )
+            slot = Slot(part, element)
+            if element in dates:
+                slot = Slot(
+                    part, element, syntax=Syntax.DATE_SERIAL, date1904=date1904, removable=True
+                )
+            model.add(f"{part}#x{number}", BlockKind.OTHER_TEXT, [slot], BlockOrigin(part=part))
 
 
 def find_thumbnails(package: OoxmlPackage) -> list[str]:
@@ -425,7 +602,8 @@ def thumbnail_warning(prefix: str, what: str) -> ProcessingWarning:
 
 
 def all_xml_text(package: OoxmlPackage) -> list[str]:
-    """Every text node and attribute value of every XML part, one string per part.
+    """Every text node and attribute value of every XML part, one string per part: the
+    text nodes in order, then the attribute values.
 
     A VML part that is not well-formed XML is included as raw text instead, so that
     nothing in it escapes verification.
@@ -447,13 +625,14 @@ def all_xml_text(package: OoxmlPackage) -> list[str]:
             surfaces.append(package.read(name).decode("utf-8", errors="replace"))
             continue
         values: list[str] = []
+        attributes: list[str] = []  # after the text, so that runs of one text stay together
         for element in root.iter():
             if element.text and element.text.strip():
                 values.append(element.text)
             if element.tail and element.tail.strip():
                 values.append(element.tail)
-            values.extend(v for v in element.attrib.values() if v.strip())
-        surfaces.append("\n".join(values))
+            attributes.extend(v for v in element.attrib.values() if v.strip())
+        surfaces.append("\n".join(values + attributes))
     return surfaces
 
 

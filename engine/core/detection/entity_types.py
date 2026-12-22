@@ -17,6 +17,7 @@ from pydantic import StringConstraints
 __all__ = [
     "BIC",
     "BUILTIN_ENTITY_TYPES",
+    "DATE_OF_BIRTH",
     "DEFAULT_ENTITY_TYPES",
     "EMAIL_ADDRESS",
     "IP_ADDRESS",
@@ -40,8 +41,20 @@ KZ_BIN: Final = "KZ_BIN"
 KZ_IBAN: Final = "KZ_IBAN"
 PAYMENT_CARD: Final = "PAYMENT_CARD"
 BIC: Final = "BIC"
+DATE_OF_BIRTH: Final = "DATE_OF_BIRTH"
 
 BUILTIN_ENTITY_TYPES: Final = frozenset(
-    {PERSON, PHONE_NUMBER, EMAIL_ADDRESS, IP_ADDRESS, KZ_IIN, KZ_BIN, KZ_IBAN, PAYMENT_CARD, BIC}
+    {
+        PERSON,
+        PHONE_NUMBER,
+        EMAIL_ADDRESS,
+        IP_ADDRESS,
+        KZ_IIN,
+        KZ_BIN,
+        KZ_IBAN,
+        PAYMENT_CARD,
+        BIC,
+        DATE_OF_BIRTH,
+    }
 )
 DEFAULT_ENTITY_TYPES: Final = BUILTIN_ENTITY_TYPES - {BIC}

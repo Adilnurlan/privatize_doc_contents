@@ -53,6 +53,7 @@ DETERMINISTIC = (
     "PHONE_NUMBER",
     "EMAIL_ADDRESS",
     "IP_ADDRESS",
+    "DATE_OF_BIRTH",
 )
 _POSITION_TOLERANCE = 1.0  # points
 

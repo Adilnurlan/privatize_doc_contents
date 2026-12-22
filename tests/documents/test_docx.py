@@ -243,3 +243,322 @@ def test_text_shared_by_a_paragraph_and_its_previous_version_is_edited_once() ->
     assert outcome.report.verification.passed
     text = docx.Document(io.BytesIO(outcome.data)).paragraphs[0].runs[0].text
     assert text == "█████ подписал "
+
+
+# --- machine dates -------------------------------------------------------------------
+
+_W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+
+
+def _birth_record(
+    *, created: object = None, picker: bool = False, revised: str | None = None
+) -> bytes:
+    """A paragraph with a date of birth; the same date as a timestamp elsewhere."""
+    import datetime as dt
+
+    from docx.oxml import parse_xml
+
+    document = docx.Document()
+    if created is not None:
+        assert isinstance(created, dt.datetime)
+        document.core_properties.created = created
+    body = document.element.body
+    if picker:
+        body.insert(
+            0,
+            parse_xml(
+                f"<w:p {_W}>"
+                '<w:r><w:t xml:space="preserve">Дата рождения: </w:t></w:r>'
+                '<w:sdt><w:sdtPr><w:date w:fullDate="1998-03-13T00:00:00Z">'
+                '<w:dateFormat w:val="dd.MM.yyyy"/><w:lid w:val="ru-RU"/></w:date></w:sdtPr>'
+                "<w:sdtContent><w:r><w:t>13.03.1998</w:t></w:r></w:sdtContent></w:sdt></w:p>"
+            ),
+        )
+    else:
+        document.add_paragraph("Дата рождения: 13.03.1998, вес 3400 г.")
+    if revised:
+        body.insert(
+            1,
+            parse_xml(
+                f'<w:p {_W}><w:ins w:id="1" w:author="A" w:date="{revised}T09:30:00Z">'
+                "<w:r><w:t>Выписан домой.</w:t></w:r></w:ins>"
+                f'<w:ins w:id="2" w:author="A" w:date="2025-01-10T09:30:00Z">'
+                "<w:r><w:t> Осмотрен.</w:t></w:r></w:ins></w:p>"
+            ),
+        )
+    buffer = io.BytesIO()
+    document.save(buffer)
+    return buffer.getvalue()
+
+
+def _xml(data: bytes, name: str) -> str:
+    return zipfile.ZipFile(io.BytesIO(data)).read(name).decode()
+
+
+def _deterministic() -> Analyzer:
+    from engine.config import EngineSettings
+
+    return Analyzer(EngineSettings(ner_languages=frozenset()), kazakh_ner_factory=None)
+
+
+def test_a_date_pickers_stored_date_is_removed_with_the_date_of_birth() -> None:
+    loaded = load_document(SourceFile("a.docx", _birth_record(picker=True)))
+    pickers = [b for b in loaded.document.blocks if b.origin.field == "date picker values"]
+    # The document's content, not a timestamp of the file.
+    assert [(b.text, b.kind) for b in pickers] == [("1998-03-13T00:00:00Z", BlockKind.OTHER_TEXT)]
+    analysis = _deterministic().analyze(loaded.document)
+    assert {e.block_id for e in analysis.entities if e.entity_type == "DATE_OF_BIRTH"} == {
+        "document#p1",
+        "document#datepickers",
+    }
+    assert "dates_without_birth_label" not in {w.code for w in analysis.warnings}
+    outcome = export_document(loaded, analysis)
+    assert outcome.report.verification.passed
+    xml = _xml(outcome.data, "word/document.xml")
+    assert "1998" not in xml
+    assert "<w:date>" in xml  # the date picker stays, without its date
+    assert "docx_values_removed" in {w.code for w in outcome.report.warnings}
+    docx.Document(io.BytesIO(outcome.data))
+
+
+def test_a_file_made_on_the_birth_day_loses_its_creation_date() -> None:
+    import datetime as dt
+
+    data = _birth_record(created=dt.datetime(1998, 3, 13, 9, 30), revised="1998-03-13")
+    loaded = load_document(SourceFile("a.docx", data))
+    analysis = _deterministic().analyze(loaded.document)
+    births = {e.block_id for e in analysis.entities if e.entity_type == "DATE_OF_BIRTH"}
+    assert {"core#dates", "document#dates"} <= births
+    outcome = export_document(loaded, analysis)
+    assert outcome.report.verification.passed
+    core = _xml(outcome.data, "docProps/core.xml")
+    assert "dcterms:created" not in core
+    assert "dcterms:modified" in core  # another day: kept
+    document = _xml(outcome.data, "word/document.xml")
+    assert "1998-03-13" not in document
+    assert 'w:date="2025-01-10T09:30:00Z"' in document
+    docx.Document(io.BytesIO(outcome.data))
+
+
+def test_timestamps_on_other_days_are_left_alone() -> None:
+    import datetime as dt
+
+    data = _birth_record(created=dt.datetime(2025, 1, 10, 9, 30), revised="2025-01-09")
+    loaded = load_document(SourceFile("a.docx", data))
+    analysis = _deterministic().analyze(loaded.document)
+    stamps = {b.id for b in loaded.document.blocks if b.kind is BlockKind.TIMESTAMP}
+    assert not [e for e in analysis.entities if e.block_id in stamps]
+    outcome = export_document(loaded, analysis)
+    assert outcome.report.verification.passed
+    assert "docx_values_removed" not in {w.code for w in outcome.report.warnings}
+    assert "2025-01-10T09:30:00Z" in _xml(outcome.data, "docProps/core.xml")
+
+
+# --- forms in tables -----------------------------------------------------------------
+
+
+def _form(rows: list[tuple[object, object]], merged: bool = False) -> bytes:
+    """A label column and a value column; a cell given as a list has one paragraph each."""
+    document = docx.Document()
+    table = document.add_table(rows=len(rows), cols=3 if merged else 2)
+    for index, (label, value) in enumerate(rows):
+        label_cell = table.cell(index, 0).merge(table.cell(index, 1)) if merged else None
+        cells = (label_cell or table.cell(index, 0), table.cell(index, 2 if merged else 1))
+        for cell, content in zip(cells, (label, value), strict=True):
+            paragraphs = content if isinstance(content, list) else [content]
+            cell.paragraphs[0].text = str(paragraphs[0])
+            for text in paragraphs[1:]:
+                cell.add_paragraph(str(text))
+    buffer = io.BytesIO()
+    document.save(buffer)
+    return buffer.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("rows", "merged"),
+    [
+        ([("ФИО", "Иванов Иван Иванович"), ("Дата рождения", "13.03.1998")], True),
+        ([("ФИО", "Иванов Иван Иванович"), ("Дата рождения", ["13.03.1998", "г. Алматы"])], False),
+        (
+            [("ФИО", "Иванов Иван Иванович"), (["Дата рождения", "(дд.мм.гггг)"], "13.03.1998")],
+            False,
+        ),
+        ([("ФИО", "Иванов Иван Иванович"), (["Дата", "рождения"], "13.03.1998")], False),
+    ],
+)
+def test_a_form_label_reaches_its_value_across_merges_and_paragraphs(
+    rows: list[tuple[object, object]], merged: bool
+) -> None:
+    loaded = load_document(SourceFile("a.docx", _form(rows, merged)))
+    analysis = _deterministic().analyze(loaded.document)
+    found = {(e.entity_type, e.original_text) for e in analysis.entities}
+    assert {("PERSON", "Иванов Иван Иванович"), ("DATE_OF_BIRTH", "13.03.1998")} <= found
+    outcome = export_document(loaded, analysis)
+    assert outcome.report.verification.passed
+    assert "13.03.1998" not in _xml(outcome.data, "word/document.xml")
+
+
+@pytest.mark.parametrize(
+    ("label", "value"), [("Год рождения:", "1998"), ("Дата рождения:", "март 1998")]
+)
+def test_a_birth_label_paragraph_labels_the_next_paragraph(label: str, value: str) -> None:
+    document = docx.Document()
+    for text in ("Анкета", label, value):
+        document.add_paragraph(text)
+    buffer = io.BytesIO()
+    document.save(buffer)
+    loaded = load_document(SourceFile("a.docx", buffer.getvalue()))
+    analysis = _deterministic().analyze(loaded.document)
+    births = [e for e in analysis.entities if e.entity_type == "DATE_OF_BIRTH"]
+    assert [(e.block_id, e.original_text) for e in births] == [("document#p3", value)]
+    outcome = export_document(loaded, analysis)
+    assert outcome.report.verification.passed
+    assert value not in _xml(outcome.data, "word/document.xml")
+
+
+def test_a_revisions_utc_date_goes_with_its_local_date() -> None:
+    from docx.oxml import parse_xml
+
+    document = docx.Document()
+    document.add_paragraph("Дата рождения: 13.03.1998")
+    du = 'xmlns:w16du="http://schemas.microsoft.com/office/word/2023/wordml/word16du"'
+    document.element.body.insert(
+        1,
+        parse_xml(
+            f'<w:p {_W} {du}><w:ins w:id="1" w:author="A" w:date="1998-03-13T09:30:00Z" '
+            'w16du:dateUtc="1998-03-13T03:30:00Z"><w:r><w:t>Выписан.</w:t></w:r></w:ins></w:p>'
+        ),
+    )
+    buffer = io.BytesIO()
+    document.save(buffer)
+    loaded = load_document(SourceFile("a.docx", buffer.getvalue()))
+    outcome = export_document(loaded, _deterministic().analyze(loaded.document))
+    assert outcome.report.verification.passed
+    assert "1998" not in _xml(outcome.data, "word/document.xml")
+
+
+def test_a_date_picker_that_hides_the_year_is_counted() -> None:
+    from docx.oxml import parse_xml
+
+    document = docx.Document()
+    document.element.body.insert(
+        0,
+        parse_xml(
+            f"<w:p {_W}>"
+            '<w:r><w:t xml:space="preserve">Дата рождения: </w:t></w:r>'
+            '<w:sdt><w:sdtPr><w:date w:fullDate="1998-03-13T00:00:00Z">'
+            '<w:dateFormat w:val="d MMMM"/></w:date></w:sdtPr>'
+            "<w:sdtContent><w:r><w:t>13 марта</w:t></w:r></w:sdtContent></w:sdt></w:p>"
+        ),
+    )
+    buffer = io.BytesIO()
+    document.save(buffer)
+    loaded = load_document(SourceFile("a.docx", buffer.getvalue()))
+    analysis = _deterministic().analyze(loaded.document)
+    # The shown "13 марта" has no year; the stored date is not a timestamp of the file,
+    # so the warning counts it.
+    assert "dates_without_birth_label" in {w.code for w in analysis.warnings}
+
+
+def test_a_kept_value_split_over_runs_is_still_the_kept_value() -> None:
+    document = docx.Document()
+    document.add_paragraph("Приёмная: тел. +7 727 250 00 00.")
+    paragraph = document.add_paragraph("Бухгалтерия: тел. +7 727 250 00 00")
+    paragraph.add_run(" доб. 100.").bold = True  # the kept number spans two runs
+    buffer = io.BytesIO()
+    document.save(buffer)
+    loaded = load_document(SourceFile("a.docx", buffer.getvalue()))
+    analysis = _deterministic().analyze(loaded.document)
+    for entity in analysis.entities:
+        kept = "доб." in entity.original_text or entity.entity_type == "PERSON"
+        entity.status = ReviewStatus.REJECTED if kept else ReviewStatus.APPROVED
+    outcome = export_document(loaded, analysis)
+    # The main line inside the kept number is that kept number, not a residual.
+    assert outcome.report.verification.passed
+    assert outcome.report.verification.kept_by_reviewer >= 1
+    assert "+7 727 250 00 00" in _xml(outcome.data, "word/document.xml")
+
+
+@pytest.mark.parametrize(
+    ("value", "removed"),
+    [
+        ("<vt:filetime>1998-03-13T00:00:00Z</vt:filetime>", True),  # a date stays a date
+        ("<vt:lpwstr>13.03.1998</vt:lpwstr>", False),  # text is replaced
+    ],
+)
+def test_a_custom_propertys_name_labels_its_value(value: str, removed: bool) -> None:
+    document = docx.Document()
+    document.add_paragraph("Анкета сотрудника.")
+    buffer = io.BytesIO()
+    document.save(buffer)
+    files = parts(buffer.getvalue())
+    files["docProps/custom.xml"] = (
+        '<?xml version="1.0"?><Properties xmlns="http://schemas.openxmlformats.org/'
+        'officeDocument/2006/custom-properties" xmlns:vt="http://schemas.openxmlformats.org/'
+        'officeDocument/2006/docPropsVTypes"><property fmtid="{D5CDD505-2E9C-101B-9397-'
+        f'08002B2CF9AE}}" pid="2" name="Дата рождения">{value}</property></Properties>'
+    ).encode()
+    files["[Content_Types].xml"] = (
+        files["[Content_Types].xml"]
+        .decode()
+        .replace(
+            "</Types>",
+            '<Override PartName="/docProps/custom.xml" ContentType="application/'
+            'vnd.openxmlformats-officedocument.custom-properties+xml"/></Types>',
+        )
+        .encode()
+    )
+    files["_rels/.rels"] = (
+        files["_rels/.rels"]
+        .decode()
+        .replace(
+            "</Relationships>",
+            '<Relationship Id="rIdCustom" Type="http://schemas.openxmlformats.org/'
+            'officeDocument/2006/relationships/custom-properties" Target="docProps/custom.xml"/>'
+            "</Relationships>",
+        )
+        .encode()
+    )
+    loaded = load_document(SourceFile("a.docx", zip_of(files)))
+    analysis = _deterministic().analyze(loaded.document)
+    assert [e.entity_type for e in analysis.entities if e.block_id.startswith("custom")] == [
+        "DATE_OF_BIRTH"
+    ]
+    outcome = export_document(loaded, analysis)
+    assert outcome.report.verification.passed
+    custom = _xml(outcome.data, "docProps/custom.xml")
+    assert "1998" not in custom
+    assert ('name="Дата рождения"' in custom) is not removed
+    assert ("docx_values_removed" in {w.code for w in outcome.report.warnings}) is removed
+
+
+def test_a_formatting_revision_in_the_styles_loses_its_author_and_date() -> None:
+    import re
+
+    document = docx.Document()
+    document.add_paragraph("Дата рождения: 13.03.1998")
+    buffer = io.BytesIO()
+    document.save(buffer)
+    files = parts(buffer.getvalue())
+    revision = (
+        '<w:rPrChange w:id="9" w:author="Сапарова Айгерим" w:date="1998-03-13T09:30:00Z">'
+        "<w:rPr/></w:rPrChange>"
+    )
+    styles = files["word/styles.xml"].decode()
+    changed = re.sub(
+        r'(w:styleId="Normal">.*?<w:rPr>)', rf"\1{revision}", styles, count=1, flags=re.S
+    )
+    if changed == styles:
+        changed = styles.replace(
+            'w:styleId="Normal">', f'w:styleId="Normal"><w:rPr>{revision}</w:rPr>', 1
+        )
+    assert changed != styles
+    files["word/styles.xml"] = changed.encode()
+    loaded = load_document(SourceFile("a.docx", zip_of(files)))
+    analysis = _deterministic().analyze(loaded.document)
+    outcome = export_document(loaded, analysis)
+    assert outcome.report.verification.passed
+    styles = _xml(outcome.data, "word/styles.xml")
+    assert "Сапарова" not in styles
+    assert 'w:author="Author"' in styles
+    assert "1998" not in styles  # the revision date was the date of birth

@@ -44,3 +44,27 @@
     100 000 тенге. Лимит 1 000 000,00 тенге.
   entities: []
 
+- id: neg-dates-01
+  lang: ru
+  kind: legal
+  text: |
+    Договор поставки № 17/2024 от 15.03.2024, срок действия до 31.12.2025.
+    Счёт на оплату от 02.04.2024, акт выполненных работ подписан 30 апреля 2024 года.
+    Компания основана в 1998 году. Свидетельство о рождении ребёнка сотрудника предоставлено 12.05.2020.
+  entities: []
+
+- id: neg-dates-02
+  lang: en
+  kind: it
+  text: |
+    Invoice date: 03/04/2024. Payment due 2024-05-03. Version 1.2.10 was released on 5 June 2023.
+    The company was born out of a 2019 merger; its first-born product shipped in 2021.
+  entities: []
+
+- id: neg-dates-03
+  lang: kk
+  kind: legal
+  text: |
+    Шарт 2024 жылғы 15 наурызда жасалды және 2025 жылғы 31 желтоқсанға дейін жарамды.
+    Туған-туыстарымыз 2020 жылы Алматыға көшті.
+  entities: []

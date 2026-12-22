@@ -18,10 +18,19 @@ from engine.exporters.ooxml import (
     check_matches,
     remove_document_identity,
     remove_thumbnails,
+    removed_values_warning,
     replacement_edits,
 )
 from engine.parsers.base import SourceFile
-from engine.parsers.docx import PEOPLE_TYPE, STORY_KINDS, W15_NS, DocxModel, read_docx, w
+from engine.parsers.docx import (
+    PEOPLE_TYPE,
+    STORY_KINDS,
+    W15_NS,
+    DocxModel,
+    is_wordprocessing,
+    read_docx,
+    w,
+)
 
 __all__ = ["DocxExporter"]
 
@@ -35,27 +44,30 @@ class DocxExporter:
     ) -> ExportResult:
         model = read_docx(source.data)
         blocks = check_matches(model, document)
-        changed = apply_edits(
-            model,
-            (
-                edit
-                for replacement in plan.replacements
-                for edit in replacement_edits(blocks[replacement.block_id], replacement, model)
-            ),
-        )
+        edits = [
+            edit
+            for replacement in plan.replacements
+            for edit in replacement_edits(blocks[replacement.block_id], replacement, model)
+        ]
+        changed = apply_edits(model, edits)
         changed |= remove_document_identity(model)
         changed |= _remove_authors(model)
         removed = remove_thumbnails(model, changed)
-        return ExportResult(model.package.rebuild(changed, removed))
+        warnings = removed_values_warning("docx", model, (edit[0] for edit in edits))
+        return ExportResult(model.package.rebuild(changed, removed), warnings)
 
 
 def _remove_authors(model: DocxModel) -> set[str]:
-    """Revision and comment authors become "Author"; people.xml loses presence info."""
+    """Revision and comment authors become "Author", in every WordprocessingML part
+    (styles and numbering keep formatting revisions); people.xml loses presence info."""
     package = model.package
     changed: set[str] = set()
     for name in package.names:
         content_type = package.content_type(name)
-        if content_type in STORY_KINDS:
+        word = content_type in STORY_KINDS or (
+            package.is_xml(name) and is_wordprocessing(package.xml(name).getroot())
+        )
+        if word:
             for element in package.xml(name).getroot().iter():
                 if element.get(w("author")) not in (None, AUTHOR):
                     element.set(w("author"), AUTHOR)

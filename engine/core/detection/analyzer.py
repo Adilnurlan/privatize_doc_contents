@@ -7,7 +7,8 @@ For each block:
 3. convert results to engine entities.
 
 Then, for the whole document: add column-header hints for tables, resolve overlaps,
-propagate repeated values, assign placeholders. Every entity starts in review state ``pending``.
+propagate repeated values, link dates of birth (to each other and to IINs), assign
+placeholders. Every entity starts in review state ``pending``.
 
 Nothing in this module logs document text; detected values are registered with the
 scrubbing log formatter while the analysis runs.
@@ -23,8 +24,9 @@ from presidio_analyzer import AnalyzerEngine, EntityRecognizer, RecognizerResult
 from engine import __version__
 from engine.config import DETECTION_LANGUAGES, EngineSettings
 from engine.core.anonymization.placeholders import assign_placeholders
+from engine.core.detection.birth_dates import link_birth_dates, unlabelled_dates_warning
 from engine.core.detection.conflicts import resolve_conflicts
-from engine.core.detection.entity_types import PERSON
+from engine.core.detection.entity_types import DATE_OF_BIRTH, PERSON
 from engine.core.detection.language import (
     LanguageDetector,
     LanguageRun,
@@ -194,11 +196,20 @@ class Analyzer:
         with sensitive_values(e.original_text for e in entities):
             entities = resolve_conflicts(entities, document)
             if self.settings.propagate:
-                entities = propagate(entities, document, _language_at(runs))
+                entities = propagate(entities, document, language_at)
+                entities = resolve_conflicts(entities, document)
+            if DATE_OF_BIRTH in self.settings.entities:
+                entities = link_birth_dates(
+                    entities, document, language_at, propagate=self.settings.propagate
+                )
                 entities = resolve_conflicts(entities, document)
             order = {block.id: index for index, block in enumerate(document.blocks)}
             entities.sort(key=lambda e: (order[e.block_id], e.start))
             warnings = [*self.warnings, *assign_placeholders(entities, document)]
+            if DATE_OF_BIRTH in self.settings.entities:
+                dates_warning = unlabelled_dates_warning(entities, document)
+                if dates_warning is not None:
+                    warnings.append(dates_warning)
             logger.info(
                 "analysis done: %d entities in %d blocks", len(entities), len(document.blocks)
             )

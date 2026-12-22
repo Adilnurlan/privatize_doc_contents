@@ -8,6 +8,8 @@ Two detections refer to the same value when their *normalization keys* are equal
 * card number: digits, also of a number written in E-notation;
 * IBAN: no whitespace, upper case;
 * BIC: upper case, ``XXX`` (head office) branch dropped;
+* date of birth: the calendar date (``12.08.1992`` and ``12 августа 1992`` are one
+  value); a year alone, its four digits;
 * IP: canonical compressed form;
 * names and anything else: NFKC, case-folded, ``ё`` -> ``е``, whitespace and initials
   spacing collapsed.
@@ -22,11 +24,13 @@ import ipaddress
 import re
 import unicodedata
 from collections.abc import Iterable
+from uuid import UUID
 
 import phonenumbers
 
 from engine.core.detection.entity_types import (
     BIC,
+    DATE_OF_BIRTH,
     EMAIL_ADDRESS,
     IP_ADDRESS,
     KZ_BIN,
@@ -38,6 +42,7 @@ from engine.core.detection.entity_types import (
 from engine.core.detection.models import DetectedEntity, ProcessingWarning
 from engine.core.document_ir.models import DocumentIR
 from engine.recognizers.common.bic import normalize_bic
+from engine.recognizers.common.dates import date_key, date_keys, month_year_key
 from engine.recognizers.common.payment_card import card_digits
 from engine.recognizers.kazakh.iban import compact_iban
 
@@ -48,6 +53,8 @@ __all__ = [
     "placeholder",
 ]
 
+# Between a phone number and its extension in a phone's key.
+EXTENSION = ";ext="
 _PLACEHOLDER = re.compile(r"\[([A-Z][A-Z0-9_]*)_(\d{3,})\]")
 
 
@@ -60,11 +67,14 @@ def normalization_key(entity_type: str, text: str) -> str:
     if entity_type == EMAIL_ADDRESS:
         return value.casefold()
     if entity_type == PHONE_NUMBER:
+        # An extension is part of the number: "доб. 100" and "доб. 345" of one office
+        # line reach two people.
         try:
             parsed = phonenumbers.parse(value, "KZ")
-            return phonenumbers.format_number(parsed, phonenumbers.PhoneNumberFormat.E164)
         except phonenumbers.NumberParseException:
             return re.sub(r"\D", "", value)
+        key = phonenumbers.format_number(parsed, phonenumbers.PhoneNumberFormat.E164)
+        return f"{key}{EXTENSION}{parsed.extension}" if parsed.extension else key
     if entity_type == PAYMENT_CARD:
         return card_digits(value)
     if entity_type in (KZ_IIN, KZ_BIN):
@@ -75,6 +85,14 @@ def normalization_key(entity_type: str, text: str) -> str:
         return compact_iban(value)
     if entity_type == BIC:
         return normalize_bic(value)
+    if entity_type == DATE_OF_BIRTH:
+        # "12.08.1992" and "12 августа 1992" are one date, "март 1998" and "March 1998"
+        # one month; a year alone is its digits.
+        date_value = date_key(value) or month_year_key(value)
+        if date_value is not None:
+            return date_value
+        if re.fullmatch(r"\d{4}", value):
+            return value
     if entity_type == IP_ADDRESS:
         try:
             return ipaddress.ip_address(value.split("%")[0]).compressed
@@ -92,6 +110,27 @@ def _numbers_in_document(document: DocumentIR) -> dict[str, set[int]]:
         for match in _PLACEHOLDER.finditer(block.text):
             taken.setdefault(match.group(1), set()).add(int(match.group(2)))
     return taken
+
+
+def _placeholder_keys(entities: Iterable[DetectedEntity]) -> dict[UUID, tuple[str, str]]:
+    """The key each entity's placeholder goes by, by entity id.
+
+    An ambiguous date of birth ("03/04/2015") is the date it was linked with when
+    exactly one of its readings is another date of birth of the document ("4 March
+    2015"): they get one placeholder. When both readings are (two people's dates), it
+    keeps its own first reading's.
+    """
+    entities = list(entities)
+    keys = {
+        e.id: (e.entity_type, normalization_key(e.entity_type, e.original_text)) for e in entities
+    }
+    births = [e for e in entities if e.entity_type == DATE_OF_BIRTH]
+    plain = {keys[e.id][1] for e in births if len(date_keys(e.original_text)) < 2}
+    for entity in births:
+        present = date_keys(entity.original_text) & plain
+        if len(date_keys(entity.original_text)) > 1 and len(present) == 1:
+            keys[entity.id] = (DATE_OF_BIRTH, next(iter(present)))
+    return keys
 
 
 def assign_placeholders(
@@ -115,10 +154,12 @@ def assign_placeholders(
             )
         )
 
+    entities = list(entities)
+    keys = _placeholder_keys(entities)
     assigned: dict[tuple[str, str], str] = {}
     counters: dict[str, int] = {}
     for entity in sorted(entities, key=lambda e: (order[e.block_id], e.start)):
-        key = (entity.entity_type, normalization_key(entity.entity_type, entity.original_text))
+        key = keys[entity.id]
         if key not in assigned:
             number = counters.get(entity.entity_type, 0) + 1
             while number in taken.get(entity.entity_type, set()):
@@ -139,17 +180,17 @@ def fill_missing_placeholders(entities: Iterable[DetectedEntity], document: Docu
     entities = list(entities)
     order = {block.id: index for index, block in enumerate(document.blocks)}
     taken = _numbers_in_document(document)
+    keys = _placeholder_keys(entities)
     known: dict[tuple[str, str], str] = {}
     for entity in entities:
         found = _PLACEHOLDER.fullmatch(entity.suggested_replacement)
         if found:
             taken.setdefault(found.group(1), set()).add(int(found.group(2)))
-            key = (entity.entity_type, normalization_key(entity.entity_type, entity.original_text))
-            known.setdefault(key, entity.suggested_replacement)
+            known.setdefault(keys[entity.id], entity.suggested_replacement)
     for entity in sorted(entities, key=lambda e: (order[e.block_id], e.start)):
         if entity.suggested_replacement:
             continue
-        key = (entity.entity_type, normalization_key(entity.entity_type, entity.original_text))
+        key = keys[entity.id]
         if key not in known:
             used = taken.setdefault(entity.entity_type, set())
             number = max(used, default=0) + 1

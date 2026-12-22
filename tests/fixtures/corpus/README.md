@@ -18,6 +18,11 @@ Gold lists the types detected by default (`DEFAULT_ENTITY_TYPES`). BICs are not 
 data and are off by default, so they are never gold: run with `BIC` enabled and the
 BICs in the corpus count as extras.
 
+A date is gold `DATE_OF_BIRTH` only when the text says it is someone's birth date: a
+birth label, the same date as a labelled one, or the date an IIN in the sample encodes.
+Contract, invoice and other dates are not gold. A year alone marks every occurrence of
+its four digits, so a birth year appears once in its sample.
+
 Format (YAML): a list of samples.
 
 ```yaml

@@ -10,8 +10,19 @@ from uuid import UUID
 
 import regex
 
-from engine.core.anonymization.placeholders import fill_missing_placeholders
+from engine.core.anonymization.placeholders import fill_missing_placeholders, normalization_key
 from engine.core.detection.conflicts import resolve_conflicts
+from engine.core.detection.entity_types import (
+    BIC,
+    DATE_OF_BIRTH,
+    EMAIL_ADDRESS,
+    IP_ADDRESS,
+    KZ_BIN,
+    KZ_IBAN,
+    KZ_IIN,
+    PAYMENT_CARD,
+    PHONE_NUMBER,
+)
 from engine.core.detection.models import (
     AnalysisResult,
     DetectedEntity,
@@ -20,6 +31,7 @@ from engine.core.detection.models import (
 )
 from engine.core.document_ir.models import DocumentIR, Language
 from engine.core.text_search import NOT_AFTER_WORD, NOT_BEFORE_WORD
+from engine.recognizers.common.dates import date_keys, find_dates
 
 __all__ = [
     "add_manual_entity",
@@ -55,6 +67,31 @@ def same_value(a: str, b: str) -> bool:
     return a.split() == b.split()
 
 
+# Types whose values are compared by their normalized form, as their placeholders are:
+# "12.08.1992" and "12 августа 1992", "+7 701 123 4567" and "87011234567" are one value.
+_KEYED_TYPES = frozenset(
+    {
+        BIC,
+        DATE_OF_BIRTH,
+        EMAIL_ADDRESS,
+        IP_ADDRESS,
+        KZ_BIN,
+        KZ_IBAN,
+        KZ_IIN,
+        PAYMENT_CARD,
+        PHONE_NUMBER,
+    }
+)
+
+
+def _same_entity_value(entity_type: str, a: str, b: str) -> bool:
+    if same_value(a, b):
+        return True
+    return entity_type in _KEYED_TYPES and normalization_key(entity_type, a) == normalization_key(
+        entity_type, b
+    )
+
+
 def set_status_where(
     analysis: AnalysisResult,
     status: ReviewStatus,
@@ -69,7 +106,9 @@ def set_status_where(
     for entity in analysis.entities:
         if entity_type and entity.entity_type != entity_type:
             continue
-        if text is not None and not same_value(entity.original_text, text):
+        if text is not None and not _same_entity_value(
+            entity.entity_type, entity.original_text, text
+        ):
             continue
         if only_pending and entity.status is not ReviewStatus.PENDING:
             continue
@@ -88,7 +127,7 @@ def occurrences(analysis: AnalysisResult, entity_id: UUID) -> list[DetectedEntit
         or (
             other.status is ReviewStatus.PENDING
             and other.entity_type == entity.entity_type
-            and same_value(other.original_text, entity.original_text)
+            and _same_entity_value(entity.entity_type, other.original_text, entity.original_text)
         )
     ]
 
@@ -116,6 +155,8 @@ def add_manual_entity(
 ) -> int:
     """Mark every occurrence of ``value`` (exact, at word boundaries) as approved.
 
+    A date of birth is also marked wherever the same date is written another way: a
+    spreadsheet shows "13.03.1998" for a date cell the document holds as "1998-03-13".
     Occurrences overlapping an existing detection replace it: a person's explicit choice
     wins over automatic detection. Returns the number of occurrences added.
     """
@@ -124,10 +165,18 @@ def add_manual_entity(
         raise ValueError("empty value")
     analysis.check_against(document)
     pattern = regex.compile(rf"{NOT_AFTER_WORD}{regex.escape(value)}{NOT_BEFORE_WORD}")
+    readings = date_keys(value) if entity_type == DATE_OF_BIRTH else frozenset()
     added: list[DetectedEntity] = []
     for block in document.blocks:
-        for match in pattern.finditer(block.text):
-            start, end = match.span()
+        spans = [m.span() for m in pattern.finditer(block.text)]
+        if readings:
+            spans.extend(
+                (d.start, d.end)
+                for d in find_dates(block.text)
+                if not readings.isdisjoint(d.keys)
+                and not any(d.start < e and s < d.end for s, e in spans)
+            )
+        for start, end in sorted(spans):
             added.append(
                 DetectedEntity(
                     entity_type=entity_type,

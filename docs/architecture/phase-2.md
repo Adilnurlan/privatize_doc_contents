@@ -98,7 +98,8 @@ text in Phase 1). Detection, review and placeholders are unchanged from Phase 1.
   text is analyzed in context. Both versions can edit the same text node; overlapping
   edits are merged into their union.
 * Identity: `dc:creator`, `cp:lastModifiedBy`, `Company`, `Manager` removed; every
-  `w:author` becomes "Author", comment initials "A", `people.xml` presence info removed.
+  `w:author` becomes "Author" (in the styles and numbering parts too, which keep
+  formatting revisions), comment initials "A", `people.xml` presence info removed.
   The thumbnail (a picture of the original first page) is removed with its relationship.
 * Blocking warning for binary parts that are neither images nor fonts (OLE, embedded
   files, ActiveX, macros): export needs `--allow-unsupported`, and they are kept
