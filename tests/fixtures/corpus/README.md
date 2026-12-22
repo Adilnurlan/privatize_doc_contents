@@ -8,6 +8,16 @@ anyone we know of); phone numbers use ranges reserved for fiction where they exi
 documentation ranges (192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24, 2001:db8::/32) or
 private ranges.
 
+Bank details are invented too: IBANs have computed check digits and invented bank codes
+(995..999); BINs have the IIN check digit and low serial numbers, so a real legal entity
+may hold one (BINs of legal entities are public, not personal data); card numbers are
+industry test numbers (4111 1111 1111 1111, 5555 5555 5555 4444) or random digits with a
+computed Luhn digit; the bank "АО «Банк Примерный»" and its BIC `PRMRKZKA` do not exist.
+
+Gold lists the types detected by default (`DEFAULT_ENTITY_TYPES`). BICs are not personal
+data and are off by default, so they are never gold: run with `BIC` enabled and the
+BICs in the corpus count as extras.
+
 Format (YAML): a list of samples.
 
 ```yaml

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from engine.core.detection.entity_types import BUILTIN_ENTITY_TYPES
+from engine.core.detection.entity_types import DEFAULT_ENTITY_TYPES
 from engine.core.document_ir.models import Language
 from engine.models.registry import SPACY_MODELS
 from engine.recognizers.common.phone import DEFAULT_PHONE_REGIONS
@@ -18,7 +18,7 @@ DETECTION_LANGUAGES: tuple[Language, ...] = (Language.EN, Language.RU, Language.
 class EngineSettings(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    entities: frozenset[str] = BUILTIN_ENTITY_TYPES
+    entities: frozenset[str] = DEFAULT_ENTITY_TYPES
     # Languages for which statistical NER (names) is enabled.
     ner_languages: frozenset[Language] = frozenset(DETECTION_LANGUAGES)
     spacy_models: dict[Language, str] = Field(

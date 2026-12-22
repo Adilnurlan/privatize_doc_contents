@@ -35,7 +35,15 @@ from engine.parsers.base import SourceFile
 
 CORPUS = Path(__file__).parents[1] / "fixtures" / "corpus"
 CASES = build_cases(load_corpus(CORPUS.glob("*.yaml")))
-DETERMINISTIC = ("KZ_IIN", "PHONE_NUMBER", "EMAIL_ADDRESS", "IP_ADDRESS")
+DETERMINISTIC = (
+    "KZ_IIN",
+    "KZ_BIN",
+    "KZ_IBAN",
+    "PAYMENT_CARD",
+    "PHONE_NUMBER",
+    "EMAIL_ADDRESS",
+    "IP_ADDRESS",
+)
 
 
 def removed(results: list[CaseResult], **match: object) -> tuple[int, int]:

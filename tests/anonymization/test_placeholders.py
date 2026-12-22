@@ -15,6 +15,11 @@ from engine.core.document_ir.text_builder import build_text_document
         ("PERSON", "Семён  Пётров", "семен петров"),
         ("PERSON", "Иванов И.И.", "Иванов И. И."),
         ("KZ_IIN", "900101300126", "900101300126"),
+        ("KZ_BIN", "170540005616", "170540005616"),
+        ("KZ_IBAN", "KZ89 998K ZT00 0001 2345", "kz89998kzt0000012345"),
+        ("KZ_IBAN", "KZ89 998K ZT00\n0001 2345", "KZ89998KZT0000012345"),
+        ("PAYMENT_CARD", "4111 1111 1111 1111", "4111-1111-1111-1111"),
+        ("BIC", "PRMRKZKAXXX", "PRMRKZKA"),
     ],
 )
 def test_equivalent_values_share_a_key(entity_type: str, a: str, b: str) -> None:

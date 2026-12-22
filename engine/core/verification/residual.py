@@ -1,8 +1,9 @@
 """Check the anonymized output before it is handed out.
 
 1. **Residuals.** No replaced value may still occur in the output: neither verbatim
-   (case-insensitive, at word boundaries) nor, for phone numbers and IINs, as the same
-   digit sequence written differently. Values the reviewer explicitly rejected somewhere
+   (case-insensitive, at word boundaries) nor, for phone numbers, IINs, BINs and card
+   numbers, as the same digit sequence written differently, nor, for IBANs, with
+   different spacing. Values the reviewer explicitly rejected somewhere
    in the document are allowed to remain; they are counted separately.
 2. **Fresh scan.** The deterministic recognizers for the selected entity types run again on
    the output. Identifiers they find that the reviewer did not reject were never reviewed.
@@ -20,19 +21,30 @@ import regex
 
 from engine.core.anonymization.models import VerificationReport
 from engine.core.anonymization.placeholders import normalization_key
-from engine.core.detection.entity_types import KZ_IIN, PERSON, PHONE_NUMBER
+from engine.core.detection.entity_types import (
+    KZ_BIN,
+    KZ_IBAN,
+    KZ_IIN,
+    PAYMENT_CARD,
+    PERSON,
+    PHONE_NUMBER,
+)
 from engine.core.detection.models import DetectedEntity
 from engine.core.text_search import WordIndex
 from engine.recognizers.base import DeterministicRecognizer
+from engine.recognizers.common.bic import BicRecognizer
 from engine.recognizers.common.email import EmailRecognizer
 from engine.recognizers.common.ip_address import IpRecognizer
+from engine.recognizers.common.payment_card import PaymentCardRecognizer
 from engine.recognizers.common.phone import PhoneRecognizer
+from engine.recognizers.kazakh.bin import KzBinRecognizer
+from engine.recognizers.kazakh.iban import KzIbanRecognizer, compact_iban
 from engine.recognizers.kazakh.iin import KzIinRecognizer
 
 __all__ = ["default_scanners", "verify_output"]
 
 _DIGIT_RUN = regex.compile(r"\+?\d[\d\s().\-]{5,}\d")
-_DIGIT_TYPES = {PHONE_NUMBER, KZ_IIN}
+_DIGIT_TYPES = {PHONE_NUMBER, KZ_IIN, KZ_BIN, PAYMENT_CARD}
 
 
 def default_scanners(
@@ -45,6 +57,10 @@ def default_scanners(
         EmailRecognizer("ru"),
         phone,
         IpRecognizer("ru"),
+        KzBinRecognizer("ru"),
+        KzIbanRecognizer("ru"),
+        PaymentCardRecognizer("ru"),
+        BicRecognizer("ru"),
     ]
     return [s for s in scanners if s.ENTITY in wanted]
 
@@ -74,6 +90,7 @@ def verify_output(
     kept = 0
     index = WordIndex(output)
     digit_keys: dict[str, set[str]] = {}  # computed once per type, on first need
+    compact: str | None = None  # the output without whitespace, upper case, for IBANs
     seen: set[tuple[str, str]] = set()
     for entity in replaced:
         key = (entity.entity_type, normalization_key(entity.entity_type, entity.original_text))
@@ -85,6 +102,10 @@ def verify_output(
             if entity.entity_type not in digit_keys:
                 digit_keys[entity.entity_type] = _digit_keys(output, entity.entity_type)
             found = key[1] in digit_keys[entity.entity_type]
+        if not found and entity.entity_type == KZ_IBAN:
+            if compact is None:
+                compact = compact_iban(output)
+            found = len(key[1]) >= 8 and key[1] in compact
         if not found:
             continue
         if key in rejected_keys or entity.original_text.casefold() in rejected_texts:

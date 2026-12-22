@@ -7,7 +7,8 @@ Found on a real CV; a synthetic CV in the corpus keeps it covered.
 
 Recall comes first: a rule drops a span only when no person's name has that form or
 context. Every rule but the last is about the span's form; the last is a short
-dictionary (CLAUDE.md layer 3) of technology names that are not also given names.
+dictionary (CLAUDE.md layer 3) of technology names that are not also given names, and
+of payment-document labels.
 Only NER results are filtered: patterns, context hints and manual additions are not.
 """
 
@@ -15,7 +16,7 @@ from __future__ import annotations
 
 import regex
 
-__all__ = ["NOT_PERSON_TERMS", "is_plausible_person"]
+__all__ = ["DOCUMENT_LABELS", "NOT_PERSON_TERMS", "is_plausible_person"]
 
 # Characters a written name never contains. Hyphen, apostrophe and dots (initials,
 # "Jr.") are allowed; "&" is not a name either.
@@ -63,6 +64,35 @@ NOT_PERSON_TERMS: frozenset[str] = frozenset(
         "TypeScript", "Ubuntu", "Vercel", "Vite", "Vue", "VueJS", "Webpack", "Zustand",
     )
 )  # fmt: skip
+# Labels of payment documents that models tag as people at the start of a line
+# ("Счёт на оплату", "Алушы: …"). None is a name. Compared like the terms above, with
+# "ё" read as "е".
+DOCUMENT_LABELS: frozenset[str] = frozenset(
+    {
+        # ru
+        "счет",
+        "плательщик",
+        "получатель",
+        "поставщик",
+        "покупатель",
+        "отправитель",
+        "контрагент",
+        "реквизиты",
+        # kk
+        "алушы",
+        "төлеуші",
+        "жеткізуші",
+        "жіберуші",
+        "шот",
+        # en
+        "invoice",
+        "payee",
+        "payer",
+        "recipient",
+        "supplier",
+    }
+)
+_NOT_NAMES = NOT_PERSON_TERMS | DOCUMENT_LABELS
 _TERM_SEPARATORS = regex.compile(r"[\s,/]+")
 
 
@@ -78,4 +108,4 @@ def is_plausible_person(text: str, start: int, end: int) -> bool:
         before, after = text[max(0, start - 4) : start], text[end : end + 8]
         if _NUMBER_BEFORE.search(before) or _NUMBER_AFTER.search(after):
             return False
-    return not all(w.lower() in NOT_PERSON_TERMS for w in words)
+    return not all(w.lower().replace("ё", "е") in _NOT_NAMES for w in words)

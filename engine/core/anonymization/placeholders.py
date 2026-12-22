@@ -4,7 +4,10 @@ Two detections refer to the same value when their *normalization keys* are equal
 
 * e-mail: case-folded;
 * phone: E.164 (``8 701 123 45 67`` and ``+7 (701) 123-45-67`` are the same number);
-* IIN: digits;
+* IIN, BIN: digits, an 11-digit spreadsheet number with its leading zero put back;
+* card number: digits, also of a number written in E-notation;
+* IBAN: no whitespace, upper case;
+* BIC: upper case, ``XXX`` (head office) branch dropped;
 * IP: canonical compressed form;
 * names and anything else: NFKC, case-folded, ``ё`` -> ``е``, whitespace and initials
   spacing collapsed.
@@ -22,9 +25,21 @@ from collections.abc import Iterable
 
 import phonenumbers
 
-from engine.core.detection.entity_types import EMAIL_ADDRESS, IP_ADDRESS, KZ_IIN, PHONE_NUMBER
+from engine.core.detection.entity_types import (
+    BIC,
+    EMAIL_ADDRESS,
+    IP_ADDRESS,
+    KZ_BIN,
+    KZ_IBAN,
+    KZ_IIN,
+    PAYMENT_CARD,
+    PHONE_NUMBER,
+)
 from engine.core.detection.models import DetectedEntity, ProcessingWarning
 from engine.core.document_ir.models import DocumentIR
+from engine.recognizers.common.bic import normalize_bic
+from engine.recognizers.common.payment_card import card_digits
+from engine.recognizers.kazakh.iban import compact_iban
 
 __all__ = [
     "assign_placeholders",
@@ -50,8 +65,16 @@ def normalization_key(entity_type: str, text: str) -> str:
             return phonenumbers.format_number(parsed, phonenumbers.PhoneNumberFormat.E164)
         except phonenumbers.NumberParseException:
             return re.sub(r"\D", "", value)
-    if entity_type == KZ_IIN:
-        return re.sub(r"\D", "", value)
+    if entity_type == PAYMENT_CARD:
+        return card_digits(value)
+    if entity_type in (KZ_IIN, KZ_BIN):
+        digits = re.sub(r"\D", "", value)
+        # A spreadsheet number that lost its leading zero is the same identifier.
+        return digits.zfill(12) if len(digits) == 11 else digits
+    if entity_type == KZ_IBAN:
+        return compact_iban(value)
+    if entity_type == BIC:
+        return normalize_bic(value)
     if entity_type == IP_ADDRESS:
         try:
             return ipaddress.ip_address(value.split("%")[0]).compressed

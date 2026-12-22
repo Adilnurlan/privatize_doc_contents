@@ -201,3 +201,49 @@ def test_text_outside_spans_is_unchanged(deterministic: Analyzer, prefix: str, s
     document, analysis = analyze(deterministic, text)
     result = anonymize(document, analysis)
     assert result.text == text.replace("900101300126", "[KZ_IIN_001]")
+
+
+BANK_TEXT = (
+    "Плательщик: ИИК KZ89 998K ZT00 0001 2345, карта 4276 3901 4528 3317, "
+    "БИН 170540005616, БИК PRMRKZKA.\n"
+    "Повторно: KZ89998KZT0000012345, 4276-3901-4528-3317, 170540005616."
+)
+
+
+def test_bank_details_are_replaced_and_bic_is_not_looked_for(deterministic: Analyzer) -> None:
+    document, analysis = analyze(deterministic, BANK_TEXT)
+    assert "BIC" not in analysis.entity_types
+    result = anonymize(document, analysis)
+    assert result.report.verification.passed
+    assert result.text.count("[KZ_IBAN_001]") == 2  # one value, written two ways
+    assert result.text.count("[PAYMENT_CARD_001]") == 2
+    assert result.text.count("[KZ_BIN_001]") == 2
+    assert "PRMRKZKA" in result.text
+
+
+@pytest.mark.parametrize("entity_type", ["KZ_IBAN", "PAYMENT_CARD"])
+def test_verification_catches_bank_values_written_differently(
+    deterministic: Analyzer, entity_type: str
+) -> None:
+    document, analysis = analyze(deterministic, BANK_TEXT)
+    second = [e for e in analysis.entities if e.entity_type == entity_type][1]
+    analysis.entities.remove(second)  # the second spelling stays in the output
+    report = anonymize(document, analysis).report
+    assert report.verification.residual_by_type == {entity_type: 1}
+    assert report.verification.unreviewed_by_type == {entity_type: 1}
+
+
+def test_verification_catches_an_iban_respaced_beyond_the_recognizer(
+    deterministic: Analyzer,
+) -> None:
+    from engine.core.detection.models import DetectedEntity
+    from engine.core.verification.residual import verify_output
+
+    _, analysis = analyze(deterministic, "ИИК KZ89998KZT0000012345")
+    (iban,) = analysis.entities
+    assert isinstance(iban, DetectedEntity)
+    # Gaps of four spaces: the recognizer does not read it as one value, the residual
+    # check (all whitespace removed) does; so does a hyphenated copy.
+    for copy in ("KZ89    998K    ZT00    0001    2345", "KZ89-998K-ZT00-0001-2345"):
+        output = f"ИИК [KZ_IBAN_001], копия: {copy}"
+        assert verify_output(output, [iban], [], []).residual_by_type == {"KZ_IBAN": 1}

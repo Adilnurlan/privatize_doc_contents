@@ -113,3 +113,51 @@ def test_author_blocks_become_person_candidates() -> None:
         ("core#creator", "Ivan Ivanov", 1)
     ]
     assert author_hints(document, ["EMAIL_ADDRESS"], lambda block: Language.EN) == []
+
+
+BANK_TYPES = ("KZ_IIN", "KZ_BIN", "KZ_IBAN", "PAYMENT_CARD")
+
+
+def test_bank_columns_become_candidates() -> None:
+    found = hints(
+        "ИИК;БИН;Номер карты;БИК\n"
+        "KZ89998KZT0000012346;170540005617;4111 1111 1111 1112;PRMRKZKA\n"
+        "-;н/д;;\n",
+        types=BANK_TYPES,
+    )
+    # Broken checksums are candidates; BIC is not asked for; "-" is not plausible.
+    assert sorted((h.entity_type, h.block_id) for h in found) == [
+        ("KZ_BIN", "r2c2"),
+        ("KZ_IBAN", "r2c1"),
+        ("PAYMENT_CARD", "r2c3"),
+    ]
+
+
+def test_bic_column_when_asked_for() -> None:
+    found = hints("БИК банка\nPRMRKZKA\nAO Bank\n", types=("BIC",))
+    assert [(h.entity_type, h.original_text) for h in found] == [("BIC", "PRMRKZKA")]
+
+
+@pytest.mark.parametrize("header", ["ИИН/БИН", "БИН/ИИН", "ЖСН/БСН", "IIN/BIN"])
+def test_mixed_identifier_column_is_typed_per_value(header: str) -> None:
+    found = hints(f"{header}\n900101300123\n170540005617\n", types=BANK_TYPES)
+    assert sorted((h.block_id, h.entity_type) for h in found) == [
+        ("r2c1", "KZ_IIN"),
+        ("r3c1", "KZ_BIN"),
+    ]
+    only_iins = hints(f"{header}\n900101300123\n170540005617\n", types=("KZ_IIN",))
+    assert [(h.block_id, h.entity_type) for h in only_iins] == [("r2c1", "KZ_IIN")]
+
+
+def test_no_keyword_belongs_to_two_types() -> None:
+    from engine.core.detection.table_hints import (
+        _NORMALIZED_KEYWORDS,
+        _NORMALIZED_MIXED,
+    )
+
+    seen: dict[str, str] = {}
+    for entity_type, keywords in _NORMALIZED_KEYWORDS.items():
+        for keyword in keywords:
+            assert keyword not in seen, (keyword, seen.get(keyword), entity_type)
+            assert keyword not in _NORMALIZED_MIXED, keyword
+            seen[keyword] = entity_type

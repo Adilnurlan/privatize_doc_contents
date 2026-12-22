@@ -16,3 +16,5 @@ not by editing it. Phase write-ups (`docs/architecture/`) describe what was buil
 | [0008](0008-uninspectable-content-blocks-export.md) | Content that cannot be inspected blocks the export | Accepted |
 | [0009](0009-identity-metadata.md) | Identity metadata is removed; author names are candidates | Accepted |
 | [0010](0010-reports-without-values.md) | Reports carry counts and warnings, never values | Accepted |
+| [0011](0011-local-api-core-in-phase-3.md) | The core of the local API moves from Phase 5 to Phase 3 | Accepted |
+| [0012](0012-scope-of-new-categories.md) | Scope of the new categories: rules first, street-level addresses | Accepted |

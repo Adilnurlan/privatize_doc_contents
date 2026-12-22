@@ -401,3 +401,42 @@ def test_cells_formulas_and_identity_after_export(exported: ExportOutcome) -> No
     assert AUTHOR not in "".join(files.values())
     assert EMAIL not in "".join(files.values())
     assert PHONE not in "".join(files.values())
+
+
+@pytest.fixture(scope="module")
+def deterministic() -> Analyzer:
+    from engine.config import EngineSettings
+
+    return Analyzer(EngineSettings(ner_languages=frozenset()), kazakh_ner_factory=None)
+
+
+def _with_raw_value(data: bytes, reference: str, raw: str) -> bytes:
+    """Rewrite a number cell's stored value, as other writers store it."""
+    files = parts(data)
+    sheet = files["xl/worksheets/sheet1.xml"].decode()
+    sheet = re.sub(rf'(<c r="{reference}"[^>]*><v>)[^<]*(</v>)', rf"\g<1>{raw}\g<2>", sheet)
+    files["xl/worksheets/sheet1.xml"] = sheet.encode()
+    return zip_of(files)
+
+
+@pytest.mark.parametrize(
+    ("raw", "entity_type"),
+    [
+        ("50440123454", "KZ_BIN"),  # 050440123454, leading zero lost
+        ("10221503368", "KZ_IIN"),  # 010221503368, born 2001
+        ("4276390145283310", "PAYMENT_CARD"),  # Excel kept 15 significant digits
+        ("4.276390145283317E+15", "PAYMENT_CARD"),  # E-notation
+    ],
+)
+def test_identifiers_stored_as_numbers_are_found_and_removed(
+    deterministic: Analyzer, raw: str, entity_type: str
+) -> None:
+    data = _with_raw_value(workbook_with({"A1": "Контрагент", "B1": 1}), "B1", raw)
+    loaded = load_document(SourceFile("a.xlsx", data))
+    analysis = deterministic.analyze(loaded.document)
+    in_cell = [e for e in analysis.entities if e.block_id.endswith("!B1")]
+    assert [(e.entity_type, e.original_text) for e in in_cell] == [(entity_type, raw)]
+    outcome = export_document(loaded, analysis)
+    assert outcome.report.verification.passed
+    assert raw not in sheet_xml(outcome.data)
+    assert f"[{entity_type}_001]" in cell_xml(outcome.data, "B1")

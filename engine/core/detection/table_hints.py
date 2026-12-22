@@ -3,7 +3,9 @@
 A table cell has no sentence around it, so NER often misses a bare "Иванов Иван" and an
 IIN with a typo gets no "ИИН" label next to it. The column header supplies that context:
 in a column titled "ФИО", every value is a candidate person name; in a column titled
-"ИИН", every value with enough digits is a candidate IIN, valid checksum or not.
+"ИИН", every value with enough digits is a candidate IIN, valid checksum or not; the same
+for BINs, IBANs ("ИИК"), card numbers and, when asked for, BICs. A "ИИН/БИН" column
+types each value by its shape.
 
 Hints are candidates for review (method ``context``, score 0.6), never silent decisions.
 The header is the first row of a table (a sheet, a DOCX table, or the whole CSV file)
@@ -21,14 +23,20 @@ from collections.abc import Callable, Iterable
 import regex
 
 from engine.core.detection.entity_types import (
+    BIC,
     EMAIL_ADDRESS,
     IP_ADDRESS,
+    KZ_BIN,
+    KZ_IBAN,
     KZ_IIN,
+    PAYMENT_CARD,
     PERSON,
     PHONE_NUMBER,
 )
 from engine.core.detection.models import DetectedEntity, DetectionMethod
 from engine.core.document_ir.models import BlockKind, DocumentIR, Language, TextBlock
+from engine.recognizers.kazakh.bin import is_bin_shaped
+from engine.recognizers.kazakh.iban import compact_iban
 
 __all__ = ["HEADER_KEYWORDS", "HINT_SCORE", "author_hints", "column_hints", "normalize_header"]
 
@@ -113,7 +121,49 @@ HEADER_KEYWORDS: dict[str, frozenset[str]] = {
         }
     ),
     IP_ADDRESS: frozenset({"ip", "ip адрес", "ip-адрес", "ip address", "ip-address"}),
+    KZ_BIN: frozenset(
+        {"бин", "bin", "бсн", "бин компании", "бин организации", "бин контрагента", "ұйым бсн"}
+    ),
+    KZ_IBAN: frozenset(
+        {
+            "иик",
+            "iban",
+            "жск",
+            "р/с",
+            "расчетный счет",
+            "номер счета",
+            "банковский счет",
+            "счет",
+            "иик/iban",
+            "шот",
+            "шот нөмірі",
+            "банк шоты",
+            "account",
+            "account number",
+            "bank account",
+        }
+    ),
+    PAYMENT_CARD: frozenset(
+        {
+            "карта",
+            "номер карты",
+            "банковская карта",
+            "карта нөмірі",
+            "card",
+            "card number",
+            "card no",
+            "pan",
+        }
+    ),
+    BIC: frozenset({"бик", "бик банка", "bic", "swift", "swift код", "swift code", "бск"}),
 }
+
+# A column of both kinds of 12-digit identifiers ("ИИН/БИН" of counterparties): each
+# value is typed by its 5th digit, a day (0..3) in an IIN, a BIN type (4..6) in a BIN.
+IIN_OR_BIN = "KZ_IIN|KZ_BIN"
+MIXED_ID_HEADERS = frozenset(
+    {"иин/бин", "бин/иин", "иин бин", "бин иин", "iin/bin", "bin/iin", "жсн/бсн", "бсн/жсн"}
+)
 
 _SEPARATORS = regex.compile(r"[\s._:;,()\[\]/\\*№#]+")
 
@@ -133,18 +183,33 @@ _NORMALIZED_KEYWORDS = {
     entity_type: frozenset(normalize_header(k) for k in keywords)
     for entity_type, keywords in HEADER_KEYWORDS.items()
 }
+_NORMALIZED_MIXED = frozenset(normalize_header(k) for k in MIXED_ID_HEADERS)
 
 
 def _keyword_type(header: str, wanted: frozenset[str]) -> str | None:
     normalized = normalize_header(header)
+    if normalized in _NORMALIZED_MIXED and wanted & {KZ_IIN, KZ_BIN}:
+        return IIN_OR_BIN
     for entity_type, keywords in _NORMALIZED_KEYWORDS.items():
         if entity_type in wanted and normalized in keywords:
             return entity_type
     return None
 
 
+def _cell_type(column_type: str, text: str, wanted: frozenset[str]) -> str | None:
+    if column_type != IIN_OR_BIN:
+        return column_type
+    digits = "".join(_DIGITS.findall(text))
+    chosen = KZ_BIN if is_bin_shaped(digits) else KZ_IIN
+    return chosen if chosen in wanted else None
+
+
 _DIGITS = regex.compile(r"\d")
 _LETTERS = regex.compile(r"\p{L}")
+# Shapes only: the recognizers check the values; a hint is for a value they reject.
+_IBAN_LIKE = regex.compile(r"KZ[0-9A-Z]{14,22}")
+_CARD_CHARS = regex.compile(r"[\d*xX•∗]")
+_BIC_LIKE = regex.compile(r"(?i)[a-z]{4}[a-z]{2}[0-9a-z]{2}(?:[0-9a-z]{3})?")
 
 # Is a cell's text plausible for the type at all? Keeps "-", "н/д" and totals out.
 _PLAUSIBLE: dict[str, Callable[[str], bool]] = {
@@ -153,6 +218,10 @@ _PLAUSIBLE: dict[str, Callable[[str], bool]] = {
     EMAIL_ADDRESS: lambda t: "@" in t,
     PHONE_NUMBER: lambda t: len(_DIGITS.findall(t)) >= 6,
     IP_ADDRESS: lambda t: bool(_DIGITS.search(t)) and ("." in t or ":" in t),
+    KZ_BIN: lambda t: len(_DIGITS.findall(t)) >= 6,
+    KZ_IBAN: lambda t: _IBAN_LIKE.fullmatch(compact_iban(t)) is not None,
+    PAYMENT_CARD: lambda t: len(_DIGITS.findall(t)) >= 4 and len(_CARD_CHARS.findall(t)) >= 12,
+    BIC: lambda t: _BIC_LIKE.fullmatch(t.strip()) is not None,
 }
 
 
@@ -174,10 +243,11 @@ def column_hints(
         if not column_types:
             continue
         for cell in cells:
-            entity_type = column_types.get(cell.origin.column or 0)
-            if entity_type is None or (cell.origin.row or 0) <= header_row:
+            column_type = column_types.get(cell.origin.column or 0)
+            if column_type is None or (cell.origin.row or 0) <= header_row:
                 continue
-            if not _PLAUSIBLE[entity_type](cell.text):
+            entity_type = _cell_type(column_type, cell.text, wanted)
+            if entity_type is None or not _PLAUSIBLE[entity_type](cell.text):
                 continue
             start = len(cell.text) - len(cell.text.lstrip())
             end = len(cell.text.rstrip())

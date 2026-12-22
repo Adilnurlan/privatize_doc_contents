@@ -45,7 +45,15 @@ __all__ = [
     "format_document_table",
 ]
 
-DETERMINISTIC = ("KZ_IIN", "PHONE_NUMBER", "EMAIL_ADDRESS", "IP_ADDRESS")
+DETERMINISTIC = (
+    "KZ_IIN",
+    "KZ_BIN",
+    "KZ_IBAN",
+    "PAYMENT_CARD",
+    "PHONE_NUMBER",
+    "EMAIL_ADDRESS",
+    "IP_ADDRESS",
+)
 _POSITION_TOLERANCE = 1.0  # points
 
 

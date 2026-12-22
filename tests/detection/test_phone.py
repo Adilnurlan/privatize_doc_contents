@@ -51,8 +51,13 @@ def test_rejects_non_phone_numbers(recognizer: PhoneRecognizer, text: str) -> No
         # Numbers on consecutive lines stay two numbers.
         ("+77011234567\n87017654321", ["+77011234567", "87017654321"]),
         ("+7 701 123 45 67\n2 copies", ["+7 701 123 45 67"]),
-        # Without "+", a line break ends the number: the parts are not joined.
+        # Without "+", a line break ends the number: the parts are not joined...
         ("8 701 123\n45 67", []),
+        ("Итого 8 777 412 09\n63 шт.", []),
+        ("Номер заказа 2025\n100 000 тенге", []),  # "номер" does not name a phone
+        ("Сотрудников в 2025\n100 000 человек", []),
+        # ...unless a phone label is directly before it.
+        ("тел. 8 777 412 09\n63.", ["8 777 412 09\n63"]),
         # A blank line is not a wrap.
         ("+7 775\n\n123 45 67", []),
     ],

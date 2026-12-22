@@ -10,9 +10,13 @@ from presidio_analyzer import EntityRecognizer, RecognizerRegistry
 
 from engine.config import DETECTION_LANGUAGES, EngineSettings
 from engine.core.document_ir.models import Language
+from engine.recognizers.common.bic import BicRecognizer
 from engine.recognizers.common.email import EmailRecognizer
 from engine.recognizers.common.ip_address import IpRecognizer
+from engine.recognizers.common.payment_card import PaymentCardRecognizer
 from engine.recognizers.common.phone import PhoneRecognizer
+from engine.recognizers.kazakh.bin import KzBinRecognizer
+from engine.recognizers.kazakh.iban import KzIbanRecognizer
 from engine.recognizers.kazakh.iin import KzIinRecognizer
 from engine.recognizers.ner.spacy_ner import SpacyNerRecognizer
 from engine.recognizers.russian.name_initials import NameInitialsRecognizer
@@ -34,6 +38,10 @@ def build_registry(
             EmailRecognizer(code),
             PhoneRecognizer(code, regions=settings.phone_regions),
             IpRecognizer(code),
+            KzBinRecognizer(code),
+            KzIbanRecognizer(code),
+            PaymentCardRecognizer(code),
+            BicRecognizer(code),
         ]
         if language in (Language.RU, Language.KK):
             recognizers.append(NameInitialsRecognizer(code))

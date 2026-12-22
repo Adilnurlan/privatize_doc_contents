@@ -82,14 +82,34 @@ def has_label_before(
 
     Stricter than :func:`has_context`: the word must be close, before the match, and
     nothing between them may contain a digit (so a label does not cover the next number).
+    The label may end the previous line when the match starts its own line, as when a PDF
+    line wraps after the label ("card ending in\n*9921"); a blank line in between
+    separates them, and so do words before the match ("ИИН:\nДоговор № 1234…").
     """
-    left = _same_line_before(text, start, max_distance + 40)
+    left = _label_window(text, start, max_distance + 40)
     for found in pattern.finditer(left):
         gap = left[found.end() :]
         tail = regex.sub(r"^\w*", "", gap)  # rest of the label word, e.g. "ИИН" -> "ИИН:"
         if len(tail) <= max_distance and not any(c.isdigit() for c in gap):
             return True
     return False
+
+
+_LINE_BREAK = regex.compile(r"\r\n|\r|\n")
+
+
+def _label_window(text: str, start: int, size: int) -> str:
+    """Up to ``size`` characters before ``start`` on its line; when the match starts the
+    line, the end of the previous line instead, unless that line is blank."""
+    window = text[max(0, start - size) : start]
+    breaks = list(_LINE_BREAK.finditer(window))
+    if not breaks:
+        return window
+    last = breaks[-1]
+    if window[last.end() :].strip():
+        return window[last.end() :]  # words before the match on its own line
+    previous_start = breaks[-2].end() if len(breaks) > 1 else 0
+    return window[previous_start:]
 
 
 def _same_line_before(text: str, start: int, size: int) -> str:

@@ -9,15 +9,24 @@ process before doing anything else.
 
 Status: Phase 2 (documents: TXT, CSV, DOCX, XLSX, PDF). See `CLAUDE.md` for requirements.
 
-## What it detects (Phase 1)
+## What it detects
 
 | Type | How |
 |---|---|
 | `KZ_IIN` | 12 digits, checksum + birth-date validation |
+| `KZ_BIN` | 12 digits, the IIN checksum, a legal-entity type digit, a real month |
+| `KZ_IBAN` | ИИК / ЖСК: `KZ` + 18 characters, ISO 13616 mod-97 check, spaced or not |
+| `PAYMENT_CARD` | Luhn check and an issuer's first digit; masked forms (`**** 1234`) after a card label |
 | `PHONE_NUMBER` | `phonenumbers`, Kazakhstan / US / UK formats, any `+` international |
 | `EMAIL_ADDRESS` | structural validation, internationalized domains |
 | `IP_ADDRESS` | IPv4 / IPv6 via `ipaddress` |
 | `PERSON` | spaCy (English, Russian), XLM-RoBERTa KazNERD (Kazakh), names with initials |
+| `BIC` | БИК / SWIFT of Kazakh banks. Off by default: it names a bank, not a person |
+
+Every type is on by default except `BIC`. Choose types with `--entities`, e.g.
+`--entities PERSON,KZ_IIN,KZ_BIN,KZ_IBAN,PAYMENT_CARD,PHONE_NUMBER,EMAIL_ADDRESS,IP_ADDRESS,BIC`
+to add BICs. Not detected yet: dates of birth, addresses, organization names (planned,
+`docs/architecture/categories.md`).
 
 Languages: English, Russian, Kazakh, also mixed inside one document.
 

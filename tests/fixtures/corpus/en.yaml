@@ -100,3 +100,18 @@
     - {type: IP_ADDRESS, text: "10.0.4.17"}
     - {type: PERSON, text: "Mark"}
     - {type: PHONE_NUMBER, text: "+1 646 555 0110"}
+
+- id: en-invoice-01
+  lang: en
+  kind: bank
+  text: |
+    Refund request from Rachel Morgan (rachel.morgan@example.org).
+    The original payment was made with card 4478-0215-3690-4189 on 12 March.
+    Please transfer the refund to IBAN KZ88995U000015780042 instead; the card ending in *9921 is closed.
+  entities:
+    - {type: PERSON, text: "Rachel Morgan"}
+    - {type: EMAIL_ADDRESS, text: "rachel.morgan@example.org"}
+    - {type: PAYMENT_CARD, text: "4478-0215-3690-4189"}
+    - {type: KZ_IBAN, text: "KZ88995U000015780042"}
+    - {type: PAYMENT_CARD, text: "*9921"}
+

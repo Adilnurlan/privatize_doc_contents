@@ -24,6 +24,10 @@ def plausible(text: str, span: str) -> bool:
         ("React Native developer", "React Native"),
         ("Room 214 with Ivanov", "Room 214"),
         ("ivan@example.com", "ivan@example.com"),
+        # Payment-document labels at the start of a line.
+        ("Счёт на оплату № 47", "Счёт"),
+        ("Алушы: «Жібек Жолы» ЖШС", "Алушы"),
+        ("Payee: Northwind", "Payee"),
     ],
 )
 def test_not_names(text: str, span: str) -> None:
@@ -44,6 +48,7 @@ def test_not_names(text: str, span: str) -> None:
         ("Ruby wrote the report", "Ruby"),  # a language that is also a name
         ("Mr. Docker Smith", "Docker Smith"),  # a term next to a name: kept
         ("Martin Luther King Jr. spoke", "Martin Luther King Jr."),
+        ("Получатель Иванов Иван", "Получатель Иванов Иван"),  # a label and a name: kept
     ],
 )
 def test_names_are_kept(text: str, span: str) -> None:

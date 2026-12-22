@@ -29,6 +29,13 @@ def test_has_context(text: str, expected: bool) -> None:
         ("ИИН 900, номер 123", False),  # a digit between label and value
         ("ИИН (см. приложение к договору) 123", False),  # too far
         ("123 ИИН", False),  # label after the value
+        # A PDF line wrapped after the label.
+        ("ИИН:\n123", True),
+        ("номер ИИН\r\n123", True),
+        ("ИИН\n\n123", False),  # a blank line separates them
+        ("ИИН 900\n123", False),  # the label belongs to the number on its line
+        ("ИИН\nстрока\nещё строка 123", False),  # two lines up
+        ("ИИН:\nДоговор № 123", False),  # words before the value on its line
     ],
 )
 def test_has_label_before(text: str, expected: bool) -> None:

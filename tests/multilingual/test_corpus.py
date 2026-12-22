@@ -18,7 +18,15 @@ from engine.evaluation.corpus import BenchmarkResult, evaluate, load_corpus
 from engine.models.registry import KAZAKH_NER, ModelNotInstalledError, models_dir, verify_model_dir
 
 CORPUS = Path(__file__).parents[1] / "fixtures" / "corpus"
-DETERMINISTIC = ("KZ_IIN", "PHONE_NUMBER", "EMAIL_ADDRESS", "IP_ADDRESS")
+DETERMINISTIC = (
+    "KZ_IIN",
+    "KZ_BIN",
+    "KZ_IBAN",
+    "PAYMENT_CARD",
+    "PHONE_NUMBER",
+    "EMAIL_ADDRESS",
+    "IP_ADDRESS",
+)
 SAMPLES = load_corpus(CORPUS.glob("*.yaml"))
 
 

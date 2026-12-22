@@ -47,6 +47,7 @@ PERSON = "PERSON"
 KZ_IIN = "KZ_IIN"
 PHONE = "PHONE_NUMBER"
 EMAIL = "EMAIL_ADDRESS"
+KZ_IBAN = "KZ_IBAN"
 
 # Where anonymizers usually miss text.
 TRAPS: Mapping[str, str] = {
@@ -84,19 +85,20 @@ class _Labels:
     notes_sheet: str
     archive_sheet: str
     register_sheet: str
+    account: str
 
 
 _EN = _Labels(
     "Name", "IIN", "Phone", "Email", "Note", "See the comment.", "Removed:",
-    "Responsible:", "Score", "Notes", "Archive", "Register",
+    "Responsible:", "Score", "Notes", "Archive", "Register", "IBAN",
 )  # fmt: skip
 _RU = _Labels(
     "ФИО", "ИИН", "Телефон", "Email", "Примечание", "См. комментарий.", "Удалено:",
-    "Ответственный:", "Ставка", "Заметки", "Архив", "Реестр",
+    "Ответственный:", "Ставка", "Заметки", "Архив", "Реестр", "ИИК",
 )  # fmt: skip
 _KK = _Labels(
     "Аты-жөні", "ЖСН", "Телефон", "Email", "Ескертпе", "Түсініктемені қараңыз.",
-    "Жойылды:", "Жауапты:", "Ставка", "Жазбалар", "Мұрағат", "Тізілім",
+    "Жойылды:", "Жауапты:", "Ставка", "Жазбалар", "Мұрағат", "Тізілім", "ЖСК",
 )  # fmt: skip
 _LABELS = {"en": _EN, "ru": _RU, "kk": _KK, "mixed": _RU}
 
@@ -131,6 +133,7 @@ class _Row:
     phone: str
     email: str
     note: str
+    account: str
 
 
 def build_cases(samples: Sequence[Sample]) -> list[DocumentCase]:
@@ -174,6 +177,7 @@ def _row(sample: Sample) -> _Row:
         _first(sample, PHONE),
         _first(sample, EMAIL),
         sample.text.strip(),
+        _first(sample, KZ_IBAN),
     )
 
 
@@ -240,18 +244,17 @@ def _build_docx(group: str, samples: Sequence[Sample]) -> DocumentCase:
                 )
                 paragraph._p.append(deletion)
     if rows:
-        table = document.add_table(rows=1, cols=5)
+        table = document.add_table(rows=1, cols=6)
         for cell, title in zip(
             table.rows[0].cells,
-            (labels.name, labels.iin, labels.phone, labels.email, labels.note),
+            (labels.name, labels.iin, labels.phone, labels.email, labels.note, labels.account),
             strict=True,
         ):
             cell.text = title
         for row in rows:
             cells = table.add_row().cells
-            for cell, value in zip(
-                cells, (row.name, row.iin, row.phone, row.email, row.note), strict=True
-            ):
+            values = (row.name, row.iin, row.phone, row.email, row.note, row.account)
+            for cell, value in zip(cells, values, strict=True):
                 cell.text = value
     buffer = io.BytesIO()
     document.save(buffer)
@@ -317,12 +320,20 @@ def _build_xlsx(group: str, samples: Sequence[Sample]) -> DocumentCase:
             cell.comment = Comment(sample.text.strip(), author)
 
     register.append(
-        [labels.name, labels.iin, labels.phone, labels.email, labels.note, labels.score]
+        [
+            labels.name,
+            labels.iin,
+            labels.phone,
+            labels.email,
+            labels.note,
+            labels.score,
+            labels.account,
+        ]
     )
     cached: dict[str, str] = {}
     for index, row in enumerate(rows, start=2):
         iin: str | int = int(row.iin) if row.iin and not row.iin.startswith("0") else row.iin
-        register.append([row.name, iin, row.phone, row.email, row.note, index * 10])
+        register.append([row.name, iin, row.phone, row.email, row.note, index * 10, row.account])
         if row.email:
             register.cell(row=index, column=4).hyperlink = f"mailto:{row.email}"
             gold.append(Gold(row.email, EMAIL, "hyperlink"))
@@ -662,12 +673,14 @@ def _build_csv(group: str, samples: Sequence[Sample]) -> DocumentCase:
     )
     buffer = io.StringIO()
     writer = csv.writer(buffer, delimiter=delimiter, lineterminator=newline)
-    writer.writerow(["№", labels.name, labels.iin, labels.phone, labels.email, labels.note])
+    writer.writerow(
+        ["№", labels.name, labels.iin, labels.phone, labels.email, labels.note, labels.account]
+    )
     gold = []
     for number, sample in enumerate(samples, start=1):
         row = _row(sample)
-        columns = {row.name, row.iin, row.phone, row.email}
-        writer.writerow([number, row.name, row.iin, row.phone, row.email, row.note])
+        columns = {row.name, row.iin, row.phone, row.email, row.account}
+        writer.writerow([number, row.name, row.iin, row.phone, row.email, row.note, row.account])
         for text, kind in _values(sample):
             gold.append(Gold(text, kind, "column" if text in columns else "note"))
     locators: dict[str, Locator] = {"column": decode_text, "note": decode_text}

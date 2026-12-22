@@ -7,8 +7,9 @@ Numbers written with ``+`` are recognized whatever the region list is.
 
 A ``+`` number may be broken over two lines (a PDF line wraps inside it,
 ``+7 775\n123 45 67``): one line break between digit groups reads as a space. Without
-``+`` it does not, as the end of one line and the start of the next are too often
-different numbers ("2025\n100 000").
+``+`` only directly after a phone label ("тел. 8 777 412 09\n63") and read in the first
+region, as the end of one line and the start of the next are too often different numbers
+("2025\n100 000").
 """
 
 from __future__ import annotations
@@ -20,12 +21,19 @@ import phonenumbers
 import regex
 
 from engine.core.detection.entity_types import PHONE_NUMBER
-from engine.recognizers.base import Candidate, DeterministicRecognizer
+from engine.recognizers.base import (
+    Candidate,
+    DeterministicRecognizer,
+    context_pattern,
+    has_label_before,
+)
 
 __all__ = ["DEFAULT_PHONE_REGIONS", "PhoneRecognizer"]
 
 DEFAULT_PHONE_REGIONS: tuple[str, ...] = ("KZ", "US", "GB")
 
+# Words that name a phone number, not just any number ("номер", "сотрудник" do not).
+_PHONE_LABELS = context_pattern(("тел", "phone", "tel", "mobile", "моб", "whatsapp", "ұялы"))
 # One line break between digit groups, with spaces around it (not a blank line).
 _WRAP = regex.compile(r"(?<=\d[ \t]*)\r?\n(?=[ \t]*[\d(])")
 
@@ -78,8 +86,14 @@ class PhoneRecognizer(DeterministicRecognizer):
                 )
                 for match in matcher:
                     if source is not text and not (
-                        match.raw_string.startswith("+")
-                        and any(match.start < b < match.end for b in breaks)
+                        any(match.start < b < match.end for b in breaks)
+                        and (
+                            match.raw_string.startswith("+")
+                            or (
+                                region == self.regions[0]
+                                and has_label_before(text, match.start, _PHONE_LABELS)
+                            )
+                        )
                     ):
                         continue
                     if any(match.start < end and start < match.end for start, end in taken):
