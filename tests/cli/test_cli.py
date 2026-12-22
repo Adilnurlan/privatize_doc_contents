@@ -198,3 +198,16 @@ def test_old_analysis_file_is_refused(runner: CliRunner, doc: Path, tmp_path: Pa
     r = runner.invoke(app, ["anonymize", str(doc), "-a", str(analysis)])
     assert r.exit_code == EXIT_ERROR
     assert "Run analyze again" in r.output
+
+
+def test_csv_flow(runner: CliRunner, tmp_path: Path) -> None:
+    path = tmp_path / "clients.csv"
+    path.write_bytes("ФИО;ИИН\r\nКим Алексей;900101300126\r\n".encode("cp1251"))
+    analysis = tmp_path / "clients.csv.analysis.json"
+    assert runner.invoke(app, ["analyze", str(path)]).exit_code == 0
+    r = runner.invoke(app, ["review", str(analysis), "-i", str(path)], input="a\na\n")
+    assert "cell B2" in r.output  # the reviewer sees where the value is
+    r = runner.invoke(app, ["anonymize", str(path), "-a", str(analysis)])
+    assert r.exit_code == 0, r.output
+    output = (tmp_path / "clients.anonymized.csv").read_bytes()
+    assert output == "ФИО;ИИН\r\n[PERSON_001];[KZ_IIN_001]\r\n".encode("cp1251")

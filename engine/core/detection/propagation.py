@@ -22,6 +22,7 @@ import regex
 from engine.core.detection.entity_types import EMAIL_ADDRESS, PERSON
 from engine.core.detection.models import DetectedEntity, DetectionMethod
 from engine.core.document_ir.models import DocumentIR, Language
+from engine.core.text_search import BlockIndex
 
 __all__ = ["MIN_LENGTH", "propagate"]
 
@@ -62,32 +63,32 @@ def propagate(
                 parts.setdefault((PERSON, word), source)
 
     added: list[DetectedEntity] = []
+    blocks = document.blocks
+    index = BlockIndex([block.text for block in blocks])
     passes = ((sources, SCORE_FACTOR, "propagated"), (parts, PART_SCORE_FACTOR, "propagated-part"))
     for group, factor, prefix in passes:
         for (entity_type, value), source in _longest_first(group):
-            flags = regex.IGNORECASE if entity_type in _CASE_INSENSITIVE else 0
-            pattern = regex.compile(rf"(?<!\w){regex.escape(value)}(?!\w)", flags)
-            for block in document.blocks:
+            ignore_case = entity_type in _CASE_INSENSITIVE
+            for number, start, end in index.find(value, ignore_case):
+                block = blocks[number]
                 spans = covered.setdefault(block.id, [])
-                for match in pattern.finditer(block.text):
-                    start, end = match.span()
-                    if any(start < e and s < end for s, e in spans):
-                        continue
-                    spans.append((start, end))
-                    added.append(
-                        DetectedEntity(
-                            entity_type=entity_type,
-                            original_text=block.text[start:end],
-                            block_id=block.id,
-                            start=start,
-                            end=end,
-                            score=round(source.score * factor, 4),
-                            language=language_at(block.id, start),
-                            location=document.location(block.id, start),
-                            detection_method=DetectionMethod.PROPAGATED,
-                            recognizer=f"{prefix}:{source.recognizer}",
-                        )
+                if any(start < e and s < end for s, e in spans):
+                    continue
+                spans.append((start, end))
+                added.append(
+                    DetectedEntity(
+                        entity_type=entity_type,
+                        original_text=block.text[start:end],
+                        block_id=block.id,
+                        start=start,
+                        end=end,
+                        score=round(source.score * factor, 4),
+                        language=language_at(block.id, start),
+                        location=document.location(block.id, start),
+                        detection_method=DetectionMethod.PROPAGATED,
+                        recognizer=f"{prefix}:{source.recognizer}",
                     )
+                )
     return entities + added
 
 

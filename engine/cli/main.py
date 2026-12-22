@@ -340,12 +340,16 @@ def _anonymize_and_write(
     )
     from engine.core.pipeline.documents import export_document
     from engine.core.pipeline.files import write_output
+    from engine.parsers.base import DocumentError
 
     try:
         outcome = export_document(loaded, analysis, AnonymizationMode(mode), PendingPolicy(pending))
     except PendingReviewError as error:
         _err(f"error: {error}. Review them first, or use --pending redact.")
         raise typer.Exit(EXIT_PENDING) from None
+    except DocumentError as error:
+        _err(f"error: cannot export {loaded.source.name}: {error}")
+        raise typer.Exit(EXIT_ERROR) from None
     _print_report(outcome.report)
     if not outcome.report.verification.passed:
         _err("Output NOT written because verification failed.")

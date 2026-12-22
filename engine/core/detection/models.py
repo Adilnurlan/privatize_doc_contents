@@ -23,6 +23,7 @@ __all__ = [
 class DetectionMethod(StrEnum):
     PATTERN = "pattern"  # regex only
     PATTERN_VALIDATED = "pattern_validated"  # regex plus checksum / parser validation
+    CONTEXT = "context"  # document structure, e.g. a value in a column titled "ФИО"
     NER = "ner"  # statistical named-entity model
     PROPAGATED = "propagated"  # another occurrence of a value already detected
     MANUAL = "manual"  # added by a person during review

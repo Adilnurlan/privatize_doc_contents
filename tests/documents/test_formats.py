@@ -69,6 +69,6 @@ def test_unsupported_or_mislabelled_files_are_refused(name: str, data: bytes, me
 
 
 def test_only_implemented_formats_have_handlers() -> None:
-    assert supported_formats() == [DocumentFormat.TEXT]
+    assert supported_formats() == [DocumentFormat.TEXT, DocumentFormat.CSV]
     with pytest.raises(UnsupportedFormatError, match="not supported yet"):
         handler_for(DocumentFormat.PDF)

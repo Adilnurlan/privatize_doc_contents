@@ -22,6 +22,7 @@ from engine.core.anonymization.models import VerificationReport
 from engine.core.anonymization.placeholders import normalization_key
 from engine.core.detection.entity_types import KZ_IIN, PERSON, PHONE_NUMBER
 from engine.core.detection.models import DetectedEntity
+from engine.core.text_search import WordIndex
 from engine.recognizers.base import DeterministicRecognizer
 from engine.recognizers.common.email import EmailRecognizer
 from engine.recognizers.common.ip_address import IpRecognizer
@@ -48,12 +49,10 @@ def default_scanners(
     return [s for s in scanners if s.ENTITY in wanted]
 
 
-def _occurs(value: str, text: str, entity_type: str) -> bool:
+def _occurs(value: str, index: WordIndex, entity_type: str) -> bool:
     # Names are matched case-sensitively: the approved surname "Ли" must not match the
     # Russian particle "ли". Everything else (e-mail, codes) case-insensitively.
-    flags = 0 if entity_type == PERSON else regex.IGNORECASE
-    pattern = regex.compile(rf"(?<!\w){regex.escape(value.strip())}(?!\w)", flags)
-    return pattern.search(text) is not None
+    return index.contains(value.strip(), ignore_case=entity_type != PERSON)
 
 
 def _digit_keys(text: str, entity_type: str) -> set[str]:
@@ -73,19 +72,19 @@ def verify_output(
 
     residual: Counter[str] = Counter()
     kept = 0
-    digit_keys: dict[str, set[str]] = {}
+    index = WordIndex(output)
+    digit_keys: dict[str, set[str]] = {}  # computed once per type, on first need
     seen: set[tuple[str, str]] = set()
     for entity in replaced:
         key = (entity.entity_type, normalization_key(entity.entity_type, entity.original_text))
         if key in seen:
             continue
         seen.add(key)
-        found = _occurs(entity.original_text, output, entity.entity_type)
+        found = _occurs(entity.original_text, index, entity.entity_type)
         if not found and entity.entity_type in _DIGIT_TYPES:
-            keys = digit_keys.setdefault(
-                entity.entity_type, _digit_keys(output, entity.entity_type)
-            )
-            found = key[1] in keys
+            if entity.entity_type not in digit_keys:
+                digit_keys[entity.entity_type] = _digit_keys(output, entity.entity_type)
+            found = key[1] in digit_keys[entity.entity_type]
         if not found:
             continue
         if key in rejected_keys or entity.original_text.casefold() in rejected_texts:

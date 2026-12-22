@@ -29,6 +29,8 @@ class EngineSettings(BaseModel):
     phone_regions: tuple[str, ...] = DEFAULT_PHONE_REGIONS
     # Mark other occurrences of detected values in the document too.
     propagate: bool = True
+    # In tables, treat values under headers such as "ФИО" or "ИИН" as candidates.
+    column_hints: bool = True
     # If a model needed by ner_languages is missing: False -> error, True -> continue and
     # put a warning in the analysis result.
     allow_degraded: bool = False

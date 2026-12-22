@@ -18,7 +18,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 import spacy
-from presidio_analyzer.nlp_engine import NerModelConfiguration, SpacyNlpEngine
+from presidio_analyzer.nlp_engine import NerModelConfiguration, NlpArtifacts, SpacyNlpEngine
 
 from engine.core.document_ir.models import Language
 from engine.models.registry import SPACY_MODELS, ModelNotInstalledError, spacy_model_version
@@ -75,6 +75,10 @@ class LocalSpacyNlpEngine(SpacyNlpEngine):
         ignored = set(config.labels_to_ignore or [])
         labels = set(pipeline.get_pipe("ner").labels)  # type: ignore[attr-defined]
         config.labels_to_ignore = sorted(ignored | (labels - mapped))
+
+    def tokenize_only(self, text: str, language: str) -> NlpArtifacts:
+        """Tokens, no model. For text in which no model can find anything (no letters)."""
+        return self._doc_to_nlp_artifact(self.nlp[language].make_doc(text), language)  # type: ignore[index]
 
     def versions(self) -> dict[str, str]:
         result: dict[str, str] = {}

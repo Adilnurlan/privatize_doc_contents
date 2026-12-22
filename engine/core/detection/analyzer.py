@@ -6,8 +6,8 @@ For each block:
    recognizers plus the NER model of the language;
 3. convert results to engine entities.
 
-Then, for the whole document: resolve overlaps, propagate repeated values, assign
-placeholders. Every entity starts in review state ``pending``.
+Then, for the whole document: add column-header hints for tables, resolve overlaps,
+propagate repeated values, assign placeholders. Every entity starts in review state ``pending``.
 
 Nothing in this module logs document text; detected values are registered with the
 scrubbing log formatter while the analysis runs.
@@ -18,7 +18,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 
-from presidio_analyzer import AnalyzerEngine, EntityRecognizer
+from presidio_analyzer import AnalyzerEngine, EntityRecognizer, RecognizerResult
 
 from engine import __version__
 from engine.config import DETECTION_LANGUAGES, EngineSettings
@@ -34,6 +34,7 @@ from engine.core.detection.models import AnalysisResult, DetectedEntity, Process
 from engine.core.detection.nlp_engine import LocalSpacyNlpEngine
 from engine.core.detection.presidio_adapter import to_entity
 from engine.core.detection.propagation import propagate
+from engine.core.detection.table_hints import column_hints
 from engine.core.document_ir.models import DocumentIR, Language
 from engine.models.registry import ModelIntegrityError, ModelNotInstalledError
 from engine.recognizers.registry import build_registry
@@ -130,22 +131,46 @@ class Analyzer:
         entities: list[DetectedEntity] = []
         runs: dict[str, list[LanguageRun]] = {}
         entity_types = sorted(self.settings.entities)
+        # Tables repeat values ("Алматы", "да", the same name): each distinct text is
+        # analyzed once per language. Analysis is deterministic, so this changes nothing
+        # but the time.
+        runs_cache: dict[str, list[LanguageRun]] = {}
+        results_cache: dict[tuple[str, Language], list[RecognizerResult]] = {}
         for block in document.blocks:
-            runs[block.id] = language_runs(block.text, self.detector)
+            if block.text not in runs_cache:
+                runs_cache[block.text] = language_runs(block.text, self.detector)
+            runs[block.id] = runs_cache[block.text]
             for run in runs[block.id]:
                 text = block.text[run.start : run.end]
-                results = self.engine.analyze(
-                    text=text,
-                    language=run.language.value,
-                    entities=entity_types,
-                    score_threshold=self.settings.score_threshold,
-                )
+                key = (text, run.language)
+                if key not in results_cache:
+                    # No letters (amounts, phone numbers, dates): no name can be there, so
+                    # the NER models are skipped; deterministic recognizers still run.
+                    artifacts = (
+                        None
+                        if any(c.isalpha() for c in text)
+                        else self.nlp_engine.tokenize_only(text, run.language.value)
+                    )
+                    results_cache[key] = self.engine.analyze(
+                        text=text,
+                        language=run.language.value,
+                        entities=entity_types,
+                        score_threshold=self.settings.score_threshold,
+                        nlp_artifacts=artifacts,
+                    )
+                results = results_cache[key]
                 entities.extend(
                     to_entity(
                         r, document=document, block=block, offset=run.start, language=run.language
                     )
                     for r in results
                 )
+
+        if self.settings.column_hints:
+            language_at = _language_at(runs)
+            entities.extend(
+                column_hints(document, entity_types, lambda block: language_at(block.id, 0))
+            )
 
         with sensitive_values(e.original_text for e in entities):
             entities = resolve_conflicts(entities, document)

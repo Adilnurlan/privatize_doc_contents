@@ -14,7 +14,8 @@ Rules, in order:
    anonymizer later replaces the union of overlapping approved spans, so nothing in the
    overlap can leak.
 
-Priority: manual > validated pattern > pattern > NER > propagated, then score, then length.
+Priority: manual > validated pattern > pattern > context > NER > propagated, then score,
+then length.
 """
 
 from __future__ import annotations
@@ -28,9 +29,10 @@ from engine.core.document_ir.models import DocumentIR
 __all__ = ["priority", "resolve_conflicts"]
 
 _METHOD_RANK = {
-    DetectionMethod.MANUAL: 4,
-    DetectionMethod.PATTERN_VALIDATED: 3,
-    DetectionMethod.PATTERN: 2,
+    DetectionMethod.MANUAL: 5,
+    DetectionMethod.PATTERN_VALIDATED: 4,
+    DetectionMethod.PATTERN: 3,
+    DetectionMethod.CONTEXT: 2,
     DetectionMethod.NER: 1,
     DetectionMethod.PROPAGATED: 0,
 }

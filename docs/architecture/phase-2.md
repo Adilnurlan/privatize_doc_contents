@@ -50,6 +50,33 @@ text in Phase 1). Detection, review and placeholders are unchanged from Phase 1.
 * If the output cannot be read back by the format's parser, verification fails
   (`readable: false`) and nothing is written.
 
+### Step 2: CSV
+
+| Module | Responsibility |
+|---|---|
+| `engine/parsers/delimited.py` | decoding, delimiter guess, offset-keeping scanner, cells as blocks |
+| `engine/exporters/delimited.py` | in-place replacement, quoting, encoding |
+| `engine/core/detection/table_hints.py` | column-header hints (decision 7) |
+| `engine/core/text_search.py` | linear-time search for many values at word boundaries |
+
+* Every non-empty field is a `table_cell` block (`r2c3`, origin row, column, `C2`). A
+  quoted field's block is the text between the quotes as written, with `""`.
+* Malformed fields (text after a closing quote) are kept whole, so no character goes
+  unscanned (property test); an unterminated quote runs to the end of the file, with a
+  warning. Excel's `sep=;` line is honoured.
+* The output keeps encoding, BOM, quoting, delimiter and line endings. A quote in a
+  replacement is doubled inside a quoted field; a replacement that an unquoted field
+  cannot hold is refused. If a replacement cannot be encoded (`█` in cp1251), the output
+  is UTF-8 with a BOM, with a warning.
+* Column hints: a header that *is* a keyword ("ФИО", "ИИН", "E-mail", "Телефон",
+  "Аты-жөні", ...) makes plausible values below it `context` candidates (score 0.6). An
+  IIN with a bad checksum in an "ИИН" column is caught this way. Off with
+  `column_hints=False`.
+* Speed. Identical texts are analyzed once; text without letters skips the NER models;
+  propagation and verification use a word index instead of one regex per value
+  (quadratic before). 5,000 rows x 6 columns with real models: 250 s -> 22 s on an
+  M1 Pro, 2.3 GB peak memory (mostly the models).
+
 ## Steps
 
 1. Core: IR v2, interfaces, format registry, format detection by content (not by

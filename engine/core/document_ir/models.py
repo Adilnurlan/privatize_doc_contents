@@ -14,6 +14,8 @@ Offsets are Python string indices (Unicode code points), end-exclusive.
 
 from __future__ import annotations
 
+import re
+from bisect import bisect_right
 from enum import StrEnum
 from typing import Self
 from uuid import UUID, uuid4
@@ -28,7 +30,11 @@ __all__ = [
     "Language",
     "SourceLocation",
     "TextBlock",
+    "cell_name",
 ]
+
+# \r\n, \n or a lone \r: one line break each.
+_LINE_BREAK = re.compile(r"\r\n|\n|\r")
 
 
 class Language(StrEnum):
@@ -50,6 +56,7 @@ class BlockKind(StrEnum):
     """What a block is. Formats add the kinds they need as they are implemented."""
 
     PARAGRAPH = "paragraph"
+    TABLE_CELL = "table_cell"
 
 
 class BlockOrigin(BaseModel):
@@ -112,6 +119,7 @@ class DocumentIR(BaseModel):
     text: str | None = Field(default=None, repr=False)
     blocks: tuple[TextBlock, ...]
     _block_index: dict[str, int] | None = PrivateAttr(default=None)
+    _line_starts: list[int] | None = PrivateAttr(default=None)
 
     @model_validator(mode="after")
     def _blocks_match_text(self) -> Self:
@@ -148,15 +156,17 @@ class DocumentIR(BaseModel):
         """Location of a block-relative offset: origin fields plus 1-based line/column."""
         block = self.block(block_id)
         if self.text is not None and block.offset is not None:
-            text, absolute = self.text, block.offset + start
+            if self._line_starts is None:  # built once: documents can have many entities
+                self._line_starts = _line_starts(self.text)
+            line_starts, absolute = self._line_starts, block.offset + start
         else:
-            text, absolute = block.text, start
-        line_start = max(text.rfind("\n", 0, absolute), text.rfind("\r", 0, absolute))
+            line_starts, absolute = _line_starts(block.text), start
+        line = bisect_right(line_starts, absolute)
         origin = block.origin
         return SourceLocation(
             block_id=block_id,
-            line=_count_lines(text[:absolute]) + 1,
-            column=absolute - line_start,
+            line=line,
+            column=absolute - line_starts[line - 1] + 1,
             page=origin.page,
             part=origin.part,
             sheet=origin.sheet,
@@ -166,6 +176,15 @@ class DocumentIR(BaseModel):
         )
 
 
-def _count_lines(text: str) -> int:
-    """Number of line breaks, treating \\r\\n, \\n and \\r as one break each."""
-    return text.count("\n") + text.count("\r") - text.count("\r\n")
+def _line_starts(text: str) -> list[int]:
+    """Offsets at which lines start. A position inside \\r\\n belongs to the first line."""
+    return [0, *(match.end() for match in _LINE_BREAK.finditer(text))]
+
+
+def cell_name(row: int, column: int) -> str:
+    """Spreadsheet-style cell name: ``cell_name(4, 2) == "B4"``."""
+    letters = ""
+    while column:
+        column, remainder = divmod(column - 1, 26)
+        letters = chr(ord("A") + remainder) + letters
+    return f"{letters}{row}"

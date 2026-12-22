@@ -170,7 +170,7 @@ class KazakhNerRecognizer(LocalRecognizer):
         self, text: str, entities: list[str] | None, nlp_artifacts: Any = None
     ) -> list[RecognizerResult]:
         words = split_words(text)
-        if not words:
+        if not words or not any(c.isalpha() for c in text):
             return []
         results: list[RecognizerResult] = []
         for first, last, kind, score in decode_iob(self.predict_words(text, words)):
