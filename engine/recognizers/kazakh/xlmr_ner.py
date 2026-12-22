@@ -32,6 +32,7 @@ from engine.core.detection.entity_types import PERSON
 from engine.core.detection.models import DetectionMethod
 from engine.models.registry import KAZAKH_NER, models_dir, verify_model_dir
 from engine.recognizers.base import DETECTION_METHOD_KEY
+from engine.recognizers.ner.spacy_ner import refine_person_span
 
 __all__ = ["KazakhNerRecognizer", "decode_iob", "split_words"]
 
@@ -178,27 +179,32 @@ class KazakhNerRecognizer(LocalRecognizer):
                 continue
             if score < self.min_score:
                 continue
-            start, end = words[first][0], words[last][1]
-            results.append(
-                RecognizerResult(
-                    entity_type=entity_type,
-                    start=start,
-                    end=end,
-                    score=round(score, 4),
-                    analysis_explanation=AnalysisExplanation(
-                        recognizer=self.name,
-                        original_score=score,
-                        textual_explanation=f"ner: {kind} from XLM-R KazNERD",
-                    ),
-                    recognition_metadata={
-                        RecognizerResult.RECOGNIZER_NAME_KEY: self.name,
-                        RecognizerResult.RECOGNIZER_IDENTIFIER_KEY: self.id,
-                        RecognizerResult.IS_SCORE_ENHANCED_BY_CONTEXT_KEY: True,
-                        DETECTION_METHOD_KEY: DetectionMethod.NER.value,
-                    },
-                )
-            )
+            span = (words[first][0], words[last][1])
+            spans = refine_person_span(text, *span) if entity_type == PERSON else [span]
+            for start, end in spans:
+                results.append(self._result(entity_type, start, end, kind, score))
         return results
+
+    def _result(
+        self, entity_type: str, start: int, end: int, kind: str, score: float
+    ) -> RecognizerResult:
+        return RecognizerResult(
+            entity_type=entity_type,
+            start=start,
+            end=end,
+            score=round(score, 4),
+            analysis_explanation=AnalysisExplanation(
+                recognizer=self.name,
+                original_score=score,
+                textual_explanation=f"ner: {kind} from XLM-R KazNERD",
+            ),
+            recognition_metadata={
+                RecognizerResult.RECOGNIZER_NAME_KEY: self.name,
+                RecognizerResult.RECOGNIZER_IDENTIFIER_KEY: self.id,
+                RecognizerResult.IS_SCORE_ENHANCED_BY_CONTEXT_KEY: True,
+                DETECTION_METHOD_KEY: DetectionMethod.NER.value,
+            },
+        )
 
 
 def _windows(token_counts: list[int], limit: int) -> list[tuple[int, int]]:

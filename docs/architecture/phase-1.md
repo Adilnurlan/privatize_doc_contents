@@ -66,7 +66,9 @@ way KazNERD is tokenized; first-sub-token labels; overlapping 512-token windows.
 
 **Language per sentence, by script.** Deterministic and testable, no model. Kazakh is
 decided by the share of lower-case words with Kazakh letters, so a Kazakh name does not
-turn a Russian sentence Kazakh. English needs a 2x Latin majority, so Latin brand names
+turn a Russian sentence Kazakh. A capitalised word with a Kazakh case ending
+("Сәрсенбаевтың", "Нұрланға") does count: that is Kazakh grammar, not just a Kazakh
+name. English needs a 2x Latin majority, so Latin brand names
 keep a Russian sentence Russian. Sentences are never split after an initial.
 
 **Context by character window, not lemmas.** Works the same for Kazakh (no lemmatizer),
@@ -104,7 +106,8 @@ Encrypted local mapping storage is Phase 5; a temporary unencrypted one was not 
 ## Known limitations
 
 * Inflected and partial forms get different placeholders: "Иванов" / "Иванову",
-  "Ким Александр Викторович" / "Ким А.В.". Lemmatization is Phase 4.
+  "Сәрсенбаев" / "Сәрсенбаевтың", "Ким Александр Викторович" / "Ким А.В.".
+  Lemmatization is Phase 4.
 * Kazakh in Latin script is detected as English.
 * IINs written with spaces inside ("900101 300126") are not detected.
 * Obfuscated e-mail addresses ("ivan [at] mail.kz") are not detected.
@@ -118,16 +121,37 @@ Encrypted local mapping storage is Phase 5; a temporary unencrypted one was not 
 
 ## Quality on the synthetic corpus
 
-Run `uv run python scripts/benchmark.py`. Without the Kazakh model (`--allow-degraded`):
+Run `uv run python scripts/benchmark.py` (add `--allow-degraded` to run without XLM-R).
+Measured 2026-12-22:
 
 | | exact P | exact R | char coverage |
 |---|---|---|---|
 | deterministic types (all languages) | 100 % | 100 % | 100 % |
 | PERSON, English | 100 % | 100 % | 100 % |
 | PERSON, Russian | 100 % | 100 % | 100 % |
-| PERSON, mixed documents | 100 % | 83 % | 85 % |
-| PERSON, Kazakh (no XLM-R) | 67 % | 13 % | 13 % |
+| PERSON, Kazakh, with XLM-R | 100 % | 100 % | 100 % |
+| PERSON, mixed documents, with XLM-R | 100 % | 100 % | 100 % |
+| PERSON, Kazakh, without XLM-R | 67 % | 13 % | 13 % |
 | negative samples | 0 detections | | |
 
-Analysis takes about 5 ms per sample on an M1 Pro with spaCy md; loading takes ~1.5 s.
-Kazakh numbers with XLM-R: to be added after the model is exported.
+The two Kazakh errors left after adding XLM-R (an IIN also tagged PERSON, a sentence
+with a Kazakh-inflected name read as Russian) were fixed on this same corpus, so the
+100 % says the corpus passes, not that quality is 100 %.
+
+Analysis takes about 5 ms per sample with spaCy md only and about 55 ms with XLM-R; the
+Kazakh model loads in about 1 s (M1 Pro, files already in the OS cache).
+
+## Kazakh NER on the KazNERD test split
+
+Run `uv run python scripts/eval_kazakh_ner.py path/to/IOB2_test.txt` (the file is from
+https://github.com/IS2AI/KazNERD, not in this repository). Gold tokens are used as words,
+so this measures the exported model, not our tokenization or language detection.
+
+| | P | R | F1 | model card (fp32) |
+|---|---|---|---|---|
+| PERSON (1,332 names) | 98.29 % | 99.02 % | 98.65 % | F1 98.92 % |
+| all 25 entity types, micro | 94.39 % | 96.76 % | 95.56 % | F1 96.67 % |
+
+11,307 sentences, 20 ms per sentence on CPU. The int8 model loses 0.27 points of PERSON
+F1 against the card; only PERSON is used by the engine. KazNERD is TV news, so this is
+in-domain for the model and says little about contracts or forms.

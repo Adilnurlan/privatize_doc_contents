@@ -13,7 +13,10 @@ Detection is a deterministic script heuristic (no model, no network):
 * Cyrillic: Kazakh if enough *lower-case* words are Kazakh-marked (contain one of
   ә ғ қ ң ө ұ ү һ і, or are a Kazakh function word such as ``деп``, ``мен``); otherwise
   Russian. Capitalised words are left out on purpose: they are mostly names, and a
-  Kazakh name in a Russian sentence must not make the sentence Kazakh.
+  Kazakh name in a Russian sentence must not make the sentence Kazakh. The exception is
+  a capitalised word with a Kazakh case ending (genitive ``-ның/-нің/-дың/-дің/-тың/-тің``,
+  dative ``-ға/-қа``): Russian grammar never produces those, so "Сәрсенбаевтың" counts
+  as a Kazakh-marked word while "Сәрсенбаев" does not.
 
 Known limitation: Kazakh written in the Latin alphabet is detected as English.
 
@@ -49,6 +52,8 @@ KAZAKH_LETTER_RATIO = 0.03
 # Frequent Kazakh words without Kazakh-specific letters and not used in Russian.
 KAZAKH_FUNCTION_WORDS = frozenset({"деп", "мен", "бен", "пен", "осы", "бойынша", "туралы"})
 _CYRILLIC_WORD = regex.compile(r"[\u0400-\u04ff]+")
+# Kazakh case endings with Kazakh-only letters, after a stem of at least three letters.
+_KAZAKH_CASE_ENDING = regex.compile(r"\p{L}{3,}(?:[ндт][ыі]ң|[ғқ]а)")
 # A sentence this short cannot be classified reliably; it joins its neighbour's run.
 MIN_LETTERS = 12
 
@@ -74,14 +79,17 @@ class ScriptLanguageDetector:
             return Language.UNKNOWN
         if latin > ENGLISH_DOMINANCE * cyrillic:
             return Language.EN
-        lower_words = [w for w in _CYRILLIC_WORD.findall(text) if w[0].islower()]
+        words = _CYRILLIC_WORD.findall(text)
+        lower_words = [w for w in words if w[0].islower()]
+        inflected = [w for w in words if w[0].isupper() and _KAZAKH_CASE_ENDING.fullmatch(w)]
         if lower_words:
-            marked = sum(
+            marked = len(inflected) + sum(
                 1
                 for w in lower_words
                 if KAZAKH_LETTERS.intersection(w) or w in KAZAKH_FUNCTION_WORDS
             )
-            return Language.KK if marked / len(lower_words) >= KAZAKH_WORD_RATIO else Language.RU
+            ratio = marked / (len(lower_words) + len(inflected))
+            return Language.KK if ratio >= KAZAKH_WORD_RATIO else Language.RU
         if kazakh >= 2 and kazakh / cyrillic >= KAZAKH_LETTER_RATIO:
             return Language.KK
         return Language.RU

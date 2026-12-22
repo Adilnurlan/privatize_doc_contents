@@ -113,3 +113,26 @@ def test_non_overlapping_entities_untouched() -> None:
         entity("900101300126", "KZ_IIN", DetectionMethod.PATTERN_VALIDATED),
     ]
     assert spans(resolve_conflicts(entities, DOC)) == spans(entities)
+
+
+def test_same_span_from_weaker_method_is_dropped() -> None:
+    # The Kazakh NER model tags a validated IIN as PERSON: the validated IIN wins.
+    resolved = resolve_conflicts(
+        [
+            entity("900101300126", "KZ_IIN", DetectionMethod.PATTERN_VALIDATED, 1.0),
+            entity("900101300126", "PERSON", DetectionMethod.NER, 0.74),
+        ],
+        DOC,
+    )
+    assert spans(resolved) == [("KZ_IIN", "900101300126", False)]
+
+
+def test_same_span_from_same_method_is_a_conflict() -> None:
+    resolved = resolve_conflicts(
+        [
+            entity("Иванов", "PERSON", DetectionMethod.NER, 0.9),
+            entity("Иванов", "LOCATION", DetectionMethod.NER, 0.6),
+        ],
+        DOC,
+    )
+    assert spans(resolved) == [("LOCATION", "Иванов", True), ("PERSON", "Иванов", True)]

@@ -22,6 +22,12 @@ detect = ScriptLanguageDetector().detect
         # A Kazakh name inside a long Russian sentence does not make it Kazakh.
         ("Договор на поставку оборудования подписал директор Нұрлан Серікбаев вчера.", Language.RU),
         ("Сотрудник Әлібек Құдайбергенов уволен по собственному желанию.", Language.RU),
+        # A name with a Kazakh case ending is Kazakh grammar, not just a Kazakh name.
+        ("Ерлан Сәрсенбаевтың байланыс телефоны: +7 702 345 67 89.", Language.KK),
+        ("Нұрланға хат жібердім.", Language.KK),
+        # A Kazakh name with a Russian case ending stays Russian.
+        ("Документы передать Нұрлан Әбдіқадырову до пятницы.", Language.RU),
+        ("Ответственный: Ақа Серік, тел. 8 701 000 00 00.", Language.RU),
         ("Мен бүгін жұмысқа бардым деп айтты.", Language.KK),
         ("ҚАЗАҚСТАН РЕСПУБЛИКАСЫ ҮКІМЕТІНІҢ ҚАУЛЫСЫ", Language.KK),
         ("ПРАВИТЕЛЬСТВО РЕСПУБЛИКИ КАЗАХСТАН", Language.RU),

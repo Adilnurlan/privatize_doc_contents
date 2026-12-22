@@ -7,6 +7,8 @@ Rules, in order:
    merged too: NER models often split "Сапарова | Ержана Болатовича".
 2. Different types, one inside the other -> the inner one is dropped if the outer one has
    equal or higher priority (``ivan.petrov`` tagged PERSON inside a validated e-mail).
+   Exactly the same span -> the one from the weaker detection method is dropped (a
+   validated IIN that the NER model also tagged PERSON). Same method: a conflict.
 3. Anything else that overlaps (partial overlap, or a higher-priority entity inside a
    lower-priority one) -> both kept and flagged ``conflict`` for the reviewer. The
    anonymizer later replaces the union of overlapping approved spans, so nothing in the
@@ -85,12 +87,13 @@ def resolve_conflicts(
         dropped: set[int] = set()
         for i, a in enumerate(merged):
             for j, b in enumerate(merged):
-                if (
-                    i != j
-                    and _contains(a, b)
-                    and not _contains(b, a)
-                    and priority(a) >= priority(b)
-                ):
+                if i == j or not _contains(a, b):
+                    continue
+                if _contains(b, a):  # exactly the same span
+                    stronger = _METHOD_RANK[a.detection_method] > _METHOD_RANK[b.detection_method]
+                else:
+                    stronger = priority(a) >= priority(b)
+                if stronger:
                     dropped.add(j)
         survivors = [e for index, e in enumerate(merged) if index not in dropped]
 

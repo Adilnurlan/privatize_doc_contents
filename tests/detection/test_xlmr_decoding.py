@@ -1,6 +1,8 @@
 import itertools
+from pathlib import Path
 
 from engine.recognizers.kazakh.xlmr_ner import (
+    KazakhNerRecognizer,
     WordPrediction,
     _windows,
     decode_iob,
@@ -54,3 +56,25 @@ def test_windows_cover_all_words_with_overlap() -> None:
 
 def test_windows_handle_single_huge_word() -> None:
     assert _windows([1000], 510) == [(0, 1)]
+
+
+def recognizer_predicting(*labels: str) -> KazakhNerRecognizer:
+    """A recognizer whose model output is fixed; no model files are needed."""
+    recognizer = KazakhNerRecognizer(model_path=Path("/nonexistent"))
+    recognizer.predict_words = lambda text, words: preds(*labels)  # type: ignore[method-assign]
+    return recognizer
+
+
+def test_person_spans_without_letters_are_dropped() -> None:
+    # The model tags an IIN as a name: a PERSON with no letters is not a name.
+    text = "Ерлан Сәрсенбаев, ЖСН 951212387791"
+    found = recognizer_predicting("B-PERSON", "I-PERSON", "O", "O", "B-PERSON").analyze(
+        text, ["PERSON"]
+    )
+    assert [text[r.start : r.end] for r in found] == ["Ерлан Сәрсенбаев"]
+
+
+def test_person_spans_do_not_cross_lines() -> None:
+    text = "Ерлан Сәрсенбаев\nКелісілді"
+    found = recognizer_predicting("B-PERSON", "I-PERSON", "I-PERSON").analyze(text, ["PERSON"])
+    assert [text[r.start : r.end] for r in found] == ["Ерлан Сәрсенбаев"]

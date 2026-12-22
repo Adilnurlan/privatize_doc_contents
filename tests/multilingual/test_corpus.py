@@ -69,5 +69,7 @@ def test_kazakh_person_with_real_model() -> None:
     counts = evaluate(analyzer, [s for s in SAMPLES if s.lang in ("kk", "mixed")]).total(
         entity_type="PERSON"
     )
-    assert counts.overlap_recall >= 0.8, counts
-    assert counts.coverage >= 0.8, counts
+    # Same regression floor as en/ru. Measured 2026-12-22: 100% P/R on kk + mixed.
+    assert counts.precision >= 0.9, counts
+    assert counts.recall >= 0.9, counts
+    assert counts.coverage >= 0.95, counts
