@@ -77,6 +77,40 @@ text in Phase 1). Detection, review and placeholders are unchanged from Phase 1.
   (quadratic before). 5,000 rows x 6 columns with real models: 250 s -> 22 s on an
   M1 Pro, 2.3 GB peak memory (mostly the models).
 
+### Step 3: DOCX
+
+| Module | Responsibility |
+|---|---|
+| `engine/parsers/ooxml/package.py` | safe ZIP and XML reading, faithful rewriting (shared with XLSX) |
+| `engine/parsers/docx.py` | blocks from every place text hides, slots, warnings |
+| `engine/exporters/docx.py` | replacements onto XML text nodes, identity removal, thumbnail removal |
+
+* **Departure from the plan:** python-docx is not used to read or save. Saving through
+  it re-serializes every part, so untouched parts would no longer be byte-identical,
+  and it does not expose deleted text, field codes or text boxes. The package is read
+  and patched with zipfile + lxml; python-docx only checks that the output opens
+  (part of verification).
+* A block is a sequence of slots (one XML text node or attribute value each) joined by
+  virtual separators for tabs and breaks. A replacement spanning several runs goes into
+  the first run (its formatting) and empties the covered part of the others.
+* A paragraph with tracked deletions also has a *previous version* block, so deleted
+  text is analyzed in context. Both versions can edit the same text node; overlapping
+  edits are merged into their union.
+* Identity: `dc:creator`, `cp:lastModifiedBy`, `Company`, `Manager` removed; every
+  `w:author` becomes "Author", comment initials "A", `people.xml` presence info removed.
+  The thumbnail (a picture of the original first page) is removed with its relationship.
+* Blocking warning for binary parts that are neither images nor fonts (OLE, embedded
+  files, ActiveX, macros): export needs `--allow-unsupported`, and they are kept
+  unchanged.
+* Verification surfaces: the re-parsed blocks plus every text node and attribute value
+  of every XML part of the output.
+* **Not yet:** `--accept-changes` (decision 3) - accepting deletions of paragraph marks
+  needs paragraph merging; planned as a follow-up. Embedded charts' workbooks are
+  binary parts, so a document with a chart needs `--allow-unsupported` until embedded
+  XLSX files are anonymized with the XLSX handler (after step 4).
+* Tested on synthetic documents built with python-docx plus raw XML; not yet on files
+  saved by Word itself.
+
 ## Steps
 
 1. Core: IR v2, interfaces, format registry, format detection by content (not by

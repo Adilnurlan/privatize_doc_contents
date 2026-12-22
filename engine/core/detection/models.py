@@ -43,6 +43,9 @@ class ProcessingWarning(BaseModel):
     code: str
     message: str
     block_id: str | None = None
+    # Export is refused while a blocking warning stands, unless explicitly allowed
+    # (content that cannot be inspected: embedded objects, macros).
+    blocking: bool = False
 
 
 class DetectedEntity(BaseModel):

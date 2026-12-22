@@ -6,7 +6,8 @@ in a column titled "ФИО", every value is a candidate person name; in a column
 "ИИН", every value with enough digits is a candidate IIN, valid checksum or not.
 
 Hints are candidates for review (method ``context``, score 0.6), never silent decisions.
-The header is the first row of each table (a sheet, or the whole CSV file). Keywords are
+The header is the first row of each table (a sheet, a DOCX table, or the whole CSV
+file). Keywords are
 a small fixed list, compared after normalization (case, "ё", punctuation, spaces); a
 header matches when it *is* a keyword, so "Наименование товара" or "Name of product"
 do not make a column personal.
@@ -159,10 +160,10 @@ def column_hints(
 ) -> list[DetectedEntity]:
     """A candidate entity for every plausible cell under a recognized header."""
     wanted = frozenset(entity_types)
-    tables: dict[str | None, list[TextBlock]] = {}
+    tables: dict[tuple[str | None, str | None], list[TextBlock]] = {}
     for block in document.blocks:
         if block.kind is BlockKind.TABLE_CELL and block.origin.row and block.origin.column:
-            tables.setdefault(block.origin.sheet, []).append(block)
+            tables.setdefault((block.origin.sheet, block.origin.table), []).append(block)
 
     hints: list[DetectedEntity] = []
     for cells in tables.values():
@@ -181,16 +182,18 @@ def column_hints(
                 continue
             if not _PLAUSIBLE[entity_type](cell.text):
                 continue
+            start = len(cell.text) - len(cell.text.lstrip())
+            end = len(cell.text.rstrip())
             hints.append(
                 DetectedEntity(
                     entity_type=entity_type,
-                    original_text=cell.text,
+                    original_text=cell.text[start:end],
                     block_id=cell.id,
-                    start=0,
-                    end=len(cell.text),
+                    start=start,
+                    end=end,
                     score=HINT_SCORE,
                     language=language_of(cell),
-                    location=document.location(cell.id, 0),
+                    location=document.location(cell.id, start),
                     detection_method=DetectionMethod.CONTEXT,
                     recognizer=RECOGNIZER,
                 )

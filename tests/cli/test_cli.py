@@ -211,3 +211,19 @@ def test_csv_flow(runner: CliRunner, tmp_path: Path) -> None:
     assert r.exit_code == 0, r.output
     output = (tmp_path / "clients.anonymized.csv").read_bytes()
     assert output == "ФИО;ИИН\r\n[PERSON_001];[KZ_IIN_001]\r\n".encode("cp1251")
+
+
+def test_docx_with_embedded_object_needs_explicit_permission(
+    runner: CliRunner, tmp_path: Path
+) -> None:
+    from tests.documents.docx_builder import build_docx
+
+    path = tmp_path / "contract.docx"
+    path.write_bytes(build_docx(embedded_object=True))
+    r = runner.invoke(app, ["process", str(path)])
+    assert r.exit_code == EXIT_ERROR
+    assert "--allow-unsupported" in r.output
+    assert not (tmp_path / "contract.anonymized.docx").exists()
+    r = runner.invoke(app, ["process", str(path), "--allow-unsupported"])
+    assert r.exit_code == 0, r.output
+    assert (tmp_path / "contract.anonymized.docx").exists()

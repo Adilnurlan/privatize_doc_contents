@@ -30,7 +30,17 @@ from engine.parsers.base import DocumentError, SourceFile
 from engine.recognizers.base import DeterministicRecognizer
 from engine.safe_logging import sensitive_values
 
-__all__ = ["ExportOutcome", "LoadedDocument", "export_document", "load_document"]
+__all__ = [
+    "ExportOutcome",
+    "LoadedDocument",
+    "UnsupportedContentError",
+    "export_document",
+    "load_document",
+]
+
+
+class UnsupportedContentError(DocumentError):
+    """The document has content that cannot be inspected; export was not allowed."""
 
 
 @dataclass(frozen=True)
@@ -59,7 +69,14 @@ def export_document(
     mode: AnonymizationMode = AnonymizationMode.PLACEHOLDER,
     pending: PendingPolicy = PendingPolicy.REDACT,
     scanners: Sequence[DeterministicRecognizer] | None = None,
+    allow_unsupported: bool = False,
 ) -> ExportOutcome:
+    """Anonymize and verify. Refused while a blocking warning stands, unless allowed."""
+    blocking = [w for w in loaded.warnings if w.blocking]
+    if blocking and not allow_unsupported:
+        raise UnsupportedContentError(
+            "; ".join(w.message for w in blocking) + " Use --allow-unsupported to export anyway."
+        )
     plan = plan_replacements(loaded.document, analysis, mode, pending)
     with sensitive_values(e.original_text for e in (*plan.replaced, *plan.rejected)):
         exported = loaded.handler.exporter.export(loaded.source, loaded.document, plan)

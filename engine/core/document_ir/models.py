@@ -57,6 +57,21 @@ class BlockKind(StrEnum):
 
     PARAGRAPH = "paragraph"
     TABLE_CELL = "table_cell"
+    HEADER = "header"
+    FOOTER = "footer"
+    FOOTNOTE = "footnote"
+    ENDNOTE = "endnote"
+    COMMENT = "comment"
+    TEXT_BOX = "text_box"
+    # Text removed by a tracked change, read in its original context.
+    DELETED_TEXT = "deleted_text"
+    FIELD_CODE = "field_code"  # e.g. HYPERLINK "mailto:..."
+    ALT_TEXT = "alt_text"
+    HYPERLINK = "hyperlink"  # external link target
+    METADATA = "metadata"
+    CHART_TEXT = "chart_text"
+    # Text found in a part the parser has no specific model for.
+    OTHER_TEXT = "other_text"
 
 
 class BlockOrigin(BaseModel):
@@ -71,6 +86,9 @@ class BlockOrigin(BaseModel):
     cell: str | None = None  # "B4"
     row: int | None = Field(default=None, ge=1)
     column: int | None = Field(default=None, ge=1)
+    # Table a cell belongs to, when a part has several (DOCX).
+    table: str | None = None
+    paragraph: int | None = Field(default=None, ge=1)
     # Metadata field name, e.g. "core:title".
     field: str | None = None
 
@@ -92,6 +110,7 @@ class SourceLocation(BaseModel):
     sheet: str | None = Field(default=None, repr=False)
     cell: str | None = None
     row: int | None = Field(default=None, ge=1)
+    paragraph: int | None = Field(default=None, ge=1)
     field: str | None = None
 
 
@@ -172,6 +191,7 @@ class DocumentIR(BaseModel):
             sheet=origin.sheet,
             cell=origin.cell,
             row=origin.row,
+            paragraph=origin.paragraph,
             field=origin.field,
         )
 

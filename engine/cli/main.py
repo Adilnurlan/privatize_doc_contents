@@ -133,9 +133,12 @@ def _where(location: SourceLocation) -> str:
         parts.append(f"cell {location.cell}")
     if location.part is not None:
         parts.append(location.part)
+    if location.paragraph is not None:
+        parts.append(f"paragraph {location.paragraph}")
     if location.field is not None:
         parts.append(f"field {location.field}")
-    if location.line is not None:
+    # In structured formats the line counts inside the block: only worth showing past 1.
+    if location.line is not None and (not parts or location.line > 1):
         parts.append(f"line {location.line}")
     return ", ".join(parts)
 
@@ -332,6 +335,7 @@ def _anonymize_and_write(
     mode: str,
     pending: str,
     force: bool,
+    allow_unsupported: bool = False,
 ) -> None:
     from engine.core.anonymization.models import (
         AnonymizationMode,
@@ -343,7 +347,13 @@ def _anonymize_and_write(
     from engine.parsers.base import DocumentError
 
     try:
-        outcome = export_document(loaded, analysis, AnonymizationMode(mode), PendingPolicy(pending))
+        outcome = export_document(
+            loaded,
+            analysis,
+            AnonymizationMode(mode),
+            PendingPolicy(pending),
+            allow_unsupported=allow_unsupported,
+        )
     except PendingReviewError as error:
         _err(f"error: {error}. Review them first, or use --pending redact.")
         raise typer.Exit(EXIT_PENDING) from None
@@ -369,6 +379,13 @@ def _default_output(input: Path, loaded: LoadedDocument) -> Path:
 
 ModeOption = Annotated[str, typer.Option(help="placeholder | blackout")]
 PendingOption = Annotated[str, typer.Option(help="redact (default) | fail")]
+AllowUnsupportedOption = Annotated[
+    bool,
+    typer.Option(
+        help="Export even if the document has content that cannot be inspected "
+        "(embedded objects, macros). That content is kept unchanged."
+    ),
+]
 
 
 @app.command()
@@ -379,6 +396,7 @@ def anonymize(
     mode: ModeOption = "placeholder",
     pending: PendingOption = "redact",
     force: Annotated[bool, typer.Option(help="Overwrite the output file")] = False,
+    allow_unsupported: AllowUnsupportedOption = False,
 ) -> None:
     """Replace reviewed detections and verify the result before writing it."""
     _check_choice(mode, ("placeholder", "blackout"), "--mode")
@@ -391,7 +409,7 @@ def anonymize(
         _err(f"error: {error}. Run analyze again.")
         raise typer.Exit(EXIT_ERROR) from None
     target = output or _default_output(input, loaded)
-    _anonymize_and_write(loaded, analysis, target, mode, pending, force)
+    _anonymize_and_write(loaded, analysis, target, mode, pending, force, allow_unsupported)
 
 
 @app.command()
@@ -403,6 +421,7 @@ def process(
     threshold: Annotated[float | None, typer.Option(min=0.0, max=1.0)] = None,
     allow_degraded: Annotated[bool, typer.Option(help="Continue if a model is missing")] = False,
     force: Annotated[bool, typer.Option(help="Overwrite the output file")] = False,
+    allow_unsupported: AllowUnsupportedOption = False,
 ) -> None:
     """Analyze and anonymize in one step, WITHOUT human review: every detection is replaced."""
     _check_choice(mode, ("placeholder", "blackout"), "--mode")
@@ -411,7 +430,7 @@ def process(
     analysis.warnings[:0] = loaded.warnings
     _err("No human review in this mode: all detections are replaced, misses are possible.")
     target = output or _default_output(input, loaded)
-    _anonymize_and_write(loaded, analysis, target, mode, "redact", force)
+    _anonymize_and_write(loaded, analysis, target, mode, "redact", force, allow_unsupported)
 
 
 def _check_choice(value: str, choices: tuple[str, ...], name: str) -> None:
