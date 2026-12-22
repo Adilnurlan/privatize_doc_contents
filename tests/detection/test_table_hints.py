@@ -84,3 +84,32 @@ def test_repeated_cells_are_analyzed_once(monkeypatch: pytest.MonkeyPatch) -> No
     result = analyzer.analyze(csv("Город;Телефон\n" + rows))
     assert calls == 5  # two headers, one city, two distinct phone numbers
     assert len([e for e in result.entities if e.entity_type == "PHONE_NUMBER"]) == 50
+
+
+def test_header_row_can_be_below_a_caption() -> None:
+    found = hints("Список сотрудников;\nФИО;Отдел\nОмаров Тимур;IT\n")
+    assert [(h.original_text, h.block_id) for h in found] == [("Омаров Тимур", "r3c1")]
+
+
+def test_header_is_searched_only_in_the_first_rows() -> None:
+    rows = "".join(f"строка {i};\n" for i in range(12))
+    assert hints(rows + "ФИО;\nОмаров Тимур;\n") == []
+
+
+def test_author_blocks_become_person_candidates() -> None:
+    from engine.core.detection.table_hints import author_hints
+    from engine.core.document_ir.models import BlockKind, TextBlock
+
+    document = DocumentIR(
+        source_sha256="0" * 64,
+        blocks=(
+            TextBlock(id="core#creator", kind=BlockKind.AUTHOR, text=" Ivan Ivanov "),
+            TextBlock(id="x", kind=BlockKind.AUTHOR, text="-"),
+            TextBlock(id="p", text="Ivan Ivanov"),
+        ),
+    )
+    found = author_hints(document, ["PERSON"], lambda block: Language.EN)
+    assert [(h.block_id, h.original_text, h.start) for h in found] == [
+        ("core#creator", "Ivan Ivanov", 1)
+    ]
+    assert author_hints(document, ["EMAIL_ADDRESS"], lambda block: Language.EN) == []

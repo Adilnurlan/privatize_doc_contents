@@ -69,6 +69,10 @@ class BlockKind(StrEnum):
     ALT_TEXT = "alt_text"
     HYPERLINK = "hyperlink"  # external link target
     METADATA = "metadata"
+    # Name of a person who wrote, changed or commented on the file (document author,
+    # comment and revision authors). Removed on export; a candidate person name, so
+    # that copies of it in the text are found.
+    AUTHOR = "author"
     CHART_TEXT = "chart_text"
     # Text found in a part the parser has no specific model for.
     OTHER_TEXT = "other_text"

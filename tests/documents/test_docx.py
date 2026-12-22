@@ -4,6 +4,7 @@ import zipfile
 import docx
 import pytest
 
+from engine.core.anonymization.models import AnonymizationMode
 from engine.core.detection.analyzer import Analyzer
 from engine.core.detection.models import ReviewStatus
 from engine.core.document_ir.models import BlockKind, DocumentFormat
@@ -207,3 +208,38 @@ def test_doctype_and_entities_are_refused() -> None:
 def test_archive_without_content_types_is_refused() -> None:
     with pytest.raises(DocumentError, match="content types"):
         OoxmlPackage.open(zip_of({"word/document.xml": b"<a/>"}))
+
+
+def test_text_shared_by_a_paragraph_and_its_previous_version_is_edited_once() -> None:
+    """A name in unchanged text of a paragraph with a tracked deletion is in two blocks."""
+    from docx.oxml import parse_xml
+
+    from engine.core.detection.models import AnalysisResult
+    from engine.core.pipeline.review import add_manual_entity
+
+    document = docx.Document()
+    paragraph = document.add_paragraph()._p
+    w = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+    paragraph.append(
+        parse_xml(f'<w:r {w}><w:t xml:space="preserve">Иванов Иван подписал </w:t></w:r>')
+    )
+    paragraph.append(
+        parse_xml(
+            f'<w:del {w} w:id="1" w:author="A" w:date="2026-01-01T00:00:00Z">'
+            "<w:r><w:delText>старый договор</w:delText></w:r></w:del>"
+        )
+    )
+    buffer = io.BytesIO()
+    document.save(buffer)
+    loaded = load_document(SourceFile("a.docx", buffer.getvalue()))
+    analysis = AnalysisResult(
+        document_id=loaded.document.id,
+        format=loaded.document.format,
+        source_sha256=loaded.document.source_sha256,
+        engine_version="test",
+    )
+    assert add_manual_entity(loaded.document, analysis, "Иванов Иван", "PERSON") == 2
+    outcome = export_document(loaded, analysis, mode=AnonymizationMode.BLACKOUT)
+    assert outcome.report.verification.passed
+    text = docx.Document(io.BytesIO(outcome.data)).paragraphs[0].runs[0].text
+    assert text == "█████ подписал "

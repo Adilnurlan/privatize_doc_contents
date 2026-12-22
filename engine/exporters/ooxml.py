@@ -1,0 +1,140 @@
+"""Writing OOXML packages back: replacements onto slots, shared metadata clean-up.
+
+A replacement covering several slots (a name split over runs with different
+formatting) puts its text in the first slot, in that run's formatting, and removes the
+covered text from the others. A slot reached from several blocks collects edits from
+all of them; overlapping edits of one slot are merged into their union, so no covered
+character survives.
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from collections.abc import Iterable, Iterator
+
+from engine.core.anonymization.anonymizer import Replacement
+from engine.core.document_ir.models import DocumentIR
+from engine.parsers.base import DocumentError
+from engine.parsers.ooxml.model import (
+    APP_IDENTITY_FIELDS,
+    APP_NS,
+    APP_TYPE,
+    CORE_IDENTITY_FIELDS,
+    CORE_TYPE,
+    THUMBNAIL_REL,
+    Block,
+    OoxmlModel,
+)
+from engine.parsers.ooxml.package import CONTENT_TYPES, CT_NS, REL_NS
+
+__all__ = [
+    "Edit",
+    "SlotEdit",
+    "apply_edits",
+    "apply_to_value",
+    "check_matches",
+    "merge_edits",
+    "remove_document_identity",
+    "remove_thumbnails",
+    "replacement_edits",
+]
+
+Edit = tuple[int, int, str]  # start, end, text: characters of one slot
+SlotEdit = tuple[int, int, int, str]  # slot index, start, end, text
+
+
+def check_matches(model: OoxmlModel, document: DocumentIR) -> dict[str, Block]:
+    """The model's blocks, after checking the analyzed document was read from this file."""
+    blocks = model.block_map()
+    for ir_block in document.blocks:
+        if ir_block.id not in blocks or blocks[ir_block.id].text != ir_block.text:
+            raise DocumentError("the file changed since it was parsed")
+    return blocks
+
+
+def replacement_edits(
+    block: Block, replacement: Replacement, model: OoxmlModel
+) -> Iterator[SlotEdit]:
+    first = True
+    for segment in block.segments:
+        if segment.end <= replacement.start or segment.start >= replacement.end:
+            continue
+        start = max(replacement.start, segment.start) - segment.start + segment.offset
+        end = min(replacement.end, segment.end) - segment.start + segment.offset
+        text = model.slots[segment.slot].escape(replacement.text) if first else ""
+        yield segment.slot, start, end, text
+        first = False
+
+
+def merge_edits(edits: Iterable[Edit]) -> list[Edit]:
+    """Union of overlapping edits, in order; the earliest (then longest) keeps its text."""
+    merged: list[Edit] = []
+    for start, end, text in sorted(edits, key=lambda e: (e[0], -e[1])):
+        if merged and start < merged[-1][1]:
+            previous_start, previous_end, previous_text = merged[-1]
+            merged[-1] = (previous_start, max(previous_end, end), previous_text)
+        else:
+            merged.append((start, end, text))
+    return merged
+
+
+def apply_to_value(value: str, edits: Iterable[Edit]) -> str:
+    for start, end, text in reversed(merge_edits(edits)):
+        value = value[:start] + text + value[end:]
+    return value
+
+
+def apply_edits(model: OoxmlModel, edits: Iterable[SlotEdit]) -> set[str]:
+    """Apply slot edits to the cached XML trees; returns the parts that changed."""
+    by_slot: dict[int, list[Edit]] = defaultdict(list)
+    for index, start, end, text in edits:
+        by_slot[index].append((start, end, text))
+    changed: set[str] = set()
+    for index, slot_edits in by_slot.items():
+        slot = model.slots[index]
+        slot.set(apply_to_value(slot.get(), slot_edits))
+        changed.add(slot.part)
+    return changed
+
+
+def remove_document_identity(model: OoxmlModel) -> set[str]:
+    """Author, last modified by, company and manager from the document properties."""
+    package = model.package
+    changed: set[str] = set()
+    for name in package.names:
+        content_type = package.content_type(name)
+        if content_type == CORE_TYPE:
+            root = package.xml(name).getroot()
+            for namespace, local in CORE_IDENTITY_FIELDS:
+                for element in root.findall(f"{{{namespace}}}{local}"):
+                    root.remove(element)
+                    changed.add(name)
+        elif content_type == APP_TYPE:
+            root = package.xml(name).getroot()
+            for local in APP_IDENTITY_FIELDS:
+                for element in root.findall(f"{{{APP_NS}}}{local}"):
+                    root.remove(element)
+                    changed.add(name)
+    return changed
+
+
+def remove_thumbnails(model: OoxmlModel, changed: set[str]) -> frozenset[str]:
+    """Remove the preview images with their relationship and content type."""
+    if not model.thumbnails:
+        return frozenset()
+    package = model.package
+    targets = set(model.thumbnails)
+    rels = package.xml("_rels/.rels").getroot()
+    for element in list(rels):
+        if element.tag == f"{{{REL_NS}}}Relationship" and element.get("Type") == THUMBNAIL_REL:
+            rels.remove(element)
+    changed.add("_rels/.rels")
+    types = package.xml(CONTENT_TYPES).getroot()
+    for element in list(types):
+        if (
+            element.tag == f"{{{CT_NS}}}Override"
+            and element.get("PartName", "").lstrip("/") in targets
+        ):
+            types.remove(element)
+            changed.add(CONTENT_TYPES)
+    return frozenset(targets)

@@ -34,7 +34,7 @@ from engine.core.detection.models import AnalysisResult, DetectedEntity, Process
 from engine.core.detection.nlp_engine import LocalSpacyNlpEngine
 from engine.core.detection.presidio_adapter import to_entity
 from engine.core.detection.propagation import propagate
-from engine.core.detection.table_hints import column_hints
+from engine.core.detection.table_hints import author_hints, column_hints
 from engine.core.document_ir.models import DocumentIR, Language
 from engine.models.registry import ModelIntegrityError, ModelNotInstalledError
 from engine.recognizers.registry import build_registry
@@ -166,8 +166,11 @@ class Analyzer:
                     for r in results
                 )
 
+        language_at = _language_at(runs)
+        entities.extend(
+            author_hints(document, entity_types, lambda block: language_at(block.id, 0))
+        )
         if self.settings.column_hints:
-            language_at = _language_at(runs)
             entities.extend(
                 column_hints(document, entity_types, lambda block: language_at(block.id, 0))
             )

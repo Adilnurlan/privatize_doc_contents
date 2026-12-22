@@ -111,6 +111,66 @@ text in Phase 1). Detection, review and placeholders are unchanged from Phase 1.
 * Tested on synthetic documents built with python-docx plus raw XML; not yet on files
   saved by Word itself.
 
+### Step 4: XLSX
+
+| Module | Responsibility |
+|---|---|
+| `engine/parsers/ooxml/model.py` | slots, blocks and the readers DOCX and XLSX share (properties, relationships, DrawingML, other XML, authors) |
+| `engine/exporters/ooxml.py` | replacements onto slots, merging, document identity and thumbnail removal |
+| `engine/parsers/xlsx.py` | blocks from cells and every other place, identifiers, warnings |
+| `engine/exporters/xlsx.py` | shared-string splitting, number-to-text cells, identity removal |
+
+* Read and patched at the XML level like DOCX (decision 2). openpyxl only checks that
+  the output opens; it parses through defusedxml (installed for that reason).
+* **Cells** of every sheet, hidden ones included: shared strings (rich text, phonetic
+  runs), inline strings, numbers (an IIN is often a number), dates stored as text, and
+  cached formula results. They are table cells with sheet, row and column, so column
+  hints work; the header row is the first of a sheet's first 10 rows with a recognized
+  title (a caption row above the header is common; this also changes CSV and DOCX).
+* **Formulas**: only the inside of `"..."` literals is a block (cell formulas, defined
+  names, data validation, conditional formats, table formulas), so a replacement can
+  never touch a reference or a function. Replacement text is escaped (`"` -> `""`).
+* **Shared strings**: one string can be shown by many cells, decided per cell. Cells
+  whose edits agree share the edited string; otherwise the string is split and the
+  other cells point to an edited copy appended to the table.
+* **Numbers** that are anonymized become inline text cells with the same style; a
+  formula's cached number becomes a cached text result. Reported as an export warning,
+  like changed formula literals.
+* Also blocks: comments and threaded comments, headers and footers without their
+  `&` codes (`&` in a replacement is escaped as `&&`), hyperlink text and targets, data
+  validation prompts, filter values, table column names, text in number formats,
+  shapes, charts, pivot caches, connections, external link caches, document properties,
+  any other XML text.
+* **Identifiers**: sheet, defined and table names are blocks; a replacement in one
+  refuses the export (renaming is not in Phase 2). Rejected there, the value is kept
+  and counted as kept by the reviewer.
+* **Identity**: as in DOCX, plus comment authors -> "Author" (except Excel's `tc=`
+  links to threaded comments), threaded-comment persons lose name, account id and
+  provider, and the saved folder path (`x15ac:absPath`) and shared-workbook user name
+  are removed.
+* **Authors are candidates** (new block kind `author`, both formats): document,
+  comment, revision authors and the manager become person candidates for review, so
+  propagation finds their copies. Excel and Numbers start a comment with
+  "Author name:"; found by re-exporting the fixture through Numbers, where NER missed
+  a Latin name in Russian text and the name survived in the comment body.
+* Warnings: hidden sheets, hidden rows or columns, comments, dates stored as numbers
+  (dates of birth in them are not detected yet), pivot caches, external links, printer
+  settings (binary, kept). Blocking: embedded objects and macros, unreadable VML, and a
+  shared-workbook revision log.
+* **Fixes to step 3**, found while moving its code into the shared module:
+  * a text node reached from two blocks (a paragraph and its previous version) was
+    edited twice, which corrupted text next to the replacement (`[PERSON_001]]`).
+    Slots are now deduplicated by the node they point to, so edits meet and merge.
+  * rewritten parts got `standalone="no"` when the original declaration had no
+    `standalone` at all (lxml cannot tell them apart); declarations are now kept byte
+    for byte.
+* Measured: 5,000 rows x 6 columns with real models, 24 s and 1.0 GB peak (M1 Pro);
+  every cell compared, 20,000 replaced, 0 unexpected changes. A workbook written by
+  Numbers passed with no leaks.
+* **Not yet:** dates of birth in date cells (they hold serial numbers); renaming sheets;
+  embedded XLSX inside DOCX (charts) still needs `--allow-unsupported`. Tested on
+  workbooks written by openpyxl (plus raw XML) and Numbers, not yet by Excel itself.
+
 ## Steps
 
 1. Core: IR v2, interfaces, format registry, format detection by content (not by

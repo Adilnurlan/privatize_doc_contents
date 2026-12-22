@@ -9,13 +9,15 @@ Reading untrusted archives:
 
 Rewriting: the output archive has the same entries in the same order, with the same
 compression and timestamps. Parts that were not changed are copied with byte-identical
-content; changed XML parts are serialized once, with their original XML declaration.
+content; changed XML parts are serialized once, with their original XML declaration
+kept byte for byte (lxml cannot tell a missing ``standalone`` from ``standalone="no"``).
 """
 
 from __future__ import annotations
 
 import io
 import posixpath
+import re
 import zipfile
 from dataclasses import dataclass, field
 
@@ -64,14 +66,24 @@ def parse_xml(data: bytes, name: str) -> etree._ElementTree:
     return tree
 
 
-def serialize_xml(tree: etree._ElementTree) -> bytes:
-    standalone = tree.docinfo.standalone
-    return etree.tostring(
-        tree,
-        xml_declaration=True,
-        encoding="UTF-8",
-        standalone=standalone if standalone is not None else None,
-    )
+_DECLARATION = re.compile(rb"(?:\xef\xbb\xbf)?<\?xml\s[^>]*\?>\s*")
+_DEFAULT_DECLARATION = b'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n'
+
+
+def xml_declaration(data: bytes) -> bytes:
+    """The part's XML declaration as written, reusable when the part is UTF-8."""
+    match = _DECLARATION.match(data)
+    if match is None:
+        return b""
+    declaration = match.group(0)
+    encoding = re.search(rb"encoding\s*=\s*[\"']([^\"']+)", declaration)
+    if encoding is not None and encoding.group(1).lower() not in (b"utf-8", b"utf8"):
+        return _DEFAULT_DECLARATION  # re-encoded as UTF-8
+    return declaration
+
+
+def serialize_xml(tree: etree._ElementTree, declaration: bytes = _DEFAULT_DECLARATION) -> bytes:
+    return declaration + etree.tostring(tree, encoding="UTF-8", xml_declaration=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,6 +101,7 @@ class OoxmlPackage:
     content_types: dict[str, str]  # part name (no leading "/") -> content type
     _archive: zipfile.ZipFile = field(repr=False)
     _trees: dict[str, etree._ElementTree] = field(default_factory=dict, repr=False)
+    _declarations: dict[str, bytes] = field(default_factory=dict, repr=False)
 
     @classmethod
     def open(cls, data: bytes) -> OoxmlPackage:
@@ -136,7 +149,9 @@ class OoxmlPackage:
     def xml(self, name: str) -> etree._ElementTree:
         """Parsed XML part, cached: edits to the tree are what :meth:`rebuild` writes."""
         if name not in self._trees:
-            self._trees[name] = parse_xml(self.read(name), name)
+            data = self.read(name)
+            self._trees[name] = parse_xml(data, name)
+            self._declarations[name] = xml_declaration(data)
         return self._trees[name]
 
     def has(self, name: str) -> bool:
@@ -210,7 +225,7 @@ class OoxmlPackage:
                 if info.filename in removed:
                     continue
                 data = (
-                    serialize_xml(self._trees[info.filename])
+                    serialize_xml(self._trees[info.filename], self._declarations[info.filename])
                     if info.filename in changed
                     else self.read(info.filename)
                 )
