@@ -320,6 +320,29 @@ text in Phase 1). Detection, review and placeholders are unchanged from Phase 1.
 * Tests: no gold value, file name or sheet name in the report of any corpus document;
   review states; a refused export; the CLI cases.
 
+## After Phase 2: fixes from a real CV
+
+The first real document run through `process` (a CV exported from a job site as PDF)
+had every personal value removed, but 20 false person names: technology names in
+skills lists (Docker, Node.js, Git, "Docker␣␣␣␣React Native" across two tag boxes),
+spread further by propagation ("React"), a month in a date ("Март 2023") and a label
+("Гражданство: Казахстан"). Skills lists are mostly Latin, so they are read as English,
+and the English model tags list items as names.
+
+* **Name filter** (`engine/core/detection/name_filter.py`): NER person spans are dropped
+  before propagation when no name has that form: digits or `: / @ ( ) « »` inside, a dot
+  inside a word ("Node.js", not "А.В."), a layout gap of 3+ spaces or a tab, a month
+  next to a day or a year (ru, kk with case endings, en), or nothing but technology
+  names from a short list (words that are also names, like Ruby or Julia, are not in
+  it). On the CV: 26 detections, 20 false, down to 7, 2 false ("Geodesy" twice; a city
+  is still tagged as a person, kept, as it is personal data too). Both benchmarks stay
+  at 100 %; `ru-cv-01`, a synthetic CV, is in the corpus.
+* **One decision per value**: `a` / `r` in `review` decide every pending occurrence of
+  the same text and type (`a1` / `r1` one only); `--approve-text` / `--reject-text` do
+  it in batch. Before, "React" had to be rejected once per occurrence.
+* **Still missing** on that CV: the date of birth and employer names, as these
+  categories do not exist yet (CLAUDE.md section 2).
+
 ## Steps
 
 1. Core: IR v2, interfaces, format registry, format detection by content (not by

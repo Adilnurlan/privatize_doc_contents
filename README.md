@@ -7,7 +7,7 @@ All processing runs on the local machine. No document content, detection result
 or mapping is sent over the network: the CLI blocks network access for its whole
 process before doing anything else.
 
-Status: Phase 1 (plain-text engine). See `CLAUDE.md` for requirements.
+Status: Phase 2 (documents: TXT, CSV, DOCX, XLSX, PDF). See `CLAUDE.md` for requirements.
 
 ## What it detects (Phase 1)
 
@@ -38,10 +38,14 @@ uv run privacy-engine doctor              # everything present and verified?
 privacy-engine analyze contract.txt                 # -> contract.txt.analysis.json (0600)
 privacy-engine review contract.txt.analysis.json -i contract.txt   # approve / reject / edit
 privacy-engine review contract.txt.analysis.json -i contract.txt --add "Проект Сокол" --type PROJECT
+privacy-engine review contract.txt.analysis.json -i contract.txt --reject-text "React"
 privacy-engine anonymize contract.txt -a contract.txt.analysis.json  # -> contract.anonymized.txt
 privacy-engine process contract.txt                 # analyze + anonymize, no review
 ```
 
+* Review: approving or rejecting a value decides every pending occurrence of it (same
+  text and type); `a1` / `r1` decide one occurrence only. `--approve-text` and
+  `--reject-text` decide a value without the interactive loop.
 * Formats: plain text, CSV/TSV, DOCX, XLSX and PDF. The format is detected from the
   file's content; `privacy-engine doctor` lists what is supported.
   Analysis files from Phase 1 are refused: run `analyze` again.

@@ -303,6 +303,12 @@ def analyze(
     _err("It contains the original values: keep it private and delete it when done.")
 
 
+_REVIEW_PROMPT = (
+    "  [a]pprove / [r]eject{every}, a1 / r1 this one only, [e]dit replacement, [s]kip, [q]uit"
+)
+_REVIEW_CHOICES = ("a", "r", "a1", "r1", "e", "s", "q")
+
+
 @app.command()
 def review(
     analysis_file: Annotated[Path, typer.Argument(exists=True, dir_okay=False)],
@@ -312,11 +318,29 @@ def review(
     add_type: Annotated[str, typer.Option("--type", help="Entity type for --add")] = "PERSON",
     approve_type: Annotated[str | None, typer.Option(help="Approve all pending of a type")] = None,
     reject_type: Annotated[str | None, typer.Option(help="Reject all pending of a type")] = None,
+    approve_text: Annotated[
+        list[str] | None,
+        typer.Option(help="Approve every pending detection of this text (repeatable)"),
+    ] = None,
+    reject_text: Annotated[
+        list[str] | None,
+        typer.Option(help="Reject every pending detection of this text (repeatable)"),
+    ] = None,
 ) -> None:
-    """Approve, reject or edit detections, and add missed values. Shows original text."""
+    """Approve, reject or edit detections, and add missed values. Shows original text.
+
+    A decision applies to every pending occurrence of the same value and type; a1 / r1
+    decide one occurrence only.
+    """
     from engine.core.detection.models import ReviewStatus
     from engine.core.pipeline.files import write_private
-    from engine.core.pipeline.review import add_manual_entity, set_status, set_status_where
+    from engine.core.pipeline.review import (
+        add_manual_entity,
+        occurrences,
+        set_status,
+        set_status_everywhere,
+        set_status_where,
+    )
 
     document = _read(input).document
     analysis = _read_analysis(analysis_file)
@@ -329,7 +353,7 @@ def review(
     def save() -> None:
         write_private(analysis_file, analysis, overwrite=True)
 
-    if add or approve_type or reject_type:
+    if add or approve_type or reject_type or approve_text or reject_text:
         if add:
             count = add_manual_entity(document, analysis, add, add_type.strip().upper())
             _err(f"added {count} occurrence(s) as {add_type.upper()}")
@@ -339,6 +363,13 @@ def review(
         if reject_type:
             n = set_status_where(analysis, ReviewStatus.REJECTED, entity_type=reject_type.upper())
             _err(f"rejected {n} {reject_type.upper()}")
+        # Counts only: the values are the user's own input, but output may be logged.
+        for text in approve_text or ():
+            n = set_status_where(analysis, ReviewStatus.APPROVED, text=text)
+            _err(f"approved {n} occurrence(s)" + ("" if n else " (no pending detection)"))
+        for text in reject_text or ():
+            n = set_status_where(analysis, ReviewStatus.REJECTED, text=text)
+            _err(f"rejected {n} occurrence(s)" + ("" if n else " (no pending detection)"))
         save()
         _print_summary(analysis)
         return
@@ -348,30 +379,40 @@ def review(
         _err("nothing to review")
         _print_summary(analysis)
         return
+    decided: set[object] = set()  # decided in this session, also through another occurrence
     for index, entity in enumerate(items, 1):
+        if entity.id in decided:
+            continue
         block = document.block(entity.block_id)
         before = block.text[max(0, entity.start - 40) : entity.start].replace("\n", " ⏎ ")
         after = block.text[entity.end : entity.end + 40].replace("\n", " ⏎ ")
+        same = occurrences(analysis, entity.id)
         typer.echo(
             f"\n[{index}/{len(items)}] {entity.entity_type}  score {entity.score:.2f}  "
             f"{entity.detection_method.value}  {entity.language.value}  "
             f"{_where(entity.location)}  {entity.status.value}  -> {entity.replacement}"
             + ("  (overlaps another detection)" if entity.conflict else "")
+            + (f"  ({len(same)} pending occurrences)" if len(same) > 1 else "")
         )
         marked = typer.style(f"[{entity.original_text}]", bold=True, fg="red")
         typer.echo(f"  …{before}{marked}{after}…")
-        choice = typer.prompt(
-            "  [a]pprove [r]eject [e]dit replacement [s]kip [q]uit", default="a"
-        ).strip()
+        every = f" all {len(same)}" if len(same) > 1 else ""
+        choice = ""
+        while choice not in _REVIEW_CHOICES:
+            choice = typer.prompt(_REVIEW_PROMPT.format(every=every), default="a").strip()
         if choice == "q":
             break
-        if choice == "a":
-            set_status(analysis, entity.id, ReviewStatus.APPROVED)
-        elif choice == "r":
-            set_status(analysis, entity.id, ReviewStatus.REJECTED)
+        status = {"a": ReviewStatus.APPROVED, "r": ReviewStatus.REJECTED}.get(choice[:1])
+        if choice in ("a", "r") and status is not None:
+            set_status_everywhere(analysis, entity.id, status)
+            decided.update(e.id for e in same)
+        elif choice in ("a1", "r1") and status is not None:
+            set_status(analysis, entity.id, status)
+            decided.add(entity.id)
         elif choice == "e":
             new = typer.prompt("  replacement", default=entity.replacement)
-            set_status(analysis, entity.id, ReviewStatus.APPROVED, replacement=new)
+            set_status_everywhere(analysis, entity.id, ReviewStatus.APPROVED, replacement=new)
+            decided.update(e.id for e in same)
         save()  # after every decision, so nothing is lost on Ctrl+C
     save()
     _print_summary(analysis)

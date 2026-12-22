@@ -21,7 +21,14 @@ from engine.core.detection.models import (
 from engine.core.document_ir.models import DocumentIR, Language
 from engine.core.text_search import NOT_AFTER_WORD, NOT_BEFORE_WORD
 
-__all__ = ["add_manual_entity", "set_status", "set_status_where"]
+__all__ = [
+    "add_manual_entity",
+    "occurrences",
+    "same_value",
+    "set_status",
+    "set_status_everywhere",
+    "set_status_where",
+]
 
 
 def _find(analysis: AnalysisResult, entity_id: UUID) -> DetectedEntity:
@@ -43,23 +50,61 @@ def set_status(
         entity.replacement_override = replacement or None
 
 
+def same_value(a: str, b: str) -> bool:
+    """Two occurrences of one value: equal up to whitespace (a PDF line may wrap)."""
+    return a.split() == b.split()
+
+
 def set_status_where(
     analysis: AnalysisResult,
     status: ReviewStatus,
     *,
     entity_type: str | None = None,
+    text: str | None = None,
     only_pending: bool = True,
 ) -> int:
-    """Bulk change, e.g. approve every pending KZ_IIN. Returns how many changed."""
+    """Bulk change, e.g. approve every pending KZ_IIN, or reject every occurrence of
+    "React". Returns how many changed."""
     changed = 0
     for entity in analysis.entities:
         if entity_type and entity.entity_type != entity_type:
+            continue
+        if text is not None and not same_value(entity.original_text, text):
             continue
         if only_pending and entity.status is not ReviewStatus.PENDING:
             continue
         entity.status = status
         changed += 1
     return changed
+
+
+def occurrences(analysis: AnalysisResult, entity_id: UUID) -> list[DetectedEntity]:
+    """The entity and every other pending detection of the same value and type."""
+    entity = _find(analysis, entity_id)
+    return [
+        other
+        for other in analysis.entities
+        if other.id == entity.id
+        or (
+            other.status is ReviewStatus.PENDING
+            and other.entity_type == entity.entity_type
+            and same_value(other.original_text, entity.original_text)
+        )
+    ]
+
+
+def set_status_everywhere(
+    analysis: AnalysisResult,
+    entity_id: UUID,
+    status: ReviewStatus,
+    replacement: str | None = None,
+) -> int:
+    """Decide one value once: the entity and every pending occurrence of the same value
+    and type get the same status (and replacement). Returns how many were decided."""
+    chosen = occurrences(analysis, entity_id)
+    for entity in chosen:
+        set_status(analysis, entity.id, status, replacement)
+    return len(chosen)
 
 
 def add_manual_entity(

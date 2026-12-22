@@ -1,0 +1,50 @@
+import pytest
+
+from engine.core.detection.name_filter import is_plausible_person
+
+
+def plausible(text: str, span: str) -> bool:
+    start = text.index(span)
+    return is_plausible_person(text, start, start + len(span))
+
+
+@pytest.mark.parametrize(
+    ("text", "span"),
+    [
+        ("Стэк: React, Node.js, Golang", "Node.js"),
+        ("Навыки: Docker      React Native      Git", "Docker      React Native"),
+        ("Гражданство: Казахстан", "Гражданство: Казахстан"),
+        ("Март 2022 — Ноябрь 2026", "Март"),
+        ("Ноябрь 2026", "Ноябрь"),
+        ("родился 13 марта 1998", "марта"),
+        ("2021 жылғы 5 наурызда", "наурызда"),
+        ("Joined in March 2020", "March"),
+        ("Stack: Docker, Kubernetes", "Docker"),
+        ("Stack: Docker, Kubernetes", "Docker, Kubernetes"),
+        ("React Native developer", "React Native"),
+        ("Room 214 with Ivanov", "Room 214"),
+        ("ivan@example.com", "ivan@example.com"),
+    ],
+)
+def test_not_names(text: str, span: str) -> None:
+    assert not plausible(text, span)
+
+
+@pytest.mark.parametrize(
+    ("text", "span"),
+    [
+        ("Подписал Ким А.В. сегодня", "Ким А.В."),
+        ("Dear Anna Petrova,", "Anna Petrova"),
+        ("Michael O'Brien confirmed", "Michael O'Brien"),
+        ("Анна-Мария Петрова", "Анна-Мария Петрова"),
+        ("Иванов\nИван подписал", "Иванов\nИван"),  # a name wrapped over two lines
+        ("Ask June about it", "June"),  # a month that is a name, no date around it
+        ("Наурыз Бекова келді", "Наурыз Бекова"),
+        ("Taylor Swift and Ruby Rose", "Ruby Rose"),
+        ("Ruby wrote the report", "Ruby"),  # a language that is also a name
+        ("Mr. Docker Smith", "Docker Smith"),  # a term next to a name: kept
+        ("Martin Luther King Jr. spoke", "Martin Luther King Jr."),
+    ],
+)
+def test_names_are_kept(text: str, span: str) -> None:
+    assert plausible(text, span)

@@ -131,3 +131,28 @@
     - {type: PERSON, text: "Абдрахманов Р.С."}
     - {type: PERSON, text: "Морозову Е.В."}
     - {type: PERSON, text: "Тихонову А.Б."}
+
+- id: ru-cv-01
+  lang: ru
+  kind: cv
+  text: |
+    Жанибеков Арман
+    Мужчина, 31 год
+
+    +7 702 315 88 41
+    arman.zh@example.kz — предпочитаемый способ связи
+    Гражданство: Казахстан, есть разрешение на работу: Казахстан
+
+    Опыт работы — 4 года 8 месяцев
+    Март 2022 — Ноябрь 2026
+    Backend-разработчик
+    Стэк: Python, Django, PostgreSQL, Redis, Docker, Kubernetes, GitLab CI/CD, Nginx.
+    - Разработка сервисов на FastAPI и Node.js, интеграция с Kafka и RabbitMQ.
+    - Контейнеризация приложений с использованием Docker и Docker Compose.
+
+    Навыки
+    Docker      React Native      Git      Figma      Vue.js
+  entities:
+    - {type: PERSON, text: "Жанибеков Арман"}
+    - {type: PHONE_NUMBER, text: "+7 702 315 88 41"}
+    - {type: EMAIL_ADDRESS, text: "arman.zh@example.kz"}

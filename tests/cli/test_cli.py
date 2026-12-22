@@ -274,3 +274,26 @@ def test_report_is_written_when_nothing_is_exported(
     assert refused["verification"] is None
     kinds = {w["code"]: w["kind"] for w in refused["warnings"]}
     assert kinds["embedded_content"] == "not_inspected"
+
+
+def test_review_decides_a_value_once(runner: CliRunner, doc: Path, tmp_path: Path) -> None:
+    doc.write_text("Сервер 10.20.30.40, резерв 10.20.30.40, ещё 10.20.30.40.", encoding="utf-8")
+    analysis = tmp_path / "a.json"
+    runner.invoke(app, ["analyze", str(doc), "-o", str(analysis)])
+    # r1: only the first occurrence; then r: the two others at once, not asked again.
+    r = runner.invoke(app, ["review", str(analysis), "-i", str(doc)], input="r1\nr\n")
+    assert r.exit_code == 0, r.output
+    assert "2 pending occurrences" in r.output
+    assert r.output.count("[10.20.30.40]") == 2
+    statuses = [e["status"] for e in json.loads(analysis.read_text(encoding="utf-8"))["entities"]]
+    assert statuses == ["rejected"] * 3
+
+
+def test_review_by_text(runner: CliRunner, doc: Path, tmp_path: Path) -> None:
+    analysis = tmp_path / "a.json"
+    runner.invoke(app, ["analyze", str(doc), "-o", str(analysis)])
+    r = runner.invoke(
+        app, ["review", str(analysis), "-i", str(doc), "--reject-text", "10.20.30.40"]
+    )
+    assert "rejected 1 occurrence(s)" in r.output
+    assert "10.20.30.40" not in r.output  # counts only

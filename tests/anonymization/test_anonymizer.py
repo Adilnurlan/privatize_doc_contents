@@ -15,7 +15,13 @@ from engine.core.detection.analyzer import Analyzer
 from engine.core.detection.models import AnalysisResult, ReviewStatus
 from engine.core.document_ir.models import DocumentIR
 from engine.core.document_ir.text_builder import build_text_document
-from engine.core.pipeline.review import add_manual_entity, set_status, set_status_where
+from engine.core.pipeline.review import (
+    add_manual_entity,
+    occurrences,
+    set_status,
+    set_status_everywhere,
+    set_status_where,
+)
 
 
 @pytest.fixture(scope="module")
@@ -86,6 +92,29 @@ def test_replacement_override(deterministic: Analyzer) -> None:
     email = next(e for e in analysis.entities if e.entity_type == "EMAIL_ADDRESS")
     set_status(analysis, email.id, ReviewStatus.APPROVED, replacement="[КОНТАКТ]")
     assert "почта [КОНТАКТ]," in anonymize(document, analysis).text
+
+
+def test_one_decision_for_every_occurrence(deterministic: Analyzer) -> None:
+    text = "IP 10.0.0.1, снова 10.0.0.1 и\n10.0.0.1; другой 10.0.0.2."
+    document = build_text_document(text)
+    analysis = deterministic.analyze(document)
+    first = analysis.entities[0]
+    assert len(occurrences(analysis, first.id)) == 3
+    assert set_status_everywhere(analysis, first.id, ReviewStatus.REJECTED) == 3
+    statuses = [e.status for e in analysis.entities]
+    assert statuses == [ReviewStatus.REJECTED] * 3 + [ReviewStatus.PENDING]
+    # Already decided occurrences are left alone by a later decision.
+    other = analysis.entities[3]
+    assert set_status_everywhere(analysis, other.id, ReviewStatus.APPROVED) == 1
+    assert "[IP_ADDRESS_002]" in anonymize(document, analysis).text
+
+
+def test_decide_by_text(deterministic: Analyzer) -> None:
+    document = build_text_document("IP 10.0.0.1 и 10.0.0.1, почта a.b@example.kz.")
+    analysis = deterministic.analyze(document)
+    assert set_status_where(analysis, ReviewStatus.REJECTED, text="10.0.0.1") == 2
+    assert set_status_where(analysis, ReviewStatus.REJECTED, text="10.0.0.9") == 0
+    assert [e.status for e in analysis.entities].count(ReviewStatus.PENDING) == 1
 
 
 def test_manual_entity_is_added_everywhere_and_numbered_next(deterministic: Analyzer) -> None:

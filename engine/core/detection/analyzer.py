@@ -24,13 +24,20 @@ from engine import __version__
 from engine.config import DETECTION_LANGUAGES, EngineSettings
 from engine.core.anonymization.placeholders import assign_placeholders
 from engine.core.detection.conflicts import resolve_conflicts
+from engine.core.detection.entity_types import PERSON
 from engine.core.detection.language import (
     LanguageDetector,
     LanguageRun,
     ScriptLanguageDetector,
     language_runs,
 )
-from engine.core.detection.models import AnalysisResult, DetectedEntity, ProcessingWarning
+from engine.core.detection.models import (
+    AnalysisResult,
+    DetectedEntity,
+    DetectionMethod,
+    ProcessingWarning,
+)
+from engine.core.detection.name_filter import is_plausible_person
 from engine.core.detection.nlp_engine import LocalSpacyNlpEngine
 from engine.core.detection.presidio_adapter import to_entity
 from engine.core.detection.propagation import propagate
@@ -158,13 +165,22 @@ class Analyzer:
                         score_threshold=self.settings.score_threshold,
                         nlp_artifacts=artifacts,
                     )
-                results = results_cache[key]
-                entities.extend(
-                    to_entity(
-                        r, document=document, block=block, offset=run.start, language=run.language
+                for result in results_cache[key]:
+                    entity = to_entity(
+                        result,
+                        document=document,
+                        block=block,
+                        offset=run.start,
+                        language=run.language,
                     )
-                    for r in results
-                )
+                    # Before propagation, so a non-name does not spread to its copies.
+                    if (
+                        entity.entity_type == PERSON
+                        and entity.detection_method is DetectionMethod.NER
+                        and not is_plausible_person(block.text, entity.start, entity.end)
+                    ):
+                        continue
+                    entities.append(entity)
 
         language_at = _language_at(runs)
         entities.extend(
