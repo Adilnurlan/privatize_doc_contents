@@ -42,6 +42,27 @@ def test_rejects_non_phone_numbers(recognizer: PhoneRecognizer, text: str) -> No
     assert found(recognizer, text) == []
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # A PDF line wrapped inside the number.
+        ("Контакт: +7 775\n123 45 67.", ["+7 775\n123 45 67"]),
+        ("call +44 20\r\n7946 0018", ["+44 20\r\n7946 0018"]),
+        # Numbers on consecutive lines stay two numbers.
+        ("+77011234567\n87017654321", ["+77011234567", "87017654321"]),
+        ("+7 701 123 45 67\n2 copies", ["+7 701 123 45 67"]),
+        # Without "+", a line break ends the number: the parts are not joined.
+        ("8 701 123\n45 67", []),
+        # A blank line is not a wrap.
+        ("+7 775\n\n123 45 67", []),
+    ],
+)
+def test_plus_numbers_may_wrap_over_one_line(
+    recognizer: PhoneRecognizer, text: str, expected: list[str]
+) -> None:
+    assert found(recognizer, text) == expected
+
+
 def test_context_raises_score(recognizer: PhoneRecognizer) -> None:
     labelled, bare = results(recognizer, "тел. +77011234567\n+77017654321")
     assert labelled.score > bare.score == pytest.approx(PhoneRecognizer.SCORE)

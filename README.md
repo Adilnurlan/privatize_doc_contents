@@ -70,4 +70,9 @@ Automatic detection is never complete. Always check the output before sharing it
 ```bash
 uv run pytest                # tests run with networking disabled
 uv run ruff check . && uv run mypy
+uv run python scripts/benchmark.py             # detection quality on the text corpus
+uv run python scripts/benchmark_documents.py   # the whole pipeline on synthetic documents
 ```
+
+The benchmarks use synthetic data only (`tests/fixtures/corpus`); their scores describe
+that corpus, not real documents.

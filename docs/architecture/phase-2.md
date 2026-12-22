@@ -230,6 +230,68 @@ text in Phase 1). Detection, review and placeholders are unchanged from Phase 1.
   blackout mode show as dots (Helvetica has no `█`). Tested on PDFs written by
   PyMuPDF, not yet by Word, Numbers or a scanner.
 
+### Step 6: document corpus and benchmark
+
+| Module | Responsibility |
+|---|---|
+| `engine/evaluation/document_corpus.py` | documents built from the text corpus, gold values with their place, readers per place |
+| `engine/evaluation/document_benchmark.py` | pipeline run, removal, extras, text and structure kept |
+| `scripts/benchmark_documents.py` | the table below; `--mode blackout`, `--errors`, `--write DIR` |
+
+* **Corpus**: each language group (en, ru, kk, mixed; negatives join their language)
+  becomes a DOCX, XLSX, PDF and CSV, built in memory: 16 documents, 475 gold values.
+  Samples are dealt over the places the format keeps text in; values are also copied
+  where real files copy them (a chart caches its labels, a formula its result, a
+  hyperlink its address). Traps: values split over runs, tracked deletions, a hidden
+  sheet, an IIN stored as a number, formula and chart caches, an invisible text layer
+  over an image, multi-line quoted CSV fields; Russian CSV is cp1251 with `;`. XLSX
+  strings are moved into a shared-string table and caches are added, as Excel saves
+  them (openpyxl writes neither). PDF text wraps where it falls, so some names and one
+  phone number cross a line break.
+* **Measured independently of the engine's parsers**: each place is read back from the
+  output with its own reader (XML text of the parts, resolved shared strings, PyMuPDF
+  page text, annotations, fields, outline, metadata), and the whole file with all its
+  text, raw bytes and decoded PDF streams included.
+* **Metrics**, per format: gold values removed from their place and from the whole
+  file; replaced values gone from the whole file (approved removal, target 100 %);
+  extras (replaced values that are no gold value); text kept (blocks read back equal
+  the original with exactly the planned replacements; for PDF, words of the page found
+  again within 1 pt); structure kept (DOCX paragraphs, run formatting, tables,
+  sections, comments; XLSX sheets and states, sizes, widths, cell styles, number
+  formats, formulas, comments, hyperlinks, charts; PDF pages, boxes, rotation, images,
+  annotations, fields, outline; CSV BOM, encoding, line endings, delimiter, fields per
+  row). Negative controls check that a removed PDF word and a changed run are noticed.
+* **Found and fixed by the benchmark:**
+  * a greeting in one language before a paragraph in another ("Dear Anna Petrova,"
+    blank line, Russian text) was one "sentence" to the language splitter, read as
+    Russian: the English name was missed and "Высылаю" taken for a name. A blank line
+    now ends a sentence (a single line break does not: in PDF text it is a wrapped
+    line). It showed up in XLSX and CSV, where a whole sample is one cell.
+  * a phone number wrapped over two PDF lines (`+7 775\n123 45 67`) was not found,
+    neither by detection nor by the verification scan. A number written with `+` may
+    now cross one line break; without `+` it may not ("2025\n100 000" are two
+    numbers).
+* Measured 2026-12-22, real models, no review (every detection replaced):
+
+  | | docs | verified | gold | removed | approved removed | extras | text kept | structure kept |
+  |---|---|---|---|---|---|---|---|---|
+  | placeholder | 16 | 16 | 475 | 100 % | 100 % | 0 | 100 % | 100 % |
+  | blackout | 16 | 16 | 475 | 100 % | 100 % | 0 | 100 % | 99.6 % |
+
+  Before the two fixes: 99.6 % removed (a name in a hidden sheet, the wrapped phone)
+  and 2 extras. Blackout's only structure change is the cp1251 CSV, rewritten as UTF-8
+  with a BOM because `█` is not in cp1251 (with a warning). About 0.2 s per document,
+  1.2 s for DOCX (M1 Pro).
+* **What this does not show.** The corpus was written alongside the heuristics and the
+  fixes above were made on it, so 100 % says the corpus passes, not that quality is
+  100 %. The documents are built by python-docx, openpyxl and PyMuPDF, not by Word,
+  Excel or a scanner. A held-out corpus written by someone else, and real files, are
+  still needed before quoting numbers.
+* Tests (`tests/documents/test_document_corpus.py`): every document verified, every
+  replaced value gone, deterministic identifiers 99 %+, names (en, ru) and traps 90 %+
+  as regression floors, text and structure kept, blackout verified; Kazakh names with
+  the real model when it is installed.
+
 ## Steps
 
 1. Core: IR v2, interfaces, format registry, format detection by content (not by

@@ -51,6 +51,9 @@ def test_detect(text: str, expected: Language) -> None:
         ("ИИН 900101300126. Телефон +7 701 123 45 67.", 2),
         ("Без точки", 1),
         ("Вопрос? Ответ! «Цитата» здесь.", 3),
+        ("Dear Anna Petrova,\n\nВысылаю документы.", 2),  # a blank line ends a paragraph
+        ("Строка без точки\r\n\r\nследующий абзац", 2),
+        ("Иванов\nИван подписал", 1),  # a single line break is a wrapped line
     ],
 )
 def test_split_sentences(text: str, count: int) -> None:
@@ -71,6 +74,11 @@ def test_runs_cover_text_and_switch_language() -> None:
     assert runs[-1].end == len(text)
     for left, right in itertools.pairwise(runs):
         assert left.end == right.start
+
+
+def test_greeting_paragraph_keeps_its_language() -> None:
+    text = "Dear Anna Petrova,\n\nВысылаю документы по проекту. Контакт указан ниже."
+    assert [r.language for r in language_runs(text)] == [Language.EN, Language.RU]
 
 
 def test_short_sentences_join_neighbour_run() -> None:

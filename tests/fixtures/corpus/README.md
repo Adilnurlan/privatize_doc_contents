@@ -24,3 +24,12 @@ An entity's `text` marks **every** occurrence of that exact string at word bound
 except occurrences inside a longer annotated value of the same type.
 Gold must be complete: anything personal in the text must be listed, otherwise correct
 detections count as false positives.
+
+## Documents
+
+`engine/evaluation/document_corpus.py` builds a DOCX, XLSX, PDF and CSV per language
+group from these samples, in memory, placing them where each format keeps text (and
+traps: split runs, tracked deletions, hidden sheets, numbers, formula and chart caches,
+invisible PDF text, multi-line CSV fields). The gold values keep their place, so
+removal is measured per place. Run `scripts/benchmark_documents.py --write DIR` to look
+at the documents and their anonymized versions.

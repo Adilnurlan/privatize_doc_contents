@@ -131,13 +131,21 @@ _SENTENCE_END = regex.compile(
 )
 
 
+# A blank line ends a paragraph, punctuation or not ("Dear Anna,\n\nВысылаю ..."). A
+# single line break does not: in PDF text it is where a line wrapped.
+_PARAGRAPH_BREAK = regex.compile(r"\n[ \t\r]*\n\s*")
+
+
 def split_sentences(text: str) -> list[tuple[int, int]]:
     """Conservative sentence spans ``(start, end)`` covering ``text`` without gaps."""
+    cuts = {m.end() for m in _SENTENCE_END.finditer(text)}
+    cuts.update(m.end() for m in _PARAGRAPH_BREAK.finditer(text))
     spans: list[tuple[int, int]] = []
     start = 0
-    for match in _SENTENCE_END.finditer(text):
-        spans.append((start, match.end()))
-        start = match.end()
+    for cut in sorted(cuts):
+        if start < cut < len(text):
+            spans.append((start, cut))
+            start = cut
     spans.append((start, len(text)))
     return [(s, e) for s, e in spans if text[s:e].strip()] or [(0, len(text))]
 
