@@ -62,6 +62,15 @@ def normalization_key(entity_type: str, text: str) -> str:
     return re.sub(r"\s+", " ", value).strip()
 
 
+def _numbers_in_document(document: DocumentIR) -> dict[str, set[int]]:
+    """Placeholder numbers that already occur literally in the document, by type."""
+    taken: dict[str, set[int]] = {}
+    for block in document.blocks:
+        for match in _PLACEHOLDER.finditer(block.text):
+            taken.setdefault(match.group(1), set()).add(int(match.group(2)))
+    return taken
+
+
 def assign_placeholders(
     entities: Iterable[DetectedEntity], document: DocumentIR
 ) -> list[ProcessingWarning]:
@@ -71,9 +80,7 @@ def assign_placeholders(
     someone) are skipped, so a replacement can never be confused with original text.
     """
     order = {block.id: index for index, block in enumerate(document.blocks)}
-    taken: dict[str, set[int]] = {}
-    for match in _PLACEHOLDER.finditer(document.text):
-        taken.setdefault(match.group(1), set()).add(int(match.group(2)))
+    taken = _numbers_in_document(document)
 
     warnings: list[ProcessingWarning] = []
     if taken:
@@ -108,9 +115,7 @@ def fill_missing_placeholders(entities: Iterable[DetectedEntity], document: Docu
     """
     entities = list(entities)
     order = {block.id: index for index, block in enumerate(document.blocks)}
-    taken: dict[str, set[int]] = {}
-    for match in _PLACEHOLDER.finditer(document.text):
-        taken.setdefault(match.group(1), set()).add(int(match.group(2)))
+    taken = _numbers_in_document(document)
     known: dict[tuple[str, str], str] = {}
     for entity in entities:
         found = _PLACEHOLDER.fullmatch(entity.suggested_replacement)

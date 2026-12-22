@@ -7,6 +7,7 @@ import pytest
 from typer.testing import CliRunner
 
 from engine.cli.main import (
+    EXIT_ERROR,
     EXIT_MODEL_MISSING,
     EXIT_PENDING,
     EXIT_VERIFICATION_FAILED,
@@ -122,7 +123,7 @@ def test_changed_input_is_refused(runner: CliRunner, doc: Path, tmp_path: Path) 
     doc.write_text(TEXT + "x", encoding="utf-8")
     r = runner.invoke(app, ["anonymize", str(doc), "-a", str(analysis)])
     assert r.exit_code == 1
-    assert "different document" in r.output
+    assert "different file" in r.output
 
 
 def test_failed_verification_writes_nothing(runner: CliRunner, doc: Path, tmp_path: Path) -> None:
@@ -170,3 +171,30 @@ def test_unknown_entity_type(runner: CliRunner, doc: Path) -> None:
     r = runner.invoke(app, ["analyze", str(doc), "--entities", "KZ_IIN,PASSPORT"])
     assert r.exit_code != 0
     assert "PASSPORT" in r.output
+
+
+@pytest.mark.parametrize(
+    ("name", "data", "message"),
+    [
+        ("scan.pdf", b"%PDF-1.7\n", "PDF files are not supported yet"),
+        ("report.docx", "просто текст".encode(), "not a DOCX file"),
+        ("photo.txt", b"\x89PNG\r\n\x1a\n\x00\x00", "binary"),
+    ],
+)
+def test_unsupported_files_are_refused_without_output(
+    runner: CliRunner, tmp_path: Path, name: str, data: bytes, message: str
+) -> None:
+    path = tmp_path / name
+    path.write_bytes(data)
+    r = runner.invoke(app, ["process", str(path)])
+    assert r.exit_code == EXIT_ERROR
+    assert message in r.output
+    assert sorted(p.name for p in tmp_path.iterdir()) == [name]
+
+
+def test_old_analysis_file_is_refused(runner: CliRunner, doc: Path, tmp_path: Path) -> None:
+    analysis = tmp_path / "old.analysis.json"
+    analysis.write_text('{"schema_version": 1}', encoding="utf-8")
+    r = runner.invoke(app, ["anonymize", str(doc), "-a", str(analysis)])
+    assert r.exit_code == EXIT_ERROR
+    assert "Run analyze again" in r.output

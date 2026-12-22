@@ -1,10 +1,12 @@
 """Command-line interface.
 
     privacy-engine doctor
-    privacy-engine analyze  input.txt [-o input.analysis.json]
-    privacy-engine review   input.analysis.json --input input.txt
-    privacy-engine anonymize input.txt --analysis input.analysis.json [-o out.txt]
+    privacy-engine analyze  input.txt [-o input.txt.analysis.json]
+    privacy-engine review   input.txt.analysis.json --input input.txt
+    privacy-engine anonymize input.txt --analysis input.txt.analysis.json [-o out.txt]
     privacy-engine process  input.txt [-o out.txt]          # analyze + anonymize, no review
+
+The format is detected from the file's content. Supported: see `privacy-engine doctor`.
 
 Network access is blocked for the whole process before anything else runs.
 
@@ -30,8 +32,9 @@ if TYPE_CHECKING:
     from engine.config import EngineSettings
     from engine.core.anonymization.models import AnonymizationReport
     from engine.core.detection.analyzer import Analyzer
-    from engine.core.detection.models import AnalysisResult, ProcessingWarning
-    from engine.core.document_ir.models import DocumentIR
+    from engine.core.detection.models import AnalysisResult
+    from engine.core.document_ir.models import SourceLocation
+    from engine.core.pipeline.documents import LoadedDocument
 
 app = typer.Typer(
     add_completion=False,
@@ -94,14 +97,47 @@ def _analyzer(settings: EngineSettings) -> Analyzer:
         raise typer.Exit(EXIT_MODEL_MISSING) from None
 
 
-def _read(path: Path) -> tuple[DocumentIR, list[ProcessingWarning]]:
-    from engine.core.pipeline.text_pipeline import UnsupportedEncodingError, read_text_document
+def _read(path: Path) -> LoadedDocument:
+    from engine.core.pipeline.documents import load_document
+    from engine.core.pipeline.files import read_source
+    from engine.parsers.base import DocumentError
 
     try:
-        return read_text_document(path)
-    except (OSError, UnsupportedEncodingError, ValueError) as error:
+        return load_document(read_source(path))
+    except (OSError, DocumentError) as error:
         _err(f"error: cannot read {path.name}: {error}")
         raise typer.Exit(EXIT_ERROR) from None
+
+
+def _read_analysis(path: Path) -> AnalysisResult:
+    from pydantic import ValidationError
+
+    from engine.core.pipeline.files import read_analysis
+
+    try:
+        return read_analysis(path)
+    except (OSError, ValidationError) as error:
+        detail = "old or unknown format" if isinstance(error, ValidationError) else str(error)
+        _err(f"error: cannot read analysis file {path.name} ({detail}). Run analyze again.")
+        raise typer.Exit(EXIT_ERROR) from None
+
+
+def _where(location: SourceLocation) -> str:
+    """Human-readable location: page, sheet and cell, part, field, line."""
+    parts = []
+    if location.page is not None:
+        parts.append(f"page {location.page}")
+    if location.sheet is not None:
+        parts.append(f"sheet {location.sheet!r}")
+    if location.cell is not None:
+        parts.append(f"cell {location.cell}")
+    if location.part is not None:
+        parts.append(location.part)
+    if location.field is not None:
+        parts.append(f"field {location.field}")
+    if location.line is not None:
+        parts.append(f"line {location.line}")
+    return ", ".join(parts)
 
 
 def _print_summary(analysis: AnalysisResult) -> None:
@@ -129,7 +165,9 @@ def _print_report(report: AnonymizationReport) -> None:
         f"rejected (kept): {report.rejected}"
     )
     v = report.verification
-    if v.passed:
+    if not v.readable:
+        _err("verification: FAILED (the output could not be read back)")
+    elif v.passed:
         _err("verification: passed (no replaced value remains; no unreviewed identifiers)")
     else:
         _err("verification: FAILED")
@@ -147,6 +185,7 @@ def doctor() -> None:
     """Check that every model is installed locally and the engine can run offline."""
     import platform
 
+    from engine.formats import supported_formats
     from engine.models.registry import (
         KAZAKH_NER,
         SPACY_MODELS,
@@ -160,6 +199,7 @@ def doctor() -> None:
 
     ok = True
     typer.echo(f"privacy-engine {__version__}, Python {platform.python_version()}")
+    typer.echo(f"formats: {', '.join(f.value for f in supported_formats())}")
     typer.echo(f"network blocked in this process: {'yes' if is_network_blocked() else 'NO'}")
     for language, spec in SPACY_MODELS.items():
         version = spacy_model_version(spec.package)
@@ -187,9 +227,7 @@ def doctor() -> None:
 
 @app.command()
 def analyze(
-    input: Annotated[
-        Path, typer.Argument(exists=True, dir_okay=False, help="UTF-8 or cp1251 text")
-    ],
+    input: Annotated[Path, typer.Argument(exists=True, dir_okay=False, help="Document to analyze")],
     output: Annotated[Path | None, typer.Option("-o", "--output", help="Analysis file")] = None,
     entities: Annotated[str | None, typer.Option(help="Comma-separated entity types")] = None,
     threshold: Annotated[float | None, typer.Option(min=0.0, max=1.0)] = None,
@@ -197,11 +235,11 @@ def analyze(
     force: Annotated[bool, typer.Option(help="Overwrite the analysis file")] = False,
 ) -> None:
     """Detect sensitive data. Writes an analysis file for review (owner-readable only)."""
-    from engine.core.pipeline.text_pipeline import write_private
+    from engine.core.pipeline.files import write_private
 
-    document, read_warnings = _read(input)
-    analysis = _analyzer(_settings(entities, threshold, allow_degraded)).analyze(document)
-    analysis.warnings[:0] = read_warnings
+    loaded = _read(input)
+    analysis = _analyzer(_settings(entities, threshold, allow_degraded)).analyze(loaded.document)
+    analysis.warnings[:0] = loaded.warnings
     target = output or input.with_name(input.name + ".analysis.json")
     try:
         write_private(target, analysis, overwrite=force)
@@ -225,11 +263,11 @@ def review(
 ) -> None:
     """Approve, reject or edit detections, and add missed values. Shows original text."""
     from engine.core.detection.models import ReviewStatus
+    from engine.core.pipeline.files import write_private
     from engine.core.pipeline.review import add_manual_entity, set_status, set_status_where
-    from engine.core.pipeline.text_pipeline import read_analysis, write_private
 
-    document, _ = _read(input)
-    analysis = read_analysis(analysis_file)
+    document = _read(input).document
+    analysis = _read_analysis(analysis_file)
     try:
         analysis.check_against(document)
     except ValueError as error:
@@ -265,7 +303,7 @@ def review(
         typer.echo(
             f"\n[{index}/{len(items)}] {entity.entity_type}  score {entity.score:.2f}  "
             f"{entity.detection_method.value}  {entity.language.value}  "
-            f"line {entity.location.line}  {entity.status.value}  -> {entity.replacement}"
+            f"{_where(entity.location)}  {entity.status.value}  -> {entity.replacement}"
             + ("  (overlaps another detection)" if entity.conflict else "")
         )
         marked = typer.style(f"[{entity.original_text}]", bold=True, fg="red")
@@ -288,36 +326,41 @@ def review(
 
 
 def _anonymize_and_write(
-    document: DocumentIR,
+    loaded: LoadedDocument,
     analysis: AnalysisResult,
     output: Path,
     mode: str,
     pending: str,
     force: bool,
 ) -> None:
-    from engine.core.anonymization.anonymizer import anonymize as run
     from engine.core.anonymization.models import (
         AnonymizationMode,
         PendingPolicy,
         PendingReviewError,
     )
-    from engine.core.pipeline.text_pipeline import write_text
+    from engine.core.pipeline.documents import export_document
+    from engine.core.pipeline.files import write_output
 
     try:
-        result = run(document, analysis, AnonymizationMode(mode), PendingPolicy(pending))
+        outcome = export_document(loaded, analysis, AnonymizationMode(mode), PendingPolicy(pending))
     except PendingReviewError as error:
         _err(f"error: {error}. Review them first, or use --pending redact.")
         raise typer.Exit(EXIT_PENDING) from None
-    _print_report(result.report)
-    if not result.report.verification.passed:
+    _print_report(outcome.report)
+    if not outcome.report.verification.passed:
         _err("Output NOT written because verification failed.")
         raise typer.Exit(EXIT_VERIFICATION_FAILED)
     try:
-        write_text(output, result.text, overwrite=force)
+        write_output(output, outcome.data, overwrite=force)
     except FileExistsError:
         _err(f"error: {output} exists (use --force)")
         raise typer.Exit(EXIT_ERROR) from None
-    _err(f"anonymized text written to {output}")
+    _err(f"anonymized {loaded.document.format.value} written to {output}")
+
+
+def _default_output(input: Path, loaded: LoadedDocument) -> Path:
+    suffix = input.suffix or loaded.handler.default_suffix
+    return input.with_name(f"{input.stem}.anonymized{suffix}")
 
 
 ModeOption = Annotated[str, typer.Option(help="placeholder | blackout")]
@@ -334,19 +377,17 @@ def anonymize(
     force: Annotated[bool, typer.Option(help="Overwrite the output file")] = False,
 ) -> None:
     """Replace reviewed detections and verify the result before writing it."""
-    from engine.core.pipeline.text_pipeline import read_analysis
-
     _check_choice(mode, ("placeholder", "blackout"), "--mode")
     _check_choice(pending, ("redact", "fail"), "--pending")
-    document, _ = _read(input)
-    analysis = read_analysis(analysis_file)
+    loaded = _read(input)
+    analysis = _read_analysis(analysis_file)
     try:
-        analysis.check_against(document)
+        analysis.check_against(loaded.document)
     except ValueError as error:
         _err(f"error: {error}. Run analyze again.")
         raise typer.Exit(EXIT_ERROR) from None
-    target = output or input.with_name(f"{input.stem}.anonymized{input.suffix or '.txt'}")
-    _anonymize_and_write(document, analysis, target, mode, pending, force)
+    target = output or _default_output(input, loaded)
+    _anonymize_and_write(loaded, analysis, target, mode, pending, force)
 
 
 @app.command()
@@ -361,12 +402,12 @@ def process(
 ) -> None:
     """Analyze and anonymize in one step, WITHOUT human review: every detection is replaced."""
     _check_choice(mode, ("placeholder", "blackout"), "--mode")
-    document, read_warnings = _read(input)
-    analysis = _analyzer(_settings(entities, threshold, allow_degraded)).analyze(document)
-    analysis.warnings[:0] = read_warnings
+    loaded = _read(input)
+    analysis = _analyzer(_settings(entities, threshold, allow_degraded)).analyze(loaded.document)
+    analysis.warnings[:0] = loaded.warnings
     _err("No human review in this mode: all detections are replaced, misses are possible.")
-    target = output or input.with_name(f"{input.stem}.anonymized{input.suffix or '.txt'}")
-    _anonymize_and_write(document, analysis, target, mode, "redact", force)
+    target = output or _default_output(input, loaded)
+    _anonymize_and_write(loaded, analysis, target, mode, "redact", force)
 
 
 def _check_choice(value: str, choices: tuple[str, ...], name: str) -> None:

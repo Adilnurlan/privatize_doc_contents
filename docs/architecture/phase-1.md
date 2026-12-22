@@ -34,7 +34,7 @@ text file ──► TextBuilder ──► DocumentIR (paragraph blocks, offsets,
 | `engine/recognizers` | deterministic recognizers, NER wrappers, registry |
 | `engine/core/anonymization` | placeholders, anonymizer, result models |
 | `engine/core/verification` | output verification |
-| `engine/core/pipeline` | review operations, file I/O |
+| `engine/core/pipeline` | review operations, file I/O (Phase 2: document pipeline) |
 | `engine/models` | which ML models are used, where they live, integrity checks |
 | `engine/evaluation` | corpus benchmark |
 | `engine/cli` | `privacy-engine` command |

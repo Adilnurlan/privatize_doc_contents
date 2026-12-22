@@ -9,7 +9,7 @@ from engine.core.detection.models import (
     DetectionMethod,
     ReviewStatus,
 )
-from engine.core.document_ir.models import Language, SourceLocation
+from engine.core.document_ir.models import DocumentFormat, Language, SourceLocation
 from engine.core.document_ir.text_builder import build_text_document
 
 TEXT = "Контакт: Асель, тел. +7 701 123 45 67"
@@ -72,15 +72,19 @@ def test_analysis_detects_stale_spans_and_other_documents() -> None:
     doc = build_text_document(TEXT)
     analysis = AnalysisResult(
         document_id=doc.id,
-        content_sha256=doc.content_sha256,
+        source_sha256=doc.source_sha256,
         engine_version="test",
         entities=[make_entity()],
     )
     analysis.check_against(doc)
 
     other = build_text_document(TEXT + " ")
-    with pytest.raises(ValueError, match="different document"):
+    with pytest.raises(ValueError, match="different file"):
         analysis.check_against(other)
+
+    as_csv = build_text_document(TEXT, document_format=DocumentFormat.CSV)
+    with pytest.raises(ValueError, match="for a text file, not csv"):
+        analysis.check_against(as_csv)
 
     shifted = analysis.model_copy(
         update={"entities": [make_entity(start=0, end=len(TEXT) - TEXT.index("+7"))]}
@@ -93,7 +97,7 @@ def test_analysis_round_trips_through_json() -> None:
     doc = build_text_document(TEXT)
     analysis = AnalysisResult(
         document_id=doc.id,
-        content_sha256=doc.content_sha256,
+        source_sha256=doc.source_sha256,
         engine_version="test",
         entities=[make_entity(id=uuid4())],
     )

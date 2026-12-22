@@ -49,6 +49,8 @@ class VerificationReport(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     passed: bool
+    # The output could be read back with the format's parser. If not, nothing was checked.
+    readable: bool = True
     # Replaced values that still occur in the output (should be 0).
     residual_by_type: dict[str, int] = Field(default_factory=dict)
     # Values the reviewer rejected that occur in the output: kept on purpose.

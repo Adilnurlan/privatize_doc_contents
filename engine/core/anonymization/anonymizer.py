@@ -9,12 +9,21 @@ Which detections are replaced:
 
 Overlapping spans are replaced as one: their union is replaced by the replacement of the
 highest-priority entity, so no character of an approved span can survive.
+
+The work is split so that it does not depend on a file format:
+
+1. :func:`plan_replacements` decides *what* is replaced, per block (format-independent);
+2. an exporter applies the plan to its format (:func:`apply_to_text` for text streams);
+3. :func:`verify_surfaces` checks the text that can be read back from the output.
+
+:func:`anonymize` runs all three for documents that have a text stream.
 """
 
 from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Sequence
+from dataclasses import dataclass, field
 
 from engine.core.anonymization.models import (
     AnonymizationMode,
@@ -22,18 +31,174 @@ from engine.core.anonymization.models import (
     AnonymizationResult,
     PendingPolicy,
     PendingReviewError,
+    VerificationReport,
 )
 from engine.core.anonymization.placeholders import fill_missing_placeholders
 from engine.core.detection.conflicts import priority
-from engine.core.detection.models import AnalysisResult, DetectedEntity, ReviewStatus
+from engine.core.detection.models import (
+    AnalysisResult,
+    DetectedEntity,
+    ProcessingWarning,
+    ReviewStatus,
+)
 from engine.core.document_ir.models import DocumentIR
 from engine.core.verification.residual import default_scanners, verify_output
 from engine.recognizers.base import DeterministicRecognizer
 from engine.safe_logging import sensitive_values
 
-__all__ = ["BLACKOUT_TEXT", "anonymize"]
+__all__ = [
+    "BLACKOUT_TEXT",
+    "Replacement",
+    "ReplacementPlan",
+    "anonymize",
+    "apply_to_text",
+    "build_report",
+    "plan_replacements",
+    "verify_surfaces",
+]
 
 BLACKOUT_TEXT = "█████"
+# Surfaces are joined with a blank line so that no value can run across two of them.
+SURFACE_SEPARATOR = "\n\n"
+
+
+@dataclass(frozen=True, slots=True)
+class Replacement:
+    """Replace ``[start, end)`` of a block with ``text``. Holds no original value."""
+
+    block_id: str
+    start: int
+    end: int
+    text: str
+    entity_type: str
+
+
+@dataclass(frozen=True)
+class ReplacementPlan:
+    mode: AnonymizationMode
+    pending_policy: PendingPolicy
+    # Sorted by block order then start; never overlapping inside a block.
+    replacements: tuple[Replacement, ...]
+    # The entities behind the plan, for verification. They hold original values.
+    replaced: tuple[DetectedEntity, ...] = field(repr=False)
+    rejected: tuple[DetectedEntity, ...] = field(repr=False)
+    approved: int = 0
+    pending_redacted: int = 0
+
+    def by_block(self) -> dict[str, list[Replacement]]:
+        grouped: dict[str, list[Replacement]] = {}
+        for replacement in self.replacements:
+            grouped.setdefault(replacement.block_id, []).append(replacement)
+        return grouped
+
+
+def plan_replacements(
+    document: DocumentIR,
+    analysis: AnalysisResult,
+    mode: AnonymizationMode = AnonymizationMode.PLACEHOLDER,
+    pending: PendingPolicy = PendingPolicy.REDACT,
+) -> ReplacementPlan:
+    analysis.check_against(document)
+    entities = [e.model_copy() for e in analysis.entities]
+    with sensitive_values(e.original_text for e in entities):
+        pending_entities = [e for e in entities if e.status is ReviewStatus.PENDING]
+        if pending is PendingPolicy.FAIL and pending_entities:
+            raise PendingReviewError(len(pending_entities))
+        fill_missing_placeholders(entities, document)
+        replaced = [
+            e
+            for e in entities
+            if e.status is ReviewStatus.APPROVED
+            or (e.status is ReviewStatus.PENDING and pending is PendingPolicy.REDACT)
+        ]
+        rejected = [e for e in entities if e.status is ReviewStatus.REJECTED]
+        order = {block.id: index for index, block in enumerate(document.blocks)}
+        return ReplacementPlan(
+            mode=mode,
+            pending_policy=pending,
+            replacements=tuple(_merge(replaced, mode, order)),
+            replaced=tuple(replaced),
+            rejected=tuple(rejected),
+            approved=sum(e.status is ReviewStatus.APPROVED for e in entities),
+            pending_redacted=len(pending_entities) if pending is PendingPolicy.REDACT else 0,
+        )
+
+
+def _merge(
+    entities: Sequence[DetectedEntity], mode: AnonymizationMode, order: dict[str, int]
+) -> list[Replacement]:
+    """One replacement per union of overlapping spans, in document order."""
+    spans = sorted(entities, key=lambda e: (order[e.block_id], e.start, -e.end))
+    merged: list[tuple[str, int, int, DetectedEntity]] = []
+    for entity in spans:
+        if merged and merged[-1][0] == entity.block_id and entity.start < merged[-1][2]:
+            block_id, start, end, previous = merged[-1]
+            winner = max(previous, entity, key=priority)
+            merged[-1] = (block_id, start, max(end, entity.end), winner)
+        else:
+            merged.append((entity.block_id, entity.start, entity.end, entity))
+    return [
+        Replacement(
+            block_id=block_id,
+            start=start,
+            end=end,
+            text=BLACKOUT_TEXT if mode is AnonymizationMode.BLACKOUT else entity.replacement,
+            entity_type=entity.entity_type,
+        )
+        for block_id, start, end, entity in merged
+    ]
+
+
+def apply_to_text(document: DocumentIR, plan: ReplacementPlan) -> str:
+    """Rebuild a document that has a text stream, with the plan applied."""
+    if document.text is None:
+        raise ValueError(f"{document.format.value} documents have no text stream")
+    text = document.text
+    parts: list[str] = []
+    position = 0
+    for replacement in plan.replacements:
+        offset = document.block(replacement.block_id).offset
+        if offset is None:  # impossible: DocumentIR validation requires offsets with text
+            raise ValueError(f"block {replacement.block_id} has no offset")
+        start, end = offset + replacement.start, offset + replacement.end
+        parts.append(text[position:start])
+        parts.append(replacement.text)
+        position = end
+    parts.append(text[position:])
+    return "".join(parts)
+
+
+def verify_surfaces(
+    surfaces: Sequence[str],
+    plan: ReplacementPlan,
+    entity_types: Sequence[str],
+    scanners: Sequence[DeterministicRecognizer] | None = None,
+) -> VerificationReport:
+    """Check every piece of text that can be read back from the output."""
+    with sensitive_values(e.original_text for e in (*plan.replaced, *plan.rejected)):
+        return verify_output(
+            SURFACE_SEPARATOR.join(surfaces),
+            plan.replaced,
+            plan.rejected,
+            scanners if scanners is not None else default_scanners(entity_types),
+        )
+
+
+def build_report(
+    plan: ReplacementPlan,
+    verification: VerificationReport,
+    warnings: Sequence[ProcessingWarning] = (),
+) -> AnonymizationReport:
+    return AnonymizationReport(
+        mode=plan.mode,
+        pending_policy=plan.pending_policy,
+        replaced_by_type=dict(Counter(e.entity_type for e in plan.replaced)),
+        approved=plan.approved,
+        pending_redacted=plan.pending_redacted,
+        rejected=len(plan.rejected),
+        warnings=list(warnings),
+        verification=verification,
+    )
 
 
 def anonymize(
@@ -43,68 +208,10 @@ def anonymize(
     pending: PendingPolicy = PendingPolicy.REDACT,
     scanners: Sequence[DeterministicRecognizer] | None = None,
 ) -> AnonymizationResult:
-    analysis.check_against(document)
-    entities = [e.model_copy() for e in analysis.entities]
-    with sensitive_values(e.original_text for e in entities):
-        pending_entities = [e for e in entities if e.status is ReviewStatus.PENDING]
-        if pending is PendingPolicy.FAIL and pending_entities:
-            raise PendingReviewError(len(pending_entities))
-        fill_missing_placeholders(entities, document)
-
-        replaced = [
-            e
-            for e in entities
-            if e.status is ReviewStatus.APPROVED
-            or (e.status is ReviewStatus.PENDING and pending is PendingPolicy.REDACT)
-        ]
-        rejected = [e for e in entities if e.status is ReviewStatus.REJECTED]
-
-        output = _apply(document, replaced, mode)
-        verification = verify_output(
-            output,
-            replaced,
-            rejected,
-            scanners if scanners is not None else default_scanners(analysis.entity_types),
-        )
-
-    report = AnonymizationReport(
-        mode=mode,
-        pending_policy=pending,
-        replaced_by_type=dict(Counter(e.entity_type for e in replaced)),
-        approved=sum(e.status is ReviewStatus.APPROVED for e in entities),
-        pending_redacted=len(pending_entities) if pending is PendingPolicy.REDACT else 0,
-        rejected=len(rejected),
-        warnings=list(analysis.warnings),
-        verification=verification,
+    """Anonymize a document with a text stream (plain text) in memory."""
+    plan = plan_replacements(document, analysis, mode, pending)
+    output = apply_to_text(document, plan)
+    verification = verify_surfaces([output], plan, analysis.entity_types, scanners)
+    return AnonymizationResult(
+        text=output, report=build_report(plan, verification, analysis.warnings)
     )
-    return AnonymizationResult(text=output, report=report)
-
-
-def _apply(
-    document: DocumentIR, entities: Sequence[DetectedEntity], mode: AnonymizationMode
-) -> str:
-    # Absolute spans, merged where they overlap or touch.
-    spans: list[tuple[int, int, DetectedEntity]] = []
-    for entity in entities:
-        offset = document.block(entity.block_id).offset
-        spans.append((offset + entity.start, offset + entity.end, entity))
-    spans.sort(key=lambda s: (s[0], -s[1]))
-
-    merged: list[tuple[int, int, DetectedEntity]] = []
-    for start, end, entity in spans:
-        if merged and start < merged[-1][1]:
-            prev_start, prev_end, prev_entity = merged[-1]
-            winner = max(prev_entity, entity, key=priority)
-            merged[-1] = (prev_start, max(prev_end, end), winner)
-        else:
-            merged.append((start, end, entity))
-
-    text = document.text
-    parts: list[str] = []
-    position = 0
-    for start, end, entity in merged:
-        parts.append(text[position:start])
-        parts.append(BLACKOUT_TEXT if mode is AnonymizationMode.BLACKOUT else entity.replacement)
-        position = end
-    parts.append(text[position:])
-    return "".join(parts)

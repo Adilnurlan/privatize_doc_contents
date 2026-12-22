@@ -131,7 +131,7 @@ def test_overlapping_spans_are_replaced_as_union(deterministic: Analyzer) -> Non
 
 def test_stale_analysis_is_refused(deterministic: Analyzer) -> None:
     _, analysis = analyze(deterministic)
-    with pytest.raises(ValueError, match="different document"):
+    with pytest.raises(ValueError, match="different file"):
         anonymize(build_text_document(TEXT + " "), analysis)
 
 

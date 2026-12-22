@@ -4,18 +4,31 @@ Parsers turn every supported format into a :class:`DocumentIR`: an ordered list 
 blocks plus where each block came from. Detection and anonymization work on blocks only,
 so they never depend on a specific file format.
 
+Formats rebuilt from one text stream (plain text, CSV) also keep that stream in
+``DocumentIR.text``, and each block records its ``offset`` in it. Structured formats
+(DOCX, XLSX, PDF) have no single text: ``text`` is ``None`` and blocks say where they
+come from through :class:`BlockOrigin` instead.
+
 Offsets are Python string indices (Unicode code points), end-exclusive.
 """
 
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Literal, Self
+from typing import Self
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
-__all__ = ["BlockKind", "DocumentFormat", "DocumentIR", "Language", "SourceLocation", "TextBlock"]
+__all__ = [
+    "BlockKind",
+    "BlockOrigin",
+    "DocumentFormat",
+    "DocumentIR",
+    "Language",
+    "SourceLocation",
+    "TextBlock",
+]
 
 
 class Language(StrEnum):
@@ -27,21 +40,52 @@ class Language(StrEnum):
 
 class DocumentFormat(StrEnum):
     TEXT = "text"
-    # Phase 2: PDF, DOCX, XLSX, CSV
+    CSV = "csv"
+    DOCX = "docx"
+    XLSX = "xlsx"
+    PDF = "pdf"
 
 
 class BlockKind(StrEnum):
+    """What a block is. Formats add the kinds they need as they are implemented."""
+
     PARAGRAPH = "paragraph"
 
 
+class BlockOrigin(BaseModel):
+    """Where a block is in the source file. Only the fields that apply are set."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    page: int | None = Field(default=None, ge=1)
+    # Package part, e.g. "word/header2.xml" (DOCX, XLSX).
+    part: str | None = None
+    sheet: str | None = Field(default=None, repr=False)  # sheet names can be sensitive
+    cell: str | None = None  # "B4"
+    row: int | None = Field(default=None, ge=1)
+    column: int | None = Field(default=None, ge=1)
+    # Metadata field name, e.g. "core:title".
+    field: str | None = None
+
+
 class SourceLocation(BaseModel):
-    """Where a piece of text is in the source document. Extended per format in Phase 2."""
+    """Where a piece of text is: the block's origin plus a line and column.
+
+    ``line`` and ``column`` are 1-based. They count from the start of the file for
+    formats with a text stream, from the start of the block otherwise.
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     block_id: str
     line: int | None = Field(default=None, ge=1)
     column: int | None = Field(default=None, ge=1)
+    page: int | None = Field(default=None, ge=1)
+    part: str | None = None
+    sheet: str | None = Field(default=None, repr=False)
+    cell: str | None = None
+    row: int | None = Field(default=None, ge=1)
+    field: str | None = None
 
 
 class TextBlock(BaseModel):
@@ -50,9 +94,9 @@ class TextBlock(BaseModel):
     id: str
     kind: BlockKind = BlockKind.PARAGRAPH
     text: str = Field(repr=False)
-    # Absolute position of the block in the source text (plain-text formats only).
-    offset: int = Field(ge=0)
-    start_line: int = Field(ge=1)
+    # Position of the block in ``DocumentIR.text``; ``None`` when there is no text stream.
+    offset: int | None = Field(default=None, ge=0)
+    origin: BlockOrigin = BlockOrigin()
     language: Language | None = None
 
 
@@ -60,12 +104,14 @@ class DocumentIR(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     id: UUID = Field(default_factory=uuid4)
-    format: Literal[DocumentFormat.TEXT] = DocumentFormat.TEXT
+    format: DocumentFormat = DocumentFormat.TEXT
     # File name only, never the full path: paths can themselves be sensitive.
     source_name: str | None = None
-    content_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
-    text: str = Field(repr=False)
+    # SHA-256 of the source as read (file bytes); binds an analysis to one exact file.
+    source_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    text: str | None = Field(default=None, repr=False)
     blocks: tuple[TextBlock, ...]
+    _block_index: dict[str, int] | None = PrivateAttr(default=None)
 
     @model_validator(mode="after")
     def _blocks_match_text(self) -> Self:
@@ -75,6 +121,12 @@ class DocumentIR(BaseModel):
             if block.id in ids:
                 raise ValueError("duplicate block id")
             ids.add(block.id)
+            if self.text is None:
+                if block.offset is not None:
+                    raise ValueError(f"block {block.id} has an offset but there is no text")
+                continue
+            if block.offset is None:
+                raise ValueError(f"block {block.id} has no offset in the document text")
             end = block.offset + len(block.text)
             if block.offset < previous_end or self.text[block.offset : end] != block.text:
                 raise ValueError(f"block {block.id} does not match the document text")
@@ -82,18 +134,36 @@ class DocumentIR(BaseModel):
         return self
 
     def block(self, block_id: str) -> TextBlock:
-        for block in self.blocks:
-            if block.id == block_id:
-                return block
-        raise KeyError(block_id)
+        index = self._index().get(block_id)
+        if index is None:
+            raise KeyError(block_id)
+        return self.blocks[index]
+
+    def _index(self) -> dict[str, int]:
+        if self._block_index is None:
+            self._block_index = {block.id: i for i, block in enumerate(self.blocks)}
+        return self._block_index
 
     def location(self, block_id: str, start: int) -> SourceLocation:
-        """1-based line and column of a block-relative offset."""
+        """Location of a block-relative offset: origin fields plus 1-based line/column."""
         block = self.block(block_id)
-        absolute = block.offset + start
-        line_start = max(self.text.rfind("\n", 0, absolute), self.text.rfind("\r", 0, absolute))
-        line = _count_lines(self.text[:absolute]) + 1
-        return SourceLocation(block_id=block_id, line=line, column=absolute - line_start)
+        if self.text is not None and block.offset is not None:
+            text, absolute = self.text, block.offset + start
+        else:
+            text, absolute = block.text, start
+        line_start = max(text.rfind("\n", 0, absolute), text.rfind("\r", 0, absolute))
+        origin = block.origin
+        return SourceLocation(
+            block_id=block_id,
+            line=_count_lines(text[:absolute]) + 1,
+            column=absolute - line_start,
+            page=origin.page,
+            part=origin.part,
+            sheet=origin.sheet,
+            cell=origin.cell,
+            row=origin.row,
+            field=origin.field,
+        )
 
 
 def _count_lines(text: str) -> int:

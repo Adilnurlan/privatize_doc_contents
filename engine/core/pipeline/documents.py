@@ -1,0 +1,74 @@
+"""Document pipeline: source -> IR -> (analysis, review) -> export -> verification.
+
+The same steps for every format; only the parser and exporter differ.
+
+Export verification reads the *output* back with the format's parser and checks every
+surface it returns. If the output cannot even be read back, verification fails. The
+caller writes the output only when verification passed.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+
+from engine.core.anonymization.anonymizer import (
+    build_report,
+    plan_replacements,
+    verify_surfaces,
+)
+from engine.core.anonymization.models import (
+    AnonymizationMode,
+    AnonymizationReport,
+    PendingPolicy,
+    VerificationReport,
+)
+from engine.core.detection.models import AnalysisResult, ProcessingWarning
+from engine.core.document_ir.models import DocumentIR
+from engine.formats import FormatHandler, detect_format, handler_for
+from engine.parsers.base import DocumentError, SourceFile
+from engine.recognizers.base import DeterministicRecognizer
+from engine.safe_logging import sensitive_values
+
+__all__ = ["ExportOutcome", "LoadedDocument", "export_document", "load_document"]
+
+
+@dataclass(frozen=True)
+class LoadedDocument:
+    source: SourceFile
+    handler: FormatHandler
+    document: DocumentIR
+    warnings: list[ProcessingWarning] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class ExportOutcome:
+    data: bytes = field(repr=False)
+    report: AnonymizationReport
+
+
+def load_document(source: SourceFile) -> LoadedDocument:
+    handler = handler_for(detect_format(source))
+    parsed = handler.parser.parse(source)
+    return LoadedDocument(source, handler, parsed.document, parsed.warnings)
+
+
+def export_document(
+    loaded: LoadedDocument,
+    analysis: AnalysisResult,
+    mode: AnonymizationMode = AnonymizationMode.PLACEHOLDER,
+    pending: PendingPolicy = PendingPolicy.REDACT,
+    scanners: Sequence[DeterministicRecognizer] | None = None,
+) -> ExportOutcome:
+    plan = plan_replacements(loaded.document, analysis, mode, pending)
+    with sensitive_values(e.original_text for e in (*plan.replaced, *plan.rejected)):
+        exported = loaded.handler.exporter.export(loaded.source, loaded.document, plan)
+        output = SourceFile(loaded.source.name, exported.data)
+        try:
+            surfaces = loaded.handler.parser.surfaces(output)
+        except DocumentError:
+            verification = VerificationReport(passed=False, readable=False)
+        else:
+            verification = verify_surfaces(surfaces, plan, analysis.entity_types, scanners)
+    report = build_report(plan, verification, [*analysis.warnings, *exported.warnings])
+    return ExportOutcome(exported.data, report)

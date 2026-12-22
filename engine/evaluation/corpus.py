@@ -129,7 +129,7 @@ def evaluate(analyzer: Analyzer, samples: Sequence[Sample]) -> BenchmarkResult:
         analysis = analyzer.analyze(document)
         predicted: set[Span] = set()
         for entity in analysis.entities:
-            offset = document.block(entity.block_id).offset
+            offset = document.block(entity.block_id).offset or 0  # text: always set
             predicted.add((offset + entity.start, offset + entity.end, entity.entity_type))
 
         types = {t for _, _, t in predicted} | {t for _, _, t in sample.gold}

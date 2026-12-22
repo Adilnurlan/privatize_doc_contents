@@ -161,7 +161,8 @@ class Analyzer:
 
         return AnalysisResult(
             document_id=document.id,
-            content_sha256=document.content_sha256,
+            format=document.format,
+            source_sha256=document.source_sha256,
             engine_version=__version__,
             nlp_models=dict(self.models),
             entity_types=entity_types,

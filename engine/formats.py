@@ -1,0 +1,125 @@
+"""Supported formats, and which one a file is.
+
+The format is decided by the file's content, not its name. A name that contradicts the
+content (a ZIP archive called ``.pdf``) is refused rather than guessed around. Formats
+that are planned but not implemented yet are recognized and refused with a clear error.
+"""
+
+from __future__ import annotations
+
+import io
+import zipfile
+from dataclasses import dataclass
+
+from engine.core.document_ir.models import DocumentFormat
+from engine.exporters.base import Exporter
+from engine.exporters.text import TextExporter
+from engine.parsers.base import Parser, SourceFile, UnsupportedFormatError
+from engine.parsers.text import TextParser
+
+__all__ = ["FormatHandler", "detect_format", "handler_for", "supported_formats"]
+
+# The header may appear anywhere in the first 1024 bytes (PDF 2.0, 7.5.2).
+_PDF_HEADER = b"%PDF-"
+_ZIP_HEADER = b"PK\x03\x04"
+# OLE compound file: legacy .doc/.xls, and password-protected (encrypted) .docx/.xlsx.
+_CFB_HEADER = bytes.fromhex("d0cf11e0a1b11ae1")
+_CONTENT_TYPES = "[Content_Types].xml"
+_MAX_CONTENT_TYPES_BYTES = 2**20
+_WORD_MAIN = (".document.main+xml", ".document.macroEnabled.main+xml", ".template.main+xml")
+_EXCEL_MAIN = (".sheet.main+xml", ".sheet.macroEnabled.main+xml", ".template.main+xml")
+
+_BY_SUFFIX = {
+    ".pdf": DocumentFormat.PDF,
+    ".docx": DocumentFormat.DOCX,
+    ".docm": DocumentFormat.DOCX,
+    ".dotx": DocumentFormat.DOCX,
+    ".xlsx": DocumentFormat.XLSX,
+    ".xlsm": DocumentFormat.XLSX,
+    ".xltx": DocumentFormat.XLSX,
+    ".csv": DocumentFormat.CSV,
+    ".tsv": DocumentFormat.CSV,
+}
+_TEXT_FORMATS = {DocumentFormat.TEXT, DocumentFormat.CSV}
+
+
+@dataclass(frozen=True)
+class FormatHandler:
+    format: DocumentFormat
+    parser: Parser
+    exporter: Exporter
+    # Suffix for the output when the input has none.
+    default_suffix: str
+
+
+_HANDLERS: dict[DocumentFormat, FormatHandler] = {
+    DocumentFormat.TEXT: FormatHandler(DocumentFormat.TEXT, TextParser(), TextExporter(), ".txt"),
+}
+
+
+def supported_formats() -> list[DocumentFormat]:
+    return list(_HANDLERS)
+
+
+def detect_format(source: SourceFile) -> DocumentFormat:
+    detected = _sniff(source.data)
+    named = _BY_SUFFIX.get(source.suffix)
+    if detected in _TEXT_FORMATS:
+        if named is not None and named not in _TEXT_FORMATS:
+            raise UnsupportedFormatError(
+                f"the file is named {source.suffix} but its content is not a "
+                f"{named.value.upper()} file"
+            )
+        return named or DocumentFormat.TEXT
+    if named is not None and named is not detected:
+        raise UnsupportedFormatError(
+            f"the file is named {source.suffix} but its content is a {detected.value.upper()} file"
+        )
+    return detected
+
+
+def handler_for(document_format: DocumentFormat) -> FormatHandler:
+    handler = _HANDLERS.get(document_format)
+    if handler is None:
+        raise UnsupportedFormatError(
+            f"{document_format.value.upper()} files are not supported yet "
+            f"(supported: {', '.join(f.value for f in _HANDLERS)})"
+        )
+    return handler
+
+
+def _sniff(data: bytes) -> DocumentFormat:
+    if _PDF_HEADER in data[:1024]:
+        return DocumentFormat.PDF
+    if data.startswith(_CFB_HEADER):
+        raise UnsupportedFormatError(
+            "legacy Office file (.doc/.xls) or password-protected document: not supported. "
+            "Save it as .docx/.xlsx without a password."
+        )
+    if data.startswith(_ZIP_HEADER):
+        return _sniff_ooxml(data)
+    return DocumentFormat.TEXT  # decoding decides whether it really is text
+
+
+def _sniff_ooxml(data: bytes) -> DocumentFormat:
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            info = archive.getinfo(_CONTENT_TYPES)
+            if info.file_size > _MAX_CONTENT_TYPES_BYTES:
+                raise UnsupportedFormatError("ZIP archive with an oversized content-type list")
+            content_types = archive.read(info).decode("utf-8", errors="replace")
+    except (KeyError, zipfile.BadZipFile) as error:
+        raise UnsupportedFormatError("ZIP archive that is not a DOCX or XLSX file") from error
+    # The main part's content type names the application; any other part may not.
+    if any(
+        f"wordprocessingml{t}" in content_types or f"ms-word{t}" in content_types
+        for t in _WORD_MAIN
+    ):
+        return DocumentFormat.DOCX
+    if any(
+        f"spreadsheetml{t}" in content_types or f"ms-excel{t}" in content_types for t in _EXCEL_MAIN
+    ):
+        return DocumentFormat.XLSX
+    raise UnsupportedFormatError(
+        "Office file of an unsupported type (supported: DOCX, XLSX; PPTX and ODT are not)"
+    )

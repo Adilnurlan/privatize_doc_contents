@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from engine.core.detection.entity_types import BUILTIN_ENTITY_TYPES, EntityType
-from engine.core.document_ir.models import DocumentIR, Language, SourceLocation
+from engine.core.document_ir.models import DocumentFormat, DocumentIR, Language, SourceLocation
 
 __all__ = [
     "AnalysisResult",
@@ -84,9 +84,11 @@ class AnalysisResult(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    schema_version: Literal[1] = 1
+    # v2 (Phase 2): bound to the source file bytes and its format.
+    schema_version: Literal[2] = 2
     document_id: UUID
-    content_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    format: DocumentFormat = DocumentFormat.TEXT
+    source_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     engine_version: str
     nlp_models: dict[str, str] = Field(default_factory=dict)
     # Entity types the analysis looked for; export verification re-scans for these.
@@ -96,8 +98,12 @@ class AnalysisResult(BaseModel):
 
     def check_against(self, document: DocumentIR) -> None:
         """Raise if this analysis does not belong to ``document`` or spans are stale."""
-        if document.content_sha256 != self.content_sha256:
-            raise ValueError("analysis was produced for a different document content")
+        if document.format is not self.format:
+            raise ValueError(
+                f"analysis is for a {self.format.value} file, not {document.format.value}"
+            )
+        if document.source_sha256 != self.source_sha256:
+            raise ValueError("analysis was produced for a different file (content changed)")
         for entity in self.entities:
             block = document.block(entity.block_id)
             if block.text[entity.start : entity.end] != entity.original_text:

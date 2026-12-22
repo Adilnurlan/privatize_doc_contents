@@ -42,6 +42,9 @@ privacy-engine anonymize contract.txt -a contract.txt.analysis.json  # -> contra
 privacy-engine process contract.txt                 # analyze + anonymize, no review
 ```
 
+* Formats: plain text now; CSV, DOCX, XLSX and PDF are being added (Phase 2). The
+  format is detected from the file's content; `privacy-engine doctor` lists what is
+  supported. Analysis files from Phase 1 are refused: run `analyze` again.
 * Detections nobody reviewed are replaced by default (`--pending redact`);
   `--pending fail` refuses to anonymize until everything is reviewed.
 * `--mode placeholder` (default): `[PERSON_001]`, the same value always gets the

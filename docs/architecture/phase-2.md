@@ -1,0 +1,149 @@
+# Phase 2: document processing (plan)
+
+Status: approved 2026-12-22, in progress. Sections move from "plan" to "as built" as each
+step lands.
+
+Goal: `privacy-engine process contract.docx` writes an anonymized DOCX, PDF, XLSX or CSV,
+independently verified after export. If verification fails, nothing is written (as for
+text in Phase 1). Detection, review and placeholders are unchanged from Phase 1.
+
+## Core changes
+
+* **IR v2.** `DocumentFormat` gains `csv`, `docx`, `xlsx`, `pdf`; `BlockKind` gains a
+  kind per place text lives in a format. Each block carries its origin (page, package
+  part, sheet, cell, metadata field). `DocumentIR.text` is kept only for formats that are
+  rebuilt from one text stream (TXT, CSV).
+* **Analysis bound to the source bytes.** `source_sha256` is the SHA-256 of the file as
+  read, and the analysis records the format (`schema_version: 2`; v1 files are refused).
+* **Per-format parser, exporter and verification surfaces.**
+  * `Parser`: bytes -> IR. Parsing is deterministic, so the exporter can parse the
+    original again and get the same block ids. Each entity is checked against the
+    re-parsed block text before anything is replaced.
+  * `Exporter`: original bytes + IR + replacement plan -> new bytes.
+  * `Parser.surfaces`: every piece of text a reader could get out of a file. Used to
+    verify the export.
+* The original is read into memory once; no temporary copies. Output is written
+  atomically.
+
+## As built
+
+### Step 1: core
+
+| Module | Responsibility |
+|---|---|
+| `engine/core/document_ir/models.py` | IR v2: `BlockOrigin`, optional text stream |
+| `engine/parsers/base.py` | `SourceFile`, `Parser` (parse, surfaces), document errors |
+| `engine/parsers/text.py` | plain text |
+| `engine/exporters/base.py`, `text.py` | `Exporter`, plain text |
+| `engine/formats.py` | format detection by content, handlers of implemented formats |
+| `engine/core/anonymization/anonymizer.py` | `plan_replacements`, `apply_to_text`, `verify_surfaces` |
+| `engine/core/pipeline/documents.py` | `load_document`, `export_document` |
+| `engine/core/pipeline/files.py` | source reading (200 MiB limit), atomic writes |
+
+* The analysis is `schema_version: 2`: `format` and `source_sha256` (hash of the file
+  bytes). For a cp1251 file the hash is of the cp1251 bytes, so the analysis still
+  matches after the file is read again.
+* Detection recognizes PDF, DOCX, XLSX and CSV and refuses them as "not supported yet"
+  until their step lands. Legacy `.doc`/`.xls` and password-protected Office files
+  (OLE compound files), PPTX/ODT, and files whose name contradicts their content are
+  refused.
+* If the output cannot be read back by the format's parser, verification fails
+  (`readable: false`) and nothing is written.
+
+## Steps
+
+1. Core: IR v2, interfaces, format registry, format detection by content (not by
+   extension), TXT on the new interfaces, CLI dispatch by format.
+2. CSV: own scanner that keeps raw offsets, so the output is byte-identical outside the
+   replaced spans. Encoding UTF-8 (BOM) -> UTF-16 (BOM) -> cp1251 with a warning.
+   Delimiter `,` `;` or tab.
+3. DOCX: all story parts. Replacement inside runs, keeping formatting when a value spans
+   several runs. Metadata clean-up. Safe ZIP and XML reading.
+4. XLSX: all sheets including hidden ones. Shared and inline strings, rich text,
+   string literals in formulas, cached formula values, comments, hyperlinks, metadata.
+   Written by patching XML parts in place (see decisions).
+5. PDF: text with character boxes, real removal with `apply_redactions`, metadata and
+   XMP, annotations, form fields, outline, links, embedded files. Saved without
+   incremental updates.
+6. Document corpus and benchmark: synthetic PDF/DOCX/XLSX/CSV generated from the text
+   corpus, including traps (a name split across runs, deleted tracked text, a hidden
+   sheet, a chart cache, a PDF with an invisible text layer). Redaction completeness and
+   formatting preservation metrics.
+7. Report and docs: per-document report (found, not inspected, warnings); ADRs.
+
+### Where text hides
+
+* **DOCX**: body and nested tables; all headers and footers (first, even, per section);
+  footnotes and endnotes; comments and their authors; text boxes, twice (the VML
+  fallback keeps a copy); fields (`HYPERLINK "mailto:..."`); content controls; hidden
+  text (`w:vanish`); image alt text; relationship targets (`mailto:`); tracked insertions
+  and deletions (`w:delText` is still in the file), revision authors, `people.xml`;
+  `core.xml`, `app.xml`, `custom.xml`.
+* **XLSX**: cell values; string literals in formulas; cached formula values (`=A1` keeps
+  a copy of A1); comments and threaded comments and their authors; hyperlink targets;
+  print headers and footers; defined names; data validation lists; chart and pivot
+  caches (copies of cell data); metadata.
+* **PDF**: page text including invisible text (OCR layers); annotations; form field
+  values; outline; link URIs; metadata and XMP; embedded file names; JavaScript; old
+  content in incremental updates.
+
+### Export verification
+
+1. **Re-parse.** The exported file is parsed again and the Phase 1 checks run on it: no
+   replaced value remains, and a fresh deterministic scan finds no unreviewed identifier.
+2. **Whole package.** DOCX/XLSX: every XML part, all text nodes and attribute values,
+   including parts the parser does not understand. PDF: page text, annotations,
+   metadata, outline, and no incremental updates. An unknown copy of a value fails the
+   export.
+3. **Preservation.** DOCX/XLSX: untouched parts are byte-identical. PDF: text outside the
+   replaced spans is unchanged; page count and sizes are the same. CSV and TXT:
+   byte-identical outside the replaced spans.
+
+### Parsing untrusted files
+
+ZIP limits (entry count, uncompressed size, compression ratio); XML without DTDs or
+external entities and without network; password-protected files refused; size and page
+limits.
+
+## Decisions
+
+1. **PyMuPDF (AGPL-3.0 or commercial licence from Artifex)** for PDF. Alternatives are
+   much weaker at real text removal. The licence must be settled before the product is
+   distributed.
+2. **XLSX is written by patching XML parts in place**, not saved by openpyxl. openpyxl
+   drops what it does not understand (shapes, some Excel extensions), which would break
+   "do not destroy workbook structure". openpyxl still reads the workbook structure and
+   checks that the output opens. This departs from the literal stack in CLAUDE.md; an
+   ADR records it.
+3. **Tracked changes are kept**; both inserted and deleted text are anonymized.
+   `--accept-changes` accepts all changes instead.
+4. **Metadata**: identity fields (author, last modified by, company, manager, revision
+   and comment authors) are removed by default; authors become "Author". Text fields
+   (title, subject, keywords, description) go through detection and review.
+5. **Embedded content**: images are reported as not inspected (OCR is Phase 4).
+   Embedded documents (OLE), macros and macro-enabled files are refused unless
+   `--allow-unsupported`, which lists them in the report as not inspected.
+6. **Scanned PDFs**: pages without a text layer are detected, and the export is refused
+   with an explanation. OCR is Phase 4.
+7. **Column-header hints** for CSV/XLSX: a column titled "ФИО", "Name", "Аты-жөні",
+   "ИИН", "Email", "Телефон" and similar makes its values candidates of that type, for
+   review. A small fixed list in Phase 2.
+
+## Risks
+
+* Names in table cells have no context; NER recall is weak there (hence decision 7).
+* Large workbooks: NER per cell is slow. Identical values are analyzed once; empty and
+  numeric cells are skipped.
+* PDF: hyphenation across lines and odd text order can hide names from NER. Measured on
+  the corpus, not promised.
+* PDF fonts without ToUnicode extract as garbage; detected (many U+FFFD) and warned.
+* `apply_redactions` can catch neighbouring characters on tight lines; visible in the
+  preservation metric and warned.
+* A placeholder may not fit the space of a short name in a PDF: the font shrinks to a
+  minimum, then a warning.
+
+## Not in Phase 2
+
+OCR (Phase 4); PPTX and ODT; renaming XLSX sheets (a sheet name with a person's name
+refuses the export, because every reference in formulas would have to be rewritten);
+placeholder mapping storage (Phase 5); the desktop application (Phase 3).
