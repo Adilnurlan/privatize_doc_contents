@@ -15,11 +15,13 @@ from engine.core.document_ir.models import DocumentFormat
 from engine.exporters.base import Exporter
 from engine.exporters.delimited import CsvExporter
 from engine.exporters.docx import DocxExporter
+from engine.exporters.pdf import PdfExporter
 from engine.exporters.text import TextExporter
 from engine.exporters.xlsx import XlsxExporter
 from engine.parsers.base import Parser, SourceFile, UnsupportedFormatError
 from engine.parsers.delimited import CsvParser
 from engine.parsers.docx import DocxParser
+from engine.parsers.pdf import PdfParser
 from engine.parsers.text import TextParser
 from engine.parsers.xlsx import XlsxParser
 
@@ -63,6 +65,7 @@ _HANDLERS: dict[DocumentFormat, FormatHandler] = {
     DocumentFormat.CSV: FormatHandler(DocumentFormat.CSV, CsvParser(), CsvExporter(), ".csv"),
     DocumentFormat.DOCX: FormatHandler(DocumentFormat.DOCX, DocxParser(), DocxExporter(), ".docx"),
     DocumentFormat.XLSX: FormatHandler(DocumentFormat.XLSX, XlsxParser(), XlsxExporter(), ".xlsx"),
+    DocumentFormat.PDF: FormatHandler(DocumentFormat.PDF, PdfParser(), PdfExporter(), ".pdf"),
 }
 
 

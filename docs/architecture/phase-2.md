@@ -171,6 +171,65 @@ text in Phase 1). Detection, review and placeholders are unchanged from Phase 1.
   embedded XLSX inside DOCX (charts) still needs `--allow-unsupported`. Tested on
   workbooks written by openpyxl (plus raw XML) and Numbers, not yet by Excel itself.
 
+### Step 5: PDF
+
+| Module | Responsibility |
+|---|---|
+| `engine/parsers/pdf.py` | character boxes, blocks from pages and every other place, warnings |
+| `engine/exporters/pdf.py` | redaction, placeholders and bars, identity removal, position check |
+
+* **PyMuPDF `>=1.26,<2`** (1.28.2 installed). PyMuPDF 2.3 (MuPDF 1.28.7) has a
+  redaction bug: the gap left for a removed run omits the width of its first glyph, so
+  the rest of the line shifts left (0.58 em in our fixture). PyMuPDF 2.x also pulls in
+  unrelated packages (layout model, ONNX, networkx). Licence: decision 1.
+* **Page text** comes from the page's content stream only (`fz_run_page_contents`):
+  form-field and annotation appearances are read from their own objects instead, so
+  they are not counted twice. Read on the unrotated page; every coordinate (character
+  boxes, redaction areas, placeholders) is in unrotated page space. One block per text
+  block of the layout analysis. Invisible text (OCR layers, render mode 3) is read too.
+* Also blocks: annotation contents and subjects, form-field values and tooltips, link
+  URIs, outline titles, alternate text of tagged PDFs (`/Alt`, `/ActualText`, `/E`),
+  title, subject, keywords, creator and producer. Authors (document, annotations) are
+  author blocks.
+* **Real removal**: one redaction area per word (spaces kept: removing a space also
+  removes its word spacing and shifts the line), inset 15% along the line and 25%
+  across it so neighbours on tight lines stay. All areas of a page go into one
+  redaction annotation as quads (PyMuPDF names each new annotation by scanning the
+  others, which made dense pages quadratic: 200 pages went from 189 s to 96 s). MuPDF
+  removes text and image pixels by quads, not the annotation's rectangle; a test keeps
+  text and an image lying between two areas. Line art is kept. Redaction marks the
+  source left unapplied are applied too (the parser warns about them).
+* **Placeholders** are drawn after removal on the original baseline in Helvetica, at
+  the original size or smaller to fit 95% of the removed width (warning below 4 pt);
+  invisible text gets an invisible placeholder, so an OCR layer stays invisible.
+  Non-Latin placeholders cannot be drawn in Helvetica and are reported. **Blackout**
+  draws one solid bar per line (gaps between words closed), none for invisible text.
+* **Kept text does not move**: after export every kept character is looked up again
+  at its original position (1 pt tolerance); a page where one is missing or moved gets
+  `pdf_layout_changed`. Added after the PyMuPDF 2.x bug above.
+* **Saved** with `garbage=4`, without incremental updates: old revisions (an earlier
+  title in our fixture) are gone; surfaces refuse more than one `%%EOF`.
+* **Identity**: author emptied, annotation authors -> "Author", XMP and page
+  thumbnails removed.
+* Warnings: images not inspected, invisible text, annotations, unapplied redaction
+  marks, layers (all are shown while reading, their state restored on export).
+  Blocking: scanned pages (no text layer), unreadable text, embedded files,
+  JavaScript. **Unreadable text is blocking, not only warned as planned**: Cyrillic in
+  a font without a character map extracts as a repeated letter ("ЇЇЇ"), not as U+FFFD,
+  so a page where one letter is over 30% of 20+ letters, or U+FFFD over 10% of the
+  characters, refuses the export. Nothing can be detected in such text.
+* **Word boundaries** now treat `_` as a separator in all formats: a name in
+  `Иванов_договор.docx` (a PDF creator field) was missed.
+* Measured: 200 pages, 24,000 replacements, real models: 96 s and 0.95 GB peak (M1
+  Pro); verification passed, nothing left. The time is now spread over detection,
+  export (placeholder drawing most of it) and reading the file, which happens three
+  times (parse, export, verification).
+* **Not yet:** `/ActualText` inside content streams; annotation appearance streams
+  other than form fields are not rewritten, so a replaced value in one fails
+  verification (fails closed); hyphenated names across lines; widget values in
+  blackout mode show as dots (Helvetica has no `█`). Tested on PDFs written by
+  PyMuPDF, not yet by Word, Numbers or a scanner.
+
 ## Steps
 
 1. Core: IR v2, interfaces, format registry, format detection by content (not by
@@ -257,7 +316,8 @@ limits.
   numeric cells are skipped.
 * PDF: hyphenation across lines and odd text order can hide names from NER. Measured on
   the corpus, not promised.
-* PDF fonts without ToUnicode extract as garbage; detected (many U+FFFD) and warned.
+* PDF fonts without ToUnicode extract as garbage; detected (many U+FFFD, or one letter
+  repeated) and the export is refused.
 * `apply_redactions` can catch neighbouring characters on tight lines; visible in the
   preservation metric and warned.
 * A placeholder may not fit the space of a short name in a PDF: the font shrinks to a

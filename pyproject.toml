@@ -26,6 +26,7 @@ dependencies = [
     "lxml>=5",
     "openpyxl>=3.1",
     "defusedxml>=0.7",
+    "pymupdf>=1.26,<2",
 ]
 
 [project.scripts]
@@ -72,6 +73,10 @@ addopts = "--disable-socket --allow-unix-socket -ra --strict-markers"
 markers = [
     "models: needs locally installed NLP models (spaCy / XLM-R ONNX)",
 ]
+filterwarnings = [
+    # PyMuPDF's SWIG bindings, on import; nothing to act on.
+    "ignore:builtin type (SwigPyPacked|SwigPyObject|swigvarlink) has no __module__:DeprecationWarning",
+]
 
 [tool.ruff]
 line-length = 100
@@ -90,6 +95,8 @@ strict = true
 python_version = "3.12"
 packages = ["engine"]
 plugins = ["pydantic.mypy"]
+# PyMuPDF is only partly annotated; its calls are checked at the boundary instead.
+untyped_calls_exclude = ["pymupdf"]
 
 [[tool.mypy.overrides]]
 module = ["presidio_analyzer.*", "phonenumbers.*", "onnxruntime.*"]

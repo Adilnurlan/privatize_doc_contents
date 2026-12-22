@@ -5,9 +5,11 @@ quadratic: a 5,000-row table has 15,000 values. :class:`WordIndex` indexes the t
 words once; a value can only occur where its first word occurs as a whole word, so only
 those positions are checked.
 
-Semantics are exactly those of ``(?<!\\w)VALUE(?!\\w)``, case-sensitive or not: the
-first word of the value must be a complete word of the text (the value's own characters
-around it are either word boundaries or non-word characters that must match too).
+Semantics are exactly those of ``(?<![^\\W_])VALUE(?![^\\W_])``, case-sensitive or not:
+the first word of the value must be a complete word of the text (the value's own
+characters around it are either word boundaries or non-word characters that must match
+too). A word is letters and digits; unlike regex ``\\w``, an underscore separates words,
+as in file names ("Иванов_договор.docx") and identifiers.
 """
 
 from __future__ import annotations
@@ -17,10 +19,13 @@ from collections.abc import Iterator, Sequence
 
 import regex
 
-__all__ = ["BlockIndex", "WordIndex"]
+__all__ = ["NOT_AFTER_WORD", "NOT_BEFORE_WORD", "BlockIndex", "WordIndex"]
 
-_WORD = regex.compile(r"\w+")
-_WORD_CHAR = regex.compile(r"\w")
+_WORD = regex.compile(r"[^\W_]+")
+_WORD_CHAR = regex.compile(r"[^\W_]")
+# Lookarounds for "at a word boundary", for patterns built elsewhere.
+NOT_AFTER_WORD = r"(?<![^\W_])"
+NOT_BEFORE_WORD = r"(?![^\W_])"
 
 
 class WordIndex:
@@ -69,7 +74,7 @@ class WordIndex:
 
 def _regex_find(text: str, value: str, ignore_case: bool) -> Iterator[tuple[int, int]]:
     flags = regex.IGNORECASE if ignore_case else 0
-    pattern = regex.compile(rf"(?<!\w){regex.escape(value)}(?!\w)", flags)
+    pattern = regex.compile(rf"{NOT_AFTER_WORD}{regex.escape(value)}{NOT_BEFORE_WORD}", flags)
     for match in pattern.finditer(text):
         yield match.span()
 

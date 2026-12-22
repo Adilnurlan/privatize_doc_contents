@@ -42,12 +42,15 @@ privacy-engine anonymize contract.txt -a contract.txt.analysis.json  # -> contra
 privacy-engine process contract.txt                 # analyze + anonymize, no review
 ```
 
-* Formats: plain text, CSV/TSV, DOCX and XLSX now; PDF is being added (Phase 2). The
-  format is detected from the file's content; `privacy-engine doctor` lists what is
-  supported. Analysis files from Phase 1 are refused: run `analyze` again.
+* Formats: plain text, CSV/TSV, DOCX, XLSX and PDF. The format is detected from the
+  file's content; `privacy-engine doctor` lists what is supported.
+  Analysis files from Phase 1 are refused: run `analyze` again.
 * Documents with content that cannot be inspected (embedded objects, macros, an Excel
   shared-workbook change history) are refused on export unless `--allow-unsupported` is
   given; that content is kept as is.
+* PDF: text is really removed (redaction), not covered. Scanned pages and text that
+  cannot be read refuse the export (OCR is Phase 4). Check the pages named in a
+  `pdf_layout_changed` warning.
 * XLSX: a value found in a sheet name, defined name or table name refuses the export
   (formulas refer to those names): rename it in Excel, or reject that detection.
 * Detections nobody reviewed are replaced by default (`--pending redact`);

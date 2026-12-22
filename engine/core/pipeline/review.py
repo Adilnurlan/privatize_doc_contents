@@ -19,6 +19,7 @@ from engine.core.detection.models import (
     ReviewStatus,
 )
 from engine.core.document_ir.models import DocumentIR, Language
+from engine.core.text_search import NOT_AFTER_WORD, NOT_BEFORE_WORD
 
 __all__ = ["add_manual_entity", "set_status", "set_status_where"]
 
@@ -77,7 +78,7 @@ def add_manual_entity(
     if not value:
         raise ValueError("empty value")
     analysis.check_against(document)
-    pattern = regex.compile(rf"(?<!\w){regex.escape(value)}(?!\w)")
+    pattern = regex.compile(rf"{NOT_AFTER_WORD}{regex.escape(value)}{NOT_BEFORE_WORD}")
     added: list[DetectedEntity] = []
     for block in document.blocks:
         for match in pattern.finditer(block.text):

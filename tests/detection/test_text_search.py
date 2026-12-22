@@ -8,9 +8,10 @@ ALPHABET = st.sampled_from(list("аАbB +7-.@_ё\n"))
 
 
 def regex_spans(text: str, value: str, ignore_case: bool) -> set[tuple[int, int]]:
-    """The reference: every position where (?<!\\w)VALUE(?!\\w) matches."""
+    """The reference: every position where VALUE matches between non-word characters
+    (letters and digits; an underscore separates words)."""
     flags = regex.IGNORECASE if ignore_case else 0
-    pattern = regex.compile(rf"(?<!\w){regex.escape(value)}(?!\w)", flags)
+    pattern = regex.compile(rf"(?<![^\W_]){regex.escape(value)}(?![^\W_])", flags)
     return {m.span() for m in pattern.finditer(text, overlapped=True)}
 
 
