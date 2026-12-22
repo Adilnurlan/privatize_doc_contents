@@ -227,3 +227,50 @@ def test_docx_with_embedded_object_needs_explicit_permission(
     r = runner.invoke(app, ["process", str(path), "--allow-unsupported"])
     assert r.exit_code == 0, r.output
     assert (tmp_path / "contract.anonymized.docx").exists()
+
+
+def test_report_file(runner: CliRunner, doc: Path, tmp_path: Path) -> None:
+    out, report = tmp_path / "out.txt", tmp_path / "report.json"
+    r = runner.invoke(app, ["process", str(doc), "-o", str(out), "--report", str(report)])
+    assert r.exit_code == 0, r.output
+    assert "inspected:" in r.output
+    assert "human review: none" in r.output
+    text = report.read_text(encoding="utf-8")
+    data = json.loads(text)
+    assert data["verification"]["passed"] is True
+    assert data["human_review"] == "none"
+    assert data["output_size"] == out.stat().st_size
+    for value in ("Ким", "900101300126", "contract"):
+        assert value not in text
+    again = runner.invoke(app, ["process", str(doc), "-o", str(out), "--report", str(report)])
+    assert again.exit_code == EXIT_ERROR  # neither file is overwritten without --force
+
+
+def test_report_is_written_when_nothing_is_exported(
+    runner: CliRunner, doc: Path, tmp_path: Path
+) -> None:
+    from tests.documents.docx_builder import build_docx
+
+    doc.write_text("ИИН 900101300126, повтор 900101300126.", encoding="utf-8")
+    analysis = tmp_path / "a.json"
+    runner.invoke(app, ["analyze", str(doc), "-o", str(analysis)])
+    data = json.loads(analysis.read_text(encoding="utf-8"))
+    data["entities"] = data["entities"][:1]
+    analysis.write_text(json.dumps(data), encoding="utf-8")
+    report = tmp_path / "failed.json"
+    r = runner.invoke(app, ["anonymize", str(doc), "-a", str(analysis), "--report", str(report)])
+    assert r.exit_code == EXIT_VERIFICATION_FAILED
+    failed = json.loads(report.read_text(encoding="utf-8"))
+    assert failed["verification"]["passed"] is False
+    assert failed["output_sha256"] is None
+
+    path = tmp_path / "contract.docx"
+    path.write_bytes(build_docx(embedded_object=True))
+    report = tmp_path / "refused.json"
+    r = runner.invoke(app, ["process", str(path), "--report", str(report)])
+    assert r.exit_code == EXIT_ERROR
+    refused = json.loads(report.read_text(encoding="utf-8"))
+    assert refused["refused"]
+    assert refused["verification"] is None
+    kinds = {w["code"]: w["kind"] for w in refused["warnings"]}
+    assert kinds["embedded_content"] == "not_inspected"

@@ -1,0 +1,18 @@
+# Architecture decision records
+
+One file per decision that shapes the engine: what was decided, why, what it costs, and
+what was rejected. A decision is changed by a new record that supersedes the old one,
+not by editing it. Phase write-ups (`docs/architecture/`) describe what was built.
+
+| # | Decision | Status |
+|---|---|---|
+| [0001](0001-presidio-as-framework.md) | Presidio as a framework, with our own recognizers | Accepted |
+| [0002](0002-local-models-only.md) | Models are local, verified, and never downloaded at run time | Accepted |
+| [0003](0003-kazakh-ner-xlmr.md) | Kazakh names: XLM-RoBERTa fine-tuned on KazNERD, run with ONNX | Accepted |
+| [0004](0004-verify-before-writing.md) | Every output is verified before it is written | Accepted |
+| [0005](0005-parser-exporter-surfaces.md) | Per format: parser, exporter and verification surfaces around one IR | Accepted |
+| [0006](0006-ooxml-patched-in-place.md) | DOCX and XLSX are patched in place, not saved by python-docx or openpyxl | Accepted |
+| [0007](0007-pymupdf-redaction.md) | PDF: PyMuPDF with real redaction, pinned below 2 | Accepted (licence open) |
+| [0008](0008-uninspectable-content-blocks-export.md) | Content that cannot be inspected blocks the export | Accepted |
+| [0009](0009-identity-metadata.md) | Identity metadata is removed; author names are candidates | Accepted |
+| [0010](0010-reports-without-values.md) | Reports carry counts and warnings, never values | Accepted |

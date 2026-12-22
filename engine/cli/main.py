@@ -6,6 +6,9 @@
     privacy-engine anonymize input.txt --analysis input.txt.analysis.json [-o out.txt]
     privacy-engine process  input.txt [-o out.txt]          # analyze + anonymize, no review
 
+``anonymize`` and ``process`` print a report (inspected, found, not inspected, changed,
+verification); ``--report FILE`` also writes it as JSON, without any values.
+
 The format is detected from the file's content. Supported: see `privacy-engine doctor`.
 
 Network access is blocked for the whole process before anything else runs.
@@ -30,11 +33,11 @@ from engine.offline import block_network
 if TYPE_CHECKING:
     # Heavy imports stay lazy so that `--help` and `doctor` start instantly.
     from engine.config import EngineSettings
-    from engine.core.anonymization.models import AnonymizationReport
     from engine.core.detection.analyzer import Analyzer
     from engine.core.detection.models import AnalysisResult
     from engine.core.document_ir.models import SourceLocation
     from engine.core.pipeline.documents import LoadedDocument
+    from engine.core.pipeline.report import DocumentReport
 
 app = typer.Typer(
     add_completion=False,
@@ -158,17 +161,58 @@ def _print_summary(analysis: AnalysisResult) -> None:
         _err(f"WARNING [{warning.code}]: {warning.message}")
 
 
-def _print_report(report: AnonymizationReport) -> None:
+def _counts(counts: dict[str, int]) -> str:
+    return ", ".join(f"{k}={n}" for k, n in counts.items())
+
+
+_REVIEW_TEXT = {
+    "none": "none: every detection was replaced unreviewed",
+    "partial": "partial: undecided detections were replaced unreviewed",
+    "complete": "complete",
+}
+_SECTIONS = (
+    ("not_inspected", "NOT INSPECTED (check these yourself):"),
+    ("limited", "Detection limited:"),
+    ("attention", "Worth a look:"),
+    ("changed", "Changed by the export besides the replacements:"),
+)
+
+
+def _print_report(report: DocumentReport) -> None:
+    from engine.core.pipeline.report import WarningKind
+
+    inspected = report.inspected
+    where = [
+        f"{n} {name}"
+        for n, name in (
+            (inspected.pages, "page(s)"),
+            (inspected.sheets, "sheet(s)"),
+            (inspected.parts, "part(s)"),
+        )
+        if n
+    ]
     _err(
-        f"mode: {report.mode.value}, replaced: {sum(report.replaced_by_type.values())} "
-        f"({', '.join(f'{t}={n}' for t, n in sorted(report.replaced_by_type.items()))})"
+        f"inspected: {inspected.blocks} text block(s) ({_counts(inspected.blocks_by_kind)})"
+        + (f" in {', '.join(where)}" if where else "")
     )
-    _err(
-        f"approved: {report.approved}, pending redacted: {report.pending_redacted}, "
-        f"rejected (kept): {report.rejected}"
-    )
+    found = report.found
+    _err(f"found: {found.detections} ({_counts(found.by_type)})")
+    if found.by_place:
+        _err(f"  where: {_counts(found.by_place)}")
+    _err(f"human review: {_REVIEW_TEXT[report.human_review.value]}")
+    if report.refused is None:
+        _err(
+            f"mode: {report.mode.value}, replaced: {sum(report.replaced_by_type.values())} "
+            f"({_counts(report.replaced_by_type)})"
+        )
+        _err(
+            f"approved: {report.approved}, pending redacted: {report.pending_redacted}, "
+            f"rejected (kept): {report.rejected}"
+        )
     v = report.verification
-    if not v.readable:
+    if v is None:
+        _err("verification: not run (nothing was exported)")
+    elif not v.readable:
         _err("verification: FAILED (the output could not be read back)")
     elif v.passed:
         _err("verification: passed (no replaced value remains; no unreviewed identifiers)")
@@ -178,9 +222,14 @@ def _print_report(report: AnonymizationReport) -> None:
             _err(f"  replaced values still present: {v.residual_by_type}")
         if v.unreviewed_by_type:
             _err(f"  identifiers nobody reviewed: {v.unreviewed_by_type}")
-    for warning in report.warnings:
-        _err(f"WARNING [{warning.code}]: {warning.message}")
-    _err("Automatic detection is never complete: check the output before sharing it.")
+    for kind, title in _SECTIONS:
+        warnings = report.warnings_of(WarningKind(kind))
+        if warnings:
+            _err(title)
+            for warning in warnings:
+                flag = " (blocks export)" if warning.blocking else ""
+                _err(f"  WARNING [{warning.code}]{flag}: {warning.message}")
+    _err(report.statement)
 
 
 @app.command()
@@ -336,32 +385,56 @@ def _anonymize_and_write(
     pending: str,
     force: bool,
     allow_unsupported: bool = False,
+    report_path: Path | None = None,
 ) -> None:
     from engine.core.anonymization.models import (
         AnonymizationMode,
+        AnonymizationReport,
         PendingPolicy,
         PendingReviewError,
     )
     from engine.core.pipeline.documents import export_document
     from engine.core.pipeline.files import write_output
+    from engine.core.pipeline.report import build_document_report
     from engine.parsers.base import DocumentError
+
+    chosen_mode, policy = AnonymizationMode(mode), PendingPolicy(pending)
+
+    def report(
+        export: AnonymizationReport | None = None,
+        data: bytes | None = None,
+        refused: str | None = None,
+    ) -> None:
+        built = build_document_report(
+            loaded.document,
+            len(loaded.source.data),
+            analysis,
+            chosen_mode,
+            policy,
+            export=export,
+            output=data,
+            allow_unsupported=allow_unsupported,
+            refused=refused,
+            parse_warnings=loaded.warnings,
+        )
+        _print_report(built)
+        if report_path is not None:
+            _write_report(report_path, built, force)
 
     try:
         outcome = export_document(
-            loaded,
-            analysis,
-            AnonymizationMode(mode),
-            PendingPolicy(pending),
-            allow_unsupported=allow_unsupported,
+            loaded, analysis, chosen_mode, policy, allow_unsupported=allow_unsupported
         )
     except PendingReviewError as error:
         _err(f"error: {error}. Review them first, or use --pending redact.")
         raise typer.Exit(EXIT_PENDING) from None
     except DocumentError as error:
+        report(refused=str(error))
         _err(f"error: cannot export {loaded.source.name}: {error}")
         raise typer.Exit(EXIT_ERROR) from None
-    _print_report(outcome.report)
-    if not outcome.report.verification.passed:
+    passed = outcome.report.verification.passed
+    report(outcome.report, outcome.data if passed else None)
+    if not passed:
         _err("Output NOT written because verification failed.")
         raise typer.Exit(EXIT_VERIFICATION_FAILED)
     try:
@@ -372,6 +445,20 @@ def _anonymize_and_write(
     _err(f"anonymized {loaded.document.format.value} written to {output}")
 
 
+def _write_report(path: Path, report: DocumentReport, force: bool) -> None:
+    from engine.core.pipeline.files import write_report
+
+    try:
+        write_report(path, report, overwrite=force)
+    except FileExistsError:
+        _err(f"error: {path} exists (use --force)")
+        raise typer.Exit(EXIT_ERROR) from None
+    except OSError as error:
+        _err(f"error: cannot write the report: {error}")
+        raise typer.Exit(EXIT_ERROR) from None
+    _err(f"report written to {path}")
+
+
 def _default_output(input: Path, loaded: LoadedDocument) -> Path:
     suffix = input.suffix or loaded.handler.default_suffix
     return input.with_name(f"{input.stem}.anonymized{suffix}")
@@ -379,6 +466,14 @@ def _default_output(input: Path, loaded: LoadedDocument) -> Path:
 
 ModeOption = Annotated[str, typer.Option(help="placeholder | blackout")]
 PendingOption = Annotated[str, typer.Option(help="redact (default) | fail")]
+ReportOption = Annotated[
+    Path | None,
+    typer.Option(
+        "--report",
+        help="Also write a JSON report: what was inspected, found, not inspected, changed, "
+        "and verification. Counts and warnings only, no values.",
+    ),
+]
 AllowUnsupportedOption = Annotated[
     bool,
     typer.Option(
@@ -397,6 +492,7 @@ def anonymize(
     pending: PendingOption = "redact",
     force: Annotated[bool, typer.Option(help="Overwrite the output file")] = False,
     allow_unsupported: AllowUnsupportedOption = False,
+    report: ReportOption = None,
 ) -> None:
     """Replace reviewed detections and verify the result before writing it."""
     _check_choice(mode, ("placeholder", "blackout"), "--mode")
@@ -409,7 +505,7 @@ def anonymize(
         _err(f"error: {error}. Run analyze again.")
         raise typer.Exit(EXIT_ERROR) from None
     target = output or _default_output(input, loaded)
-    _anonymize_and_write(loaded, analysis, target, mode, pending, force, allow_unsupported)
+    _anonymize_and_write(loaded, analysis, target, mode, pending, force, allow_unsupported, report)
 
 
 @app.command()
@@ -422,6 +518,7 @@ def process(
     allow_degraded: Annotated[bool, typer.Option(help="Continue if a model is missing")] = False,
     force: Annotated[bool, typer.Option(help="Overwrite the output file")] = False,
     allow_unsupported: AllowUnsupportedOption = False,
+    report: ReportOption = None,
 ) -> None:
     """Analyze and anonymize in one step, WITHOUT human review: every detection is replaced."""
     _check_choice(mode, ("placeholder", "blackout"), "--mode")
@@ -430,7 +527,7 @@ def process(
     analysis.warnings[:0] = loaded.warnings
     _err("No human review in this mode: all detections are replaced, misses are possible.")
     target = output or _default_output(input, loaded)
-    _anonymize_and_write(loaded, analysis, target, mode, "redact", force, allow_unsupported)
+    _anonymize_and_write(loaded, analysis, target, mode, "redact", force, allow_unsupported, report)
 
 
 def _check_choice(value: str, choices: tuple[str, ...], name: str) -> None:

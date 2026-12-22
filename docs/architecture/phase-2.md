@@ -1,7 +1,8 @@
-# Phase 2: document processing (plan)
+# Phase 2: document processing
 
-Status: approved 2026-12-22, in progress. Sections move from "plan" to "as built" as each
-step lands.
+Status: approved 2026-12-22; all seven steps built. "As built" describes what landed;
+the decisions are also recorded as ADRs (`docs/adr`). What is left is listed under
+"Left after Phase 2".
 
 Goal: `privacy-engine process contract.docx` writes an anonymized DOCX, PDF, XLSX or CSV,
 independently verified after export. If verification fails, nothing is written (as for
@@ -292,6 +293,33 @@ text in Phase 1). Detection, review and placeholders are unchanged from Phase 1.
   as regression floors, text and structure kept, blackout verified; Kazakh names with
   the real model when it is installed.
 
+### Step 7: report and ADRs
+
+| Module | Responsibility |
+|---|---|
+| `engine/core/pipeline/report.py` | `DocumentReport`, warning kinds, `build_document_report` |
+| `engine/core/pipeline/files.py` | `write_report` (atomic, never overwritten without `--force`) |
+| `docs/adr/` | ten decision records, Phase 1 and 2 |
+
+* **Report** (ADR 0010): hashes and sizes of source and output; blocks inspected by
+  kind, with pages, sheets and parts counted; detections by type, method, status and
+  kind of place; replacements; human review (`none`, `partial`, `complete`); warnings
+  by kind; verification; the statement that automatic detection is never complete. No
+  values, file names or sheet names.
+* **Warning kinds**: *not inspected* (embedded content, images, JavaScript, scanned
+  pages, unreadable text, external links, printer settings, a shared-workbook log;
+  every blocking warning), *detection limited* (Kazakh NER missing, date cells, guessed
+  encoding, unterminated quote, placeholder-like text), *worth a look* (comments,
+  hidden text, sheets, rows, tracked changes, invisible text, layers, annotations,
+  unapplied redaction marks, pivot caches), *changed by the export* (identity and
+  thumbnails removed, numbers to text, formula literals, encoding, PDF layout and
+  placeholder size). Every code the engine emits has a kind (test).
+* **CLI**: `anonymize` and `process` print the report in these sections and write it
+  as JSON with `--report FILE`, also when nothing is exported (verification failed,
+  or the export refused); the output hash is set only when the output passed.
+* Tests: no gold value, file name or sheet name in the report of any corpus document;
+  review states; a refused export; the CLI cases.
+
 ## Steps
 
 1. Core: IR v2, interfaces, format registry, format detection by content (not by
@@ -351,12 +379,12 @@ limits.
 
 1. **PyMuPDF (AGPL-3.0 or commercial licence from Artifex)** for PDF. Alternatives are
    much weaker at real text removal. The licence must be settled before the product is
-   distributed.
+   distributed (ADR 0007).
 2. **XLSX is written by patching XML parts in place**, not saved by openpyxl. openpyxl
    drops what it does not understand (shapes, some Excel extensions), which would break
    "do not destroy workbook structure". openpyxl still reads the workbook structure and
-   checks that the output opens. This departs from the literal stack in CLAUDE.md; an
-   ADR records it.
+   checks that the output opens. This departs from the literal stack in CLAUDE.md; ADR
+   0006 records it (DOCX too).
 3. **Tracked changes are kept**; both inserted and deleted text are anonymized.
    `--accept-changes` accepts all changes instead.
 4. **Metadata**: identity fields (author, last modified by, company, manager, revision
@@ -384,6 +412,19 @@ limits.
   preservation metric and warned.
 * A placeholder may not fit the space of a short name in a PDF: the font shrinks to a
   minimum, then a warning.
+
+## Left after Phase 2
+
+* **Licence** of PyMuPDF (AGPL-3.0 or commercial) before distribution.
+* **Real files**: tested on documents written by python-docx, openpyxl, PyMuPDF and a
+  Numbers re-export; not yet on files saved by Word, Excel, scanners or PDF printers.
+  A held-out corpus written by someone else is needed before quoting quality numbers.
+* DOCX `--accept-changes` (decision 3); embedded XLSX inside DOCX (charts) still need
+  `--allow-unsupported`.
+* Dates of birth in XLSX date cells (they hold serial numbers).
+* PDF: `/ActualText` inside content streams; appearance streams of annotations other
+  than form fields (a replaced value there fails verification, closed); names hyphenated
+  across lines.
 
 ## Not in Phase 2
 

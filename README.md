@@ -60,6 +60,10 @@ privacy-engine process contract.txt                 # analyze + anonymize, no re
 * Before writing, the output is verified: no replaced value may remain, and a fresh
   scan must find no unreviewed identifiers. If verification fails, nothing is written
   (exit code 2).
+* `anonymize` and `process` print a report: what was inspected, found and replaced, what
+  could not be inspected, what the export changed besides the replacements, and
+  verification. `--report report.json` also writes it; it holds counts and warnings
+  only, no values or file names.
 * The analysis file contains the original values. Keep it private, delete it when done.
 * Anonymization is irreversible in Phase 1: no mapping back to the originals is kept.
 
@@ -73,6 +77,9 @@ uv run ruff check . && uv run mypy
 uv run python scripts/benchmark.py             # detection quality on the text corpus
 uv run python scripts/benchmark_documents.py   # the whole pipeline on synthetic documents
 ```
+
+Design decisions are recorded in `docs/adr`; what each phase built is in
+`docs/architecture`.
 
 The benchmarks use synthetic data only (`tests/fixtures/corpus`); their scores describe
 that corpus, not real documents.

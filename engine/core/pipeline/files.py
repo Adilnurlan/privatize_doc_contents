@@ -3,7 +3,8 @@
 * A source is read into memory once, with a size limit; no temporary copies are made.
 * Writes are atomic (temporary file in the target directory, then rename), and an
   existing file is only replaced when asked to.
-* Analysis files contain original values: they are created with mode 0600.
+* Analysis files contain original values: they are created with mode 0600. Reports
+  hold no values.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ import tempfile
 from pathlib import Path
 
 from engine.core.detection.models import AnalysisResult
+from engine.core.pipeline.report import DocumentReport
 from engine.parsers.base import DocumentError, SourceFile
 
 __all__ = [
@@ -21,6 +23,7 @@ __all__ = [
     "read_source",
     "write_output",
     "write_private",
+    "write_report",
 ]
 
 MAX_SOURCE_BYTES = 200 * 2**20
@@ -57,6 +60,11 @@ def write_private(path: Path, analysis: AnalysisResult, overwrite: bool = False)
 def write_output(path: Path, data: bytes, overwrite: bool = False) -> None:
     """Write an anonymized document."""
     _atomic_write(path, data, 0o644, overwrite)
+
+
+def write_report(path: Path, report: DocumentReport, overwrite: bool = False) -> None:
+    """Write a document report (counts and warnings only, no values)."""
+    _atomic_write(path, report.model_dump_json(indent=2).encode("utf-8"), 0o644, overwrite)
 
 
 def read_analysis(path: Path) -> AnalysisResult:
