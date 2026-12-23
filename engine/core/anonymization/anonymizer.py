@@ -5,7 +5,10 @@ Which detections are replaced:
 * ``approved`` - always;
 * ``pending`` - with :attr:`PendingPolicy.REDACT` (default, fail-closed); with
   :attr:`PendingPolicy.FAIL` anonymization is refused while any are left;
-* ``rejected`` - never.
+* ``rejected`` - never;
+* a pending *suggestion* (an organization only a model found) - never, and it does not
+  block :attr:`PendingPolicy.FAIL`: it is replaced once approved. The report counts the
+  suggestions left.
 
 Overlapping spans are replaced as one: their union is replaced by the replacement of the
 highest-priority entity, so no character of an approved span can survive.
@@ -35,7 +38,7 @@ from engine.core.anonymization.models import (
 )
 from engine.core.anonymization.placeholders import fill_missing_placeholders
 from engine.core.detection.conflicts import priority
-from engine.core.detection.entity_types import DATE_OF_BIRTH
+from engine.core.detection.entity_types import DATE_OF_BIRTH, ORGANIZATION
 from engine.core.detection.models import (
     AnalysisResult,
     DetectedEntity,
@@ -85,6 +88,8 @@ class ReplacementPlan:
     rejected: tuple[DetectedEntity, ...] = field(repr=False)
     approved: int = 0
     pending_redacted: int = 0
+    # Pending suggestions, kept: what a model found that nobody approved.
+    suggestions_kept: int = 0
     # Every date, month and year of the source document: a date of birth the fresh scan
     # finds among them was seen by the analysis (see verify_output). Values, kept in memory.
     known_dates: frozenset[str] = field(default=frozenset(), repr=False)
@@ -108,7 +113,10 @@ def plan_replacements(
     analysis.check_against(document)
     entities = [e.model_copy() for e in analysis.entities]
     with sensitive_values(e.original_text for e in entities):
-        pending_entities = [e for e in entities if e.status is ReviewStatus.PENDING]
+        suggestions = [e for e in entities if e.suggestion and e.status is ReviewStatus.PENDING]
+        pending_entities = [
+            e for e in entities if e.status is ReviewStatus.PENDING and not e.suggestion
+        ]
         if pending is PendingPolicy.FAIL and pending_entities:
             raise PendingReviewError(len(pending_entities))
         fill_missing_placeholders(entities, document)
@@ -116,7 +124,11 @@ def plan_replacements(
             e
             for e in entities
             if e.status is ReviewStatus.APPROVED
-            or (e.status is ReviewStatus.PENDING and pending is PendingPolicy.REDACT)
+            or (
+                e.status is ReviewStatus.PENDING
+                and not e.suggestion
+                and pending is PendingPolicy.REDACT
+            )
         ]
         rejected = [e for e in entities if e.status is ReviewStatus.REJECTED]
         order = {block.id: index for index, block in enumerate(document.blocks)}
@@ -130,6 +142,7 @@ def plan_replacements(
             rejected=tuple(rejected),
             approved=sum(e.status is ReviewStatus.APPROVED for e in entities),
             pending_redacted=len(pending_entities) if pending is PendingPolicy.REDACT else 0,
+            suggestions_kept=len(suggestions),
             known_dates=(
                 document_dates(block.text for block in document.blocks) if births else frozenset()
             ),
@@ -219,12 +232,22 @@ def build_report(
     verification: VerificationReport,
     warnings: Sequence[ProcessingWarning] = (),
 ) -> AnonymizationReport:
+    if plan.suggestions_kept:
+        warnings = [
+            *warnings,
+            ProcessingWarning(
+                code="suggestions_kept",
+                message=f"{plan.suggestions_kept} {ORGANIZATION} suggestion(s) found only by "
+                "a language model were kept: approve them in review to replace them.",
+            ),
+        ]
     return AnonymizationReport(
         mode=plan.mode,
         pending_policy=plan.pending_policy,
         replaced_by_type=dict(Counter(e.entity_type for e in plan.replaced)),
         approved=plan.approved,
         pending_redacted=plan.pending_redacted,
+        suggestions_kept=plan.suggestions_kept,
         rejected=len(plan.rejected),
         warnings=list(warnings),
         verification=verification,

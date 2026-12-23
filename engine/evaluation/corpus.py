@@ -129,6 +129,8 @@ def evaluate(analyzer: Analyzer, samples: Sequence[Sample]) -> BenchmarkResult:
         analysis = analyzer.analyze(document)
         predicted: set[Span] = set()
         for entity in analysis.entities:
+            if entity.suggestion:
+                continue  # model-only suggestion: kept, not replaced, unless approved
             offset = document.block(entity.block_id).offset or 0  # text: always set
             predicted.add((offset + entity.start, offset + entity.end, entity.entity_type))
 

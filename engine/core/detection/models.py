@@ -67,6 +67,9 @@ class DetectedEntity(BaseModel):
     replacement_override: str | None = None
     # Overlaps an entity of another type; the reviewer should look at both.
     conflict: bool = False
+    # Found only by a language model, with no rule behind it (an organization without a
+    # legal form): kept unless approved, whatever the pending policy (ADR 0012).
+    suggestion: bool = False
 
     @model_validator(mode="after")
     def _check_span(self) -> Self:

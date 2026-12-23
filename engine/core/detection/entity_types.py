@@ -25,6 +25,8 @@ __all__ = [
     "KZ_BIN",
     "KZ_IBAN",
     "KZ_IIN",
+    "MODEL_ORGANIZATION",
+    "ORGANIZATION",
     "PAYMENT_CARD",
     "PERSON",
     "PHONE_NUMBER",
@@ -44,6 +46,11 @@ PAYMENT_CARD: Final = "PAYMENT_CARD"
 BIC: Final = "BIC"
 DATE_OF_BIRTH: Final = "DATE_OF_BIRTH"
 ADDRESS: Final = "ADDRESS"
+ORGANIZATION: Final = "ORGANIZATION"
+# Inside the analyzer only: an organization a language model found. It becomes an
+# ORGANIZATION suggestion; a type of its own keeps Presidio from merging it with an
+# organization a rule found at the same place.
+MODEL_ORGANIZATION: Final = "MODEL_ORGANIZATION"
 
 BUILTIN_ENTITY_TYPES: Final = frozenset(
     {
@@ -58,6 +65,7 @@ BUILTIN_ENTITY_TYPES: Final = frozenset(
         BIC,
         DATE_OF_BIRTH,
         ADDRESS,
+        ORGANIZATION,
     }
 )
 DEFAULT_ENTITY_TYPES: Final = BUILTIN_ENTITY_TYPES - {BIC}

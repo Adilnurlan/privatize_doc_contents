@@ -15,6 +15,7 @@ from engine.recognizers.common.bic import BicRecognizer
 from engine.recognizers.common.date_of_birth import DateOfBirthRecognizer
 from engine.recognizers.common.email import EmailRecognizer
 from engine.recognizers.common.ip_address import IpRecognizer
+from engine.recognizers.common.organization import OrganizationRecognizer
 from engine.recognizers.common.payment_card import PaymentCardRecognizer
 from engine.recognizers.common.phone import PhoneRecognizer
 from engine.recognizers.kazakh.bin import KzBinRecognizer
@@ -46,6 +47,7 @@ def build_registry(
             BicRecognizer(code),
             DateOfBirthRecognizer(code),
             AddressRecognizer(code),
+            OrganizationRecognizer(code),
         ]
         if language in (Language.RU, Language.KK):
             recognizers.append(NameInitialsRecognizer(code))

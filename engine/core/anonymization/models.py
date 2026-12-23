@@ -67,6 +67,8 @@ class AnonymizationReport(BaseModel):
     replaced_by_type: dict[str, int] = Field(default_factory=dict)
     approved: int = 0
     pending_redacted: int = 0
+    # Organizations only a model found, pending: kept (see the anonymizer).
+    suggestions_kept: int = 0
     rejected: int = 0
     warnings: list[ProcessingWarning] = Field(default_factory=list)
     verification: VerificationReport

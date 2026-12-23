@@ -81,3 +81,23 @@ Kazpost's postcode since 2019 (`A05C9Y3`), which names one building, and a PO bo
 A street without its house, or a name and a number without a street type ("Абая 10"),
 is an address only after an address label or under an address column header, at a
 lower score and unvalidated: in running text both are too often something else.
+
+## Amendment (step 4, 2026-12-23)
+
+Model suggestions are **kept unless approved**, under every pending policy, and do not
+stop `--pending fail`. This is a deliberate exception to the fail-closed default (a
+pending detection is replaced): on the probe most model ORG spans were technologies,
+products, contact strings or ministries, so replacing them would remove much text that
+is no organization's name, and blocking on them would make `--pending fail` unusable.
+The report counts them (`suggestions_kept`) and warns. A suggestion overlapped by a firm
+detection is dropped.
+
+Model ORG labels pass through Presidio as an internal type, `MODEL_ORGANIZATION`, and
+become `ORGANIZATION` suggestions in the analyzer: Presidio otherwise merges same-type
+results at one place and keeps the higher score, which dropped a rule's unquoted
+organization (0.75) under the model's (0.85).
+
+`ИП` with an unquoted name is a person's name, left to PERSON. An organization's name
+spreads without its legal form; `ТОО`, `ЖШС` and `LLP` (and the full forms) are one
+organization's form in three languages, as are `АО`, `АҚ` and `JSC`, so they share one
+placeholder. A rule's name takes over what only a model tagged inside it.

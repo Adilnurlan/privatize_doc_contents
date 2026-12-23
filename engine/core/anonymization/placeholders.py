@@ -11,8 +11,11 @@ Two detections refer to the same value when their *normalization keys* are equal
 * date of birth: the calendar date (``12.08.1992`` and ``12 августа 1992`` are one
   value); a year alone, its four digits;
 * IP: canonical compressed form;
-* address: its street level, marker words in one spelling, house markers left out
-  (``ул. Абая, д. 10`` and ``г. Алматы, улица Абая, 10`` are one address);
+* address: its parts, marker words in one spelling, house markers left out
+  (``г. Алматы, ул. Абая, д. 10`` and ``г. Алматы, улица Абая, 10`` are one address);
+* organization: the family of its legal form and its name (``ТОО «Альфа»`` and ``«Альфа»
+  ЖШС`` are one); the name alone, found elsewhere, is the one organization of that
+  name, when there is exactly one;
 * names and anything else: NFKC, case-folded, ``ё`` -> ``е``, whitespace and initials
   spacing collapsed.
 
@@ -39,6 +42,7 @@ from engine.core.detection.entity_types import (
     KZ_BIN,
     KZ_IBAN,
     KZ_IIN,
+    ORGANIZATION,
     PAYMENT_CARD,
     PHONE_NUMBER,
 )
@@ -47,6 +51,7 @@ from engine.core.document_ir.models import DocumentIR
 from engine.recognizers.common.address import address_key
 from engine.recognizers.common.bic import normalize_bic
 from engine.recognizers.common.dates import date_key, date_keys, month_year_key
+from engine.recognizers.common.organization import organization_key
 from engine.recognizers.common.payment_card import card_digits
 from engine.recognizers.kazakh.iban import compact_iban
 
@@ -99,6 +104,8 @@ def normalization_key(entity_type: str, text: str) -> str:
             return value
     if entity_type == ADDRESS:
         return address_key(value)
+    if entity_type == ORGANIZATION:
+        return organization_key(value)
     if entity_type == IP_ADDRESS:
         try:
             return ipaddress.ip_address(value.split("%")[0]).compressed
@@ -136,6 +143,17 @@ def _placeholder_keys(entities: Iterable[DetectedEntity]) -> dict[UUID, tuple[st
         present = date_keys(entity.original_text) & plain
         if len(date_keys(entity.original_text)) > 1 and len(present) == 1:
             keys[entity.id] = (DATE_OF_BIRTH, next(iter(present)))
+    # "Альфа" alone is "ТОО «Альфа»" when that is the one organization of that name.
+    full: dict[str, set[str]] = {}
+    for entity_type, key in keys.values():
+        if entity_type == ORGANIZATION and not key.startswith("|"):
+            full.setdefault(key.partition("|")[2], set()).add(key)
+    for entity in entities:
+        entity_type, key = keys[entity.id]
+        if entity_type == ORGANIZATION and key.startswith("|"):
+            named = full.get(key[1:], set())
+            if len(named) == 1:
+                keys[entity.id] = (ORGANIZATION, next(iter(named)))
     return keys
 
 

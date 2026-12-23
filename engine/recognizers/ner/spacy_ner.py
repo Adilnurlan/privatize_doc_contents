@@ -1,8 +1,9 @@
-"""Person names from a spaCy NER pipeline (English, Russian).
+"""Person names and organizations from a spaCy NER pipeline (English, Russian).
 
 The spaCy pipeline itself runs inside Presidio's NLP engine; this recognizer turns the
 entities in the resulting ``NlpArtifacts`` into results and refines their boundaries:
 spaCy often glues neighbouring words to a name (see :func:`refine_person_span`).
+Organizations are only suggestions for review (see the analyzer).
 """
 
 from __future__ import annotations
@@ -12,11 +13,12 @@ from typing import Any, ClassVar
 import regex
 from presidio_analyzer import AnalysisExplanation, LocalRecognizer, RecognizerResult
 
-from engine.core.detection.entity_types import PERSON
+from engine.core.detection.entity_types import MODEL_ORGANIZATION, PERSON
 from engine.core.detection.models import DetectionMethod
 from engine.recognizers.base import DETECTION_METHOD_KEY
+from engine.recognizers.common.organization import is_legal_form
 
-__all__ = ["SpacyNerRecognizer", "refine_person_span", "trim_span"]
+__all__ = ["SpacyNerRecognizer", "refine_organization_span", "refine_person_span", "trim_span"]
 
 # Characters NER models sometimes glue to the edge of a name.
 _EDGE = " \t\r\n.,;:!?\"'«»“”„()[]{}<>—–-/\\|*"
@@ -50,6 +52,17 @@ _SURNAME_LIKE = regex.compile(
     regex.IGNORECASE,
 )
 
+# A party of a contract or a lawsuit, capitalised as a defined term ("Исполнитель
+# подписал акт"): no person's name, in any of its cases.
+_ROLE = regex.compile(
+    r"(?:заказчик|исполнител|поставщик|покупател|продав[её]?ц|подрядчик|арендатор|"
+    r"арендодател|истц|истец|ответчик|сторон|орындаушы|жеткізуші|сатушы|мердігер|"
+    r"contractor|customer|supplier|buyer|seller|tenant|landlord|plaintiff|defendant|"
+    r"party|parties)"
+    r"(?:а|у|ом|ем|е|и|ы|ам|ами|ах|ов|ей|ь|я|ю|ям|ями|ях|ға|ге|ны|ні|ның|нің|ы|сы|s)?",
+    regex.IGNORECASE,
+)
+
 
 def refine_person_span(text: str, start: int, end: int) -> list[tuple[int, int]]:
     """Clean up a PERSON span from a statistical model. May split it or drop it.
@@ -61,6 +74,7 @@ def refine_person_span(text: str, start: int, end: int) -> list[tuple[int, int]]
     * Anything after "Surname I.O." is removed.
     * "Word X." with one initial is kept only if Word looks like a surname
       ("Раздел Б." is dropped).
+    * A single word that names a party ("Исполнитель", "Заказчика") is dropped.
     """
     result: list[tuple[int, int]] = []
     for index, line in enumerate(regex.finditer(r"[^\r\n]+", text[start:end])):
@@ -81,13 +95,33 @@ def refine_person_span(text: str, start: int, end: int) -> list[tuple[int, int]]
         letters = sum(c.isalpha() for c in value)
         if letters < 2 or regex.fullmatch(rf"(?:{_INITIAL}\s?)+", value):
             continue
+        if _ROLE.fullmatch(value):
+            continue
         result.append((piece_start, piece_end))
     return result
 
 
+def refine_organization_span(text: str, start: int, end: int) -> list[tuple[int, int]]:
+    """An organization from a model: each line of it, trimmed, with two letters or more,
+    and more than a legal form ("Участник ТОО вправе" names no organization)."""
+    result: list[tuple[int, int]] = []
+    for line in regex.finditer(r"[^\r\n]+", text[start:end]):
+        piece_start, piece_end = trim_span(text, start + line.start(), start + line.end())
+        value = text[piece_start:piece_end]
+        if sum(c.isalpha() for c in value) >= 2 and not is_legal_form(value):
+            result.append((piece_start, piece_end))
+    return result
+
+
+def refine_span(entity_type: str, text: str, start: int, end: int) -> list[tuple[int, int]]:
+    if entity_type == MODEL_ORGANIZATION:
+        return refine_organization_span(text, start, end)
+    return refine_person_span(text, start, end)
+
+
 class SpacyNerRecognizer(LocalRecognizer):
     name: str
-    ENTITIES: ClassVar[tuple[str, ...]] = (PERSON,)
+    ENTITIES: ClassVar[tuple[str, ...]] = (PERSON, MODEL_ORGANIZATION)
 
     def __init__(self, supported_language: str, model: str, score: float = 0.85) -> None:
         self.model = model
@@ -111,7 +145,7 @@ class SpacyNerRecognizer(LocalRecognizer):
             label = entity.label_
             if label not in self.ENTITIES or (entities and label not in entities):
                 continue
-            for start, end in refine_person_span(text, entity.start_char, entity.end_char):
+            for start, end in refine_span(label, text, entity.start_char, entity.end_char):
                 results.append(self._result(label, start, end))
         return results
 

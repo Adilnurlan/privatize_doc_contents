@@ -86,6 +86,7 @@
     This Agreement is made between Northwind Ltd and Kevin Park, residing in Almaty,
     individual identification number 870423353050, e-mail kevin.park@example.org.
   entities:
+    - {type: ORGANIZATION, text: "Northwind Ltd"}
     - {type: PERSON, text: "Kevin Park"}
     - {type: KZ_IIN, text: "870423353050"}
     - {type: EMAIL_ADDRESS, text: "kevin.park@example.org"}
@@ -145,3 +146,16 @@
     - {type: ADDRESS, text: "742 Evergreen Terrace, Springfield, IL 62704, USA"}
     - {type: ADDRESS, text: "Apt 5B, 1200 Lake Shore Drive, Chicago, IL 60610"}
     - {type: ADDRESS, text: "Flat 2, 14 Kings Road, London SW3 4UD, United Kingdom"}
+
+- id: en-org-01
+  lang: en
+  kind: contract
+  text: |
+    This Agreement is made between Bluefin Analytics LLC, a Delaware company, and Redwood Harbor Ltd.
+    Bluefin Analytics shall deliver the monthly reports to Redwood Harbor Ltd by June 30.
+    Contact person: Emily Carter.
+  entities:
+    - {type: ORGANIZATION, text: "Bluefin Analytics LLC"}
+    - {type: ORGANIZATION, text: "Bluefin Analytics"}
+    - {type: ORGANIZATION, text: "Redwood Harbor Ltd"}
+    - {type: PERSON, text: "Emily Carter"}

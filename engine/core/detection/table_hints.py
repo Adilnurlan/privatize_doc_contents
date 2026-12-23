@@ -6,7 +6,9 @@ in a column titled "ФИО", every value is a candidate person name; in a column
 "ИИН", every value with enough digits is a candidate IIN, valid checksum or not; the same
 for BINs, IBANs ("ИИК"), card numbers, dates of birth ("Дата рождения": a date or a
 year), addresses ("Адрес", "Мекенжайы": a street level, not a city alone; a "Улица"
-column: the street's name) and, when asked for, BICs. A "ИИН/БИН" column types each
+column: the street's name), organizations ("Организация", "Компания", "Ұйым",
+"Employer": the organizations a rule finds in the cell, else the cell) and, when asked
+for, BICs. A "ИИН/БИН" column types each
 value by its shape.
 
 Hints are candidates for review (method ``context``, score 0.6), never silent decisions.
@@ -51,6 +53,7 @@ from engine.core.detection.entity_types import (
     KZ_BIN,
     KZ_IBAN,
     KZ_IIN,
+    ORGANIZATION,
     PAYMENT_CARD,
     PERSON,
     PHONE_NUMBER,
@@ -60,6 +63,7 @@ from engine.core.document_ir.models import BlockKind, DocumentIR, Language, Text
 from engine.recognizers.common.address import find_addresses
 from engine.recognizers.common.date_of_birth import NOUN_LABELS, PLURAL_LABELS
 from engine.recognizers.common.dates import find_dates, find_month_years
+from engine.recognizers.common.organization import find_organizations
 from engine.recognizers.kazakh.bin import is_bin_shaped
 from engine.recognizers.kazakh.iban import compact_iban
 
@@ -242,6 +246,41 @@ HEADER_KEYWORDS: dict[str, frozenset[str]] = {
             "residence",
         }
     ),
+    ORGANIZATION: frozenset(
+        {
+            # ru
+            "организация",
+            "наименование организации",
+            "название организации",
+            "компания",
+            "название компании",
+            "наименование компании",
+            "контрагент",
+            "наименование контрагента",
+            "работодатель",
+            "место работы",
+            "юридическое лицо",
+            "наименование юридического лица",
+            # kk
+            "ұйым",
+            "ұйым атауы",
+            "ұйымның атауы",
+            "компания атауы",
+            "жұмыс орны",
+            "жұмыс беруші",
+            "заңды тұлға",
+            "контрагент атауы",
+            # en
+            "company",
+            "company name",
+            "organization",
+            "organisation",
+            "organization name",
+            "employer",
+            "counterparty",
+            "legal entity",
+        }
+    ),
 }
 
 # A column of both kinds of 12-digit identifiers ("ИИН/БИН" of counterparties): each
@@ -358,7 +397,20 @@ _PLAUSIBLE: dict[str, Callable[[str], bool]] = {
     # city alone ("г. Алматы") or a city and its postcode.
     ADDRESS: lambda t: bool(find_addresses(t, labelled=True)),
     STREET_COLUMN: lambda t: len(_LETTERS.findall(t)) >= 2,
+    ORGANIZATION: lambda t: len(_LETTERS.findall(t)) >= 2,
 }
+# A cell that says there is no value: "н/д", "нет", "n/a", "жоқ".
+_NO_VALUE = regex.compile(
+    r"[\s\p{P}]*(?:н/?д|нет(?:\s+данных)?|отсутствует|не\s+указан[аоы]?|жоқ|n/?a|none|nil|"
+    r"null|unknown|not\s+available)[\s\p{P}]*",
+    regex.IGNORECASE,
+)
+
+
+def _plausible(entity_type: str, text: str) -> bool:
+    return _NO_VALUE.fullmatch(text) is None and _PLAUSIBLE[entity_type](text)
+
+
 # What a hint of a pseudo-type is detected as.
 _EMITTED = {STREET_COLUMN: ADDRESS}
 _NO_LETTERS = regex.compile(r"[^\p{L}]*")
@@ -372,6 +424,9 @@ def _hint_spans(entity_type: str, text: str) -> list[tuple[int, int]]:
     if entity_type == ADDRESS:
         # The address, not a phone or a note in the same cell.
         return [(a.start, a.end) for a in find_addresses(text, labelled=True)] or [(start, end)]
+    if entity_type == ORGANIZATION:
+        # "ТОО «Альфа», бухгалтер" under "Место работы": the organization.
+        return [(o.start, o.end) for o in find_organizations(text)] or [(start, end)]
     if entity_type != DATE_OF_BIRTH:
         return [(start, end)]
     dates = find_dates(text)
@@ -426,7 +481,7 @@ def _right_of(row: list[_Cell], cell: _Cell) -> _Cell | None:
 
 def _plausible_value(entity_type: str, text: str) -> bool:
     chosen = _cell_type(entity_type, text, _ALL_TYPES)
-    return chosen is not None and _PLAUSIBLE[chosen](text)
+    return chosen is not None and _plausible(chosen, text)
 
 
 def _mark_labels(rows: dict[int, list[_Cell]]) -> None:
@@ -510,7 +565,7 @@ def column_hints(
     def add(cell: _Cell, label_type: str) -> None:
         for block in cell.blocks:
             entity_type = _cell_type(label_type, block.text, wanted)
-            if entity_type is None or not _PLAUSIBLE[entity_type](block.text):
+            if entity_type is None or not _plausible(entity_type, block.text):
                 continue
             for start, end in _hint_spans(entity_type, block.text):
                 if (block.id, start, end) in hinted:
@@ -569,7 +624,7 @@ def author_hints(
         return []
     hints = []
     for block in document.blocks:
-        if block.kind is not BlockKind.AUTHOR or not _PLAUSIBLE[PERSON](block.text):
+        if block.kind is not BlockKind.AUTHOR or not _plausible(PERSON, block.text):
             continue
         start = len(block.text) - len(block.text.lstrip())
         end = len(block.text.rstrip())

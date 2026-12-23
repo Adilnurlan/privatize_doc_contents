@@ -17,7 +17,10 @@ Rules, in order:
 Priority: manual > validated pattern > pattern > context > NER > propagated, then score,
 then length.
 
-Before these rules, a person's name that the address recognizer took as the start of a
+Before these rules, a suggestion (an organization only a model found) that overlaps any
+detection that is not one is dropped: a rule or a person already decided that text.
+
+Then a person's name that the address recognizer took as the start of a
 street's name is given back: "Нұрланова Айгүл Сәтбаев көшесі 22-үйде" with the person
 "Нұрланова Айгүл" is the person and the address "Сәтбаев көшесі 22-үйде", when the rest
 is an address of its own. "Мұхтар Әуезов көшесі 22" stays one address: "көшесі 22" is
@@ -92,6 +95,7 @@ def resolve_conflicts(
 
     resolved: list[DetectedEntity] = []
     for block_entities in by_block.values():
+        block_entities = _without_overlapped_suggestions(block_entities)
         block_entities = _names_off_addresses(block_entities, document)
         merged = _merge_same_type(block_entities, document)
 
@@ -115,6 +119,13 @@ def resolve_conflicts(
                 a = a.model_copy(update={"conflict": True})
             resolved.append(a)
     return resolved
+
+
+def _without_overlapped_suggestions(entities: list[DetectedEntity]) -> list[DetectedEntity]:
+    firm = [e for e in entities if not e.suggestion]
+    return [
+        e for e in entities if not e.suggestion or not any(_overlaps(e, other) for other in firm)
+    ]
 
 
 _SEPARATOR = regex.compile(r"[\s,;:–—-]*")

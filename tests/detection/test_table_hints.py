@@ -351,3 +351,21 @@ def test_a_street_column_gives_its_names() -> None:
         ("ADDRESS", "г. Алматы, Абая 10-5", "r2c4"),
     ]
     assert hints("Город;Улица\nАлматы;Абая\n", types=("PERSON",)) == []
+
+
+def test_organization_columns() -> None:
+    found = hints(
+        "Контрагент;Работодатель;Employer\nТОО «Альфа» (договор 5);Бета Сервис;Acme Ltd\n-;н/д;\n",
+        types=("ORGANIZATION",),
+    )
+    # The organization inside the cell when a rule finds one; else the whole cell.
+    assert sorted((h.original_text, h.block_id) for h in found) == [
+        ("Acme Ltd", "r2c3"),
+        ("Бета Сервис", "r2c2"),
+        ("ТОО «Альфа»", "r2c1"),
+    ]
+
+
+@pytest.mark.parametrize("empty", ["н/д", "Н/Д", "нет", "нет данных", "-", "n/a", "N/A", "жоқ"])
+def test_cells_without_a_value_are_no_candidates(empty: str) -> None:
+    assert hints(f"ФИО;Компания\n{empty};{empty}\n", types=("PERSON", "ORGANIZATION")) == []

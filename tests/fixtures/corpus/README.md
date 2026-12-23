@@ -23,6 +23,11 @@ birth label, the same date as a labelled one, or the date an IIN in the sample e
 Contract, invoice and other dates are not gold. A year alone marks every occurrence of
 its four digits, so a birth year appears once in its sample.
 
+An organization is gold `ORGANIZATION` when it has a legal form (`ТОО «…»`, `«…» ЖШС`,
+`… Ltd`), and its name without the form elsewhere in the sample. An organization only a
+model would find (no legal form) is not gold: such suggestions are kept, not replaced,
+and the benchmark does not score them.
+
 Format (YAML): a list of samples.
 
 ```yaml

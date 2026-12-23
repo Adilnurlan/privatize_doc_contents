@@ -10,6 +10,11 @@ Then, for the whole document: add column-header hints for tables, resolve overla
 propagate repeated values, link dates of birth (to each other and to IINs), assign
 placeholders. Every entity starts in review state ``pending``.
 
+An organization that only a model found (no legal form, no column header) is a
+*suggestion*: the models tag technologies, contacts and abbreviations as organizations,
+so it is shown for review and replaced only when approved (ADR 0012). One that overlaps
+a detection of a rule is dropped (see :mod:`engine.core.detection.conflicts`).
+
 Nothing in this module logs document text; detected values are registered with the
 scrubbing log formatter while the analysis runs.
 """
@@ -26,7 +31,12 @@ from engine.config import DETECTION_LANGUAGES, EngineSettings
 from engine.core.anonymization.placeholders import assign_placeholders
 from engine.core.detection.birth_dates import link_birth_dates, unlabelled_dates_warning
 from engine.core.detection.conflicts import resolve_conflicts
-from engine.core.detection.entity_types import DATE_OF_BIRTH, PERSON
+from engine.core.detection.entity_types import (
+    DATE_OF_BIRTH,
+    MODEL_ORGANIZATION,
+    ORGANIZATION,
+    PERSON,
+)
 from engine.core.detection.language import (
     LanguageDetector,
     LanguageRun,
@@ -140,6 +150,14 @@ class Analyzer:
         entities: list[DetectedEntity] = []
         runs: dict[str, list[LanguageRun]] = {}
         entity_types = sorted(self.settings.entities)
+        # The models' organizations, where a model of the language finds them.
+        asked = {
+            language: [*entity_types, MODEL_ORGANIZATION]
+            if ORGANIZATION in entity_types
+            and MODEL_ORGANIZATION in self.engine.get_supported_entities(language.value)
+            else entity_types
+            for language in DETECTION_LANGUAGES
+        }
         # Tables repeat values ("Алматы", "да", the same name): each distinct text is
         # analyzed once per language. Analysis is deterministic, so this changes nothing
         # but the time.
@@ -163,7 +181,7 @@ class Analyzer:
                     results_cache[key] = self.engine.analyze(
                         text=text,
                         language=run.language.value,
-                        entities=entity_types,
+                        entities=asked.get(run.language, entity_types),
                         score_threshold=self.settings.score_threshold,
                         nlp_artifacts=artifacts,
                     )
@@ -182,6 +200,10 @@ class Analyzer:
                         and not is_plausible_person(block.text, entity.start, entity.end)
                     ):
                         continue
+                    if entity.entity_type == MODEL_ORGANIZATION:
+                        entity = entity.model_copy(
+                            update={"entity_type": ORGANIZATION, "suggestion": True}
+                        )
                     entities.append(entity)
 
         language_at = _language_at(runs)

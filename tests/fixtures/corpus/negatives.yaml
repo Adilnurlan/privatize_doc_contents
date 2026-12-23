@@ -93,3 +93,19 @@
     Пәтердің жалпы ауданы 54 шаршы метр. Үй 1985 жылы салынған.
     Көшеде жаңа бағдаршам орнатылды. 2025 жылғы 1-тоқсанның қорытындысы шықты.
   entities: []
+
+- id: neg-org-01
+  lang: ru
+  kind: legal
+  text: |
+    Участник ТОО вправе выйти из товарищества в любое время. Акционеры АО получают дивиденды по итогам года.
+    Министерство финансов Республики Казахстан утвердило новые правила. Заказчик и Исполнитель подписали акт.
+  entities: []
+
+- id: neg-org-02
+  lang: en
+  kind: legal
+  text: |
+    The LLC must file an annual report. The Supreme Court of the United Kingdom ruled on the appeal.
+    Each Party shall notify the other Party in writing.
+  entities: []

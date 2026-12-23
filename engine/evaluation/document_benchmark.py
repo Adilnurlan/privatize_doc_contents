@@ -55,6 +55,7 @@ DETERMINISTIC = (
     "IP_ADDRESS",
     "DATE_OF_BIRTH",
     "ADDRESS",
+    "ORGANIZATION",
 )
 _POSITION_TOLERANCE = 1.0  # points
 

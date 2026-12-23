@@ -23,12 +23,16 @@ Status: Phase 2 (documents: TXT, CSV, DOCX, XLSX, PDF). See `CLAUDE.md` for requ
 | `PERSON` | spaCy (English, Russian), XLM-RoBERTa KazNERD (Kazakh), names with initials |
 | `DATE_OF_BIRTH` | a date (ru/kk/en forms), a month and a year, or a year with a birth label ("Дата рождения", "г.р.", "туған күні", "DOB"), in a birth column or form row; the same date elsewhere; a date an IIN of the document encodes |
 | `ADDRESS` | street level (ru/kk/en): a street with its house, a microdistrict or residential complex with a house or flat, a village plot, a PO box, Kazpost's building code; the whole chain with its postcode and city is one value. After an address label or under an address column also a street alone or "Абая 10", under a "Улица" column the street's name. A city or country alone is left |
+| `ORGANIZATION` | a legal form with a name (ru/kk/en): `ТОО «…»`, `«…» ЖШС`, `АО …`, `ИП «…»`, the full forms, `… LLC` / `Ltd` / `GmbH`; the name alone elsewhere in the document. `ТОО`, `ЖШС` and `LLP` of one name share a placeholder. Organizations only a model finds are *suggestions*, kept unless approved in review |
 | `BIC` | БИК / SWIFT of Kazakh banks. Off by default: it names a bank, not a person |
 
 Every type is on by default except `BIC`. Choose types with `--entities`, e.g.
-`--entities PERSON,KZ_IIN,KZ_BIN,KZ_IBAN,PAYMENT_CARD,PHONE_NUMBER,EMAIL_ADDRESS,IP_ADDRESS,DATE_OF_BIRTH,ADDRESS,BIC`
-to add BICs. Dates without a birth label are left and counted in the report. Not
-detected yet: organization names (planned, `docs/architecture/categories.md`).
+`--entities PERSON,KZ_IIN,KZ_BIN,KZ_IBAN,PAYMENT_CARD,PHONE_NUMBER,EMAIL_ADDRESS,IP_ADDRESS,DATE_OF_BIRTH,ADDRESS,ORGANIZATION,BIC`
+to add BICs. Dates without a birth label are left and counted in the report. An
+organization without a legal form ("Kaspi Bank", "Министерство финансов") is at most a
+model suggestion. Public organizations (banks, courts, counterparties) are replaced
+like the rest: reject them in review to keep them. Details and limits:
+`docs/architecture/categories.md`.
 
 Languages: English, Russian, Kazakh, also mixed inside one document.
 
@@ -80,7 +84,9 @@ privacy-engine process contract.txt                 # analyze + anonymize, no re
   cached dates are checked too; one that holds a replaced date of birth is removed, as
   a placeholder is no date.
 * Detections nobody reviewed are replaced by default (`--pending redact`);
-  `--pending fail` refuses to anonymize until everything is reviewed.
+  `--pending fail` refuses to anonymize until everything is reviewed. The exception is a
+  model's organization suggestion: it is kept until approved, and does not block
+  `--pending fail`; the report counts the suggestions kept.
 * `--mode placeholder` (default): `[PERSON_001]`, the same value always gets the
   same placeholder. `--mode blackout`: fixed-width `█████`.
 * Before writing, the output is verified: no replaced value may remain, and a fresh

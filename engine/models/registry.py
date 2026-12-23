@@ -56,22 +56,32 @@ class KazakhNerSpec:
     directory: str
     source_repo: str
     license: str
-    # KazNERD label -> engine entity type (only PERSON in Phase 1)
+    # KazNERD label -> engine entity type
     labels: tuple[tuple[str, str], ...]
 
 
 # md pipelines for now: NER quality is close to lg (lg is larger mainly because of word
 # vectors). To switch to lg, change the package names here and in pyproject.toml.
 SPACY_MODELS: dict[Language, SpacyModelSpec] = {
-    Language.EN: SpacyModelSpec(Language.EN, "en_core_web_md", "3.8.0", (("PERSON", "PERSON"),)),
-    Language.RU: SpacyModelSpec(Language.RU, "ru_core_news_md", "3.8.0", (("PER", "PERSON"),)),
+    Language.EN: SpacyModelSpec(
+        Language.EN,
+        "en_core_web_md",
+        "3.8.0",
+        (("PERSON", "PERSON"), ("ORG", "MODEL_ORGANIZATION")),
+    ),
+    Language.RU: SpacyModelSpec(
+        Language.RU,
+        "ru_core_news_md",
+        "3.8.0",
+        (("PER", "PERSON"), ("ORG", "MODEL_ORGANIZATION")),
+    ),
 }
 
 KAZAKH_NER = KazakhNerSpec(
     directory="kk-xlmr-large-kaznerd-int8",
     source_repo="yeshpanovrustem/xlm-roberta-large-kaznerd",
     license="CC-BY-4.0",
-    labels=(("PERSON", "PERSON"),),
+    labels=(("PERSON", "PERSON"), ("ORGANISATION", "MODEL_ORGANIZATION")),
 )
 
 

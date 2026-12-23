@@ -1,7 +1,7 @@
 # New categories: bank details, dates of birth, addresses, organizations
 
-Status: plan approved 2026-12-22. Steps 1 (bank details), 2 (dates of birth) and 3
-(addresses) built; steps 4 and 5 to do.
+Status: plan approved 2026-12-22. Steps 1 (bank details), 2 (dates of birth), 3
+(addresses) and 4 (organizations) built; step 5 to do.
 
 CLAUDE.md section 2 lists categories that Phase 1 and 2 did not detect: bank account
 information, dates of birth, physical addresses and company confidential information.
@@ -30,7 +30,7 @@ is at most a suggestion for review.
    year alone in "1998 г.р.") with a birth label nearby. XLSX date cells read as dates.
 3. **Addresses** (built): street level only (street, house, flat; the postcode, city and
    region next to them are part of the value); a city or country alone is not removed.
-4. **Organizations**: a legal form (ТОО, АО, ИП, ЖШС, АҚ, LLP, LLC, Ltd, JSC, …) with a
+4. **Organizations** (built): a legal form (ТОО, АО, ИП, ЖШС, АҚ, LLP, LLC, Ltd, JSC, …) with a
    name; model-only organizations as suggestions; propagation by the name without the
    legal form.
 5. ADRs, README, a final check on real documents (with the owner's permission).
@@ -646,3 +646,120 @@ written two ways).
   precisely as its address and are not detected.
 * A street column hints every name in it: a table of streets for road repairs is marked
   too and must be rejected in review.
+
+## Step 4: organizations (as built)
+
+| Module | Responsibility |
+|---|---|
+| `engine/recognizers/common/organization.py` | legal forms, the four patterns, the placeholder key, `is_legal_form` |
+| `engine/recognizers/ner/spacy_ner.py`, `kazakh/xlmr_ner.py` | model ORG labels as `MODEL_ORGANIZATION`; party roles dropped from PERSON |
+| `engine/core/detection/analyzer.py` | `MODEL_ORGANIZATION` asked per language, turned into `ORGANIZATION` suggestions |
+| `engine/core/detection/conflicts.py` | a suggestion that overlaps a firm detection is dropped |
+| `engine/core/detection/propagation.py` | the name spread without its form; firm values first; a model tag inside a name taken over |
+| `engine/core/anonymization/` | suggestions kept unless approved; one placeholder for the forms of one organization |
+| `engine/core/detection/table_hints.py` | organization columns ("Контрагент", "Работодатель", "Ұйым", "Company", …) |
+| `engine/core/verification/residual.py` | quoted organizations in the output scan; names matched case-sensitively |
+
+* **Rules.** An organization is a legal form with a name, in four shapes:
+  1. a form, then a quoted name: `ТОО «Каспий Технолоджи»`, `ООО "Северный Ветер"`,
+     `АО «НК «Жолдас Газ»»` (one level of nested quotes), `ГКП на ПХВ «Алматы Су»`, `ИП
+     «Айгерим Флора»`, and the full forms in any case and inflection (`Товарищество с
+     ограниченной ответственностью «…»`, `акционерного общества «…»`, `жауапкершілігі
+     шектеулі серіктестігі`, `Limited Liability Partnership`);
+  2. a quoted name, then a Kazakh or English form: `«Алтын Дала» ЖШС`, `«Сарыарқа
+     Энерго» АҚ-мен`, `«Gamma» LLP`, `«Көктем Құрылыс» жауапкершілігі шектеулі
+     серіктестігі`;
+  3. a form that is never anything else (ТОО, ЖШС, АО, АҚ, ООО, ПАО, НАО, LLP, JSC, …),
+     then one to four capitalised words: `ТОО Нурлы Сервис`, `АО Казтест`; it stops
+     before an identifier (`БИН`, `ИИН`, `IBAN`) and before another legal form (`ТОО
+     Альфа и ТОО «Бета»` are two);
+  4. one to five capitalised words, then an English or European form: `Acme Ltd`,
+     `Globex Corporation`, `Acme, LLC`, `Müller Werke GmbH`; a party of a contract, an
+     article or a preposition does not start the name (`The Contractor Acme Ltd`,
+     `between Acme Ltd and Beta Inc.`), and the dot of a sentence is no part of `Ltd.`.
+  A quoted name is `pattern_validated` (0.85); an unquoted one `pattern` (0.75). A
+  quoted placeholder or redaction mark (`ТОО «[PERSON_001]»`) is no name.
+* **ИП with an unquoted name** is a person's name (`ИП Иванов И.И.`) and is left to
+  PERSON.
+* **Model organizations are suggestions.** spaCy (`ORG`) and the Kazakh XLM-R model
+  (`ORGANISATION`) label organizations, but on the probe most of them were
+  technologies, products or contacts (see Why rules first). Their spans go through
+  Presidio as the internal type `MODEL_ORGANIZATION`, so Presidio does not merge them
+  with a rule's organization at the same place, and the analyzer turns them into
+  `ORGANIZATION` with `suggestion: true`. A suggestion:
+  * is not replaced while pending, under any pending policy, and does not stop
+    `--pending fail`; approved, it is replaced like any other value;
+  * is dropped where it overlaps a detection that is not a suggestion;
+  * spreads as a suggestion and covers no text a firm value could claim;
+  * is counted in the report (`suggestions_kept`) with a warning of kind LIMITED, and
+    does not count as a value left for human review in the report's verdict.
+  A model's span that is only a legal form ("Участник ТОО вправе") is dropped.
+* **Spreading by the name.** After `ТОО «Каспий Технолоджи»`, every other `Каспий
+  Технолоджи` is an organization (`propagated-part`), case-sensitively. A one-word name
+  spreads only with four letters or more and when it is not a city or country (`ТОО
+  «Казахстан»` does not take the country). Firm values spread before suggestions, so a
+  rule's name claims the text of a suggestion of the same name. Where only a model
+  tagged something inside such a name (spaCy's person `Трейд` in `Медеу Трейд`), the
+  name takes it over: the whole name is replaced, so nothing in it leaks.
+* **Placeholders.** One placeholder for one organization in every language and
+  spelling: `ТОО`, `ЖШС`, `LLP` and the full forms are one family (`llp`), as are `АО`,
+  `АҚ`, `JSC` (`jsc`), and so on; the name is compared case- and space-insensitively. A
+  name without its form shares the placeholder of the one organization of that name;
+  with two (`ТОО «Альфа»` and `АО «Альфа»`) it gets its own. One review decision covers
+  every spelling.
+* **Tables.** An organization column ("Организация", "Контрагент", "Работодатель",
+  "Место работы", "Ұйым", "Жұмыс беруші", "Company", "Employer", "Counterparty", …)
+  hints its cells as `context` (0.6): the rule's organization inside a cell when there
+  is one, otherwise the whole cell. Cells that say there is no value ("н/д", "нет",
+  "n/a", "жоқ", "-") are no hints for any type; that was already promised for PERSON
+  and now holds.
+* **Party roles.** A single word that names a party ("Исполнитель", "Заказчика",
+  "Сторонами", "Party", "Орындаушы") is no longer a person's name from a model: in
+  contracts these defined terms are capitalised and spaCy tagged them PERSON.
+* **Verification.** The fresh scan of the output looks for organizations with a quoted
+  name (the output's text nodes may be joined, so unquoted names are left to the check
+  of replaced values). Names of persons and organizations are matched case-sensitively
+  in the output: `роза` after `ТОО «Роза»` is no residual.
+* **Speed.** The patterns use possessive quantifiers and a name does not start inside a
+  chain of words joined by hyphens or dots; long runs of capitalised words, hyphens,
+  digits, quotes or legal forms take linear time (under 0.2 s for 100 000 characters on
+  the test machine; a run of 50 000 digits took 19 s before the fix).
+
+### Corpus
+
+* Gold `ORGANIZATION` added where the rules find organizations in existing samples
+  (`ru-contract-01`, `ru-bank-01`, `ru-invoice-01`, `ru-requisites-01`, `kk-bank-01`,
+  `kk-contract-01`, `mixed-contract-01`, `en-contract-01`).
+* New samples: `ru-org-01` (a full Russian form, `ИП «…»`, a bare name repeated),
+  `kk-org-01` (the full Kazakh form, `«…» АҚ-мен`, a bare name), `en-org-01` (`LLC`,
+  `Ltd` at the end of a sentence, a bare name). Negatives: `neg-org-01` (`ТОО` and `АО`
+  as words of a law, a ministry, `Заказчик` and `Исполнитель`), `neg-org-02` (`The LLC`,
+  a supreme court, `Party`).
+* Model-only suggestions are not gold and are not scored: they are not replaced.
+* Gates: `ORGANIZATION` joins the 99 % gates of rule-found types.
+
+Measured 2026-12-23: text corpus 213 gold values (20 organizations), 100 % precision
+and recall for every type; documents 876 gold values in 16 files, all removed, 0
+extras, 16 of 16 verified, text and structure kept. The corpus is small and written
+alongside the rules. No adversarial review was run for this step; the checks were the
+corpus, the tests in `tests/detection/test_organization.py`, `test_table_hints.py` and
+`tests/anonymization/test_anonymizer.py`, and a probe of sentences through the full
+models.
+
+### Known limits
+
+* An organization without a legal form (`Kaspi Bank`, `Сбербанк`, `Министерство
+  финансов`, `Microsoft`) is at most a model suggestion and is kept unless approved; a
+  name after `компании` or `фирмы` alone is not found by rules. Model suggestions
+  include technologies and products; models also tag organizations as persons, and
+  those are replaced as persons.
+* A name in lower case after a form without quotes (`ТОО альфа`), a name longer than
+  four words after a form or five before an English one, and forms that are not in the
+  lists (`ГК` as a group of companies, `ПКСК`, `ТД` as a trading house) are not read.
+* `ИП Иванов` is found only when the model finds the person.
+* An organization's name is public in most documents: a bank's, a counterparty's, a
+  court's name is replaced like any other and must be rejected in review to keep it.
+* A bare name shared by two organizations gets a placeholder of its own; in review it
+  is an occurrence of both.
+* A rule's name spreads into every capitalised occurrence: `Альфа` as a word elsewhere
+  is replaced too.

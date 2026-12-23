@@ -6,6 +6,7 @@
     Келісімшартқа Тимур Асанов қол қойды және мөрін басты.
     The English version was reviewed by John Miller (john.miller@example.com).
   entities:
+    - {type: ORGANIZATION, text: "ТОО «Самұрық Логистика»"}
     - {type: PERSON, text: "Асановым Тимуром Ерланұлы"}
     - {type: KZ_IIN, text: "990131395484"}
     - {type: PERSON, text: "Тимур Асанов"}

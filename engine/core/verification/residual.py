@@ -46,6 +46,7 @@ from engine.core.detection.entity_types import (
     KZ_BIN,
     KZ_IBAN,
     KZ_IIN,
+    ORGANIZATION,
     PAYMENT_CARD,
     PERSON,
     PHONE_NUMBER,
@@ -64,6 +65,7 @@ from engine.recognizers.common.dates import (
 )
 from engine.recognizers.common.email import EmailRecognizer
 from engine.recognizers.common.ip_address import IpRecognizer
+from engine.recognizers.common.organization import OrganizationRecognizer
 from engine.recognizers.common.payment_card import PaymentCardRecognizer
 from engine.recognizers.common.phone import PhoneRecognizer
 from engine.recognizers.kazakh.bin import KzBinRecognizer
@@ -94,14 +96,20 @@ def default_scanners(
         # The output joins text nodes and lines: only an address that needs no label,
         # within one line, is an address there.
         AddressRecognizer("ru", structured_only=True, within_lines=True),
+        OrganizationRecognizer("ru", quoted_only=True),
     ]
     return [s for s in scanners if s.ENTITY in wanted]
 
 
+# Matched case-sensitively: names of people and organizations.
+_CASED = (PERSON, ORGANIZATION)
+
+
 def _occurs(value: str, index: WordIndex, entity_type: str) -> bool:
     # Names are matched case-sensitively: the approved surname "Ли" must not match the
-    # Russian particle "ли". Everything else (e-mail, codes) case-insensitively.
-    return index.contains(value.strip(), ignore_case=entity_type != PERSON)
+    # Russian particle "ли", an organization "Альфа" not "альфа-версия". Everything else
+    # (e-mail, codes) case-insensitively.
+    return index.contains(value.strip(), ignore_case=entity_type not in _CASED)
 
 
 # A date in a spreadsheet formula, as the XML holds it: "DATE(1998,3,13)".
@@ -202,7 +210,7 @@ def _kept_spans(text: str, rejected: Sequence[DetectedEntity]) -> dict[str, list
         alternatives = "|".join(_value_pattern(v) for v in sorted(texts, key=len, reverse=True))
         pattern = regex.compile(
             rf"{NOT_AFTER_WORD}(?:{alternatives}){NOT_BEFORE_WORD}",
-            0 if entity_type == PERSON else regex.I,
+            0 if entity_type in _CASED else regex.I,
         )
         spans = sorted(m.span() for m in pattern.finditer(text, overlapped=True))
         merged: list[Span] = []
@@ -241,7 +249,7 @@ class _Surface:
         value, entity_type = entity.original_text.strip(), entity.entity_type
         if entity_type == DATE_OF_BIRTH:
             return self._date_hits(value)
-        spans = list(self.index.find(value, ignore_case=entity_type != PERSON))
+        spans = list(self.index.find(value, ignore_case=entity_type not in _CASED))
         # A digit run has no extension: a phone with one is matched as text and rescanned.
         if entity_type in _DIGIT_TYPES and EXTENSION not in key:
             if entity_type not in self._digits:

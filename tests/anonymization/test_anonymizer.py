@@ -601,3 +601,106 @@ def test_one_address_written_two_ways_gets_one_placeholder(deterministic: Analyz
         "Филиал: [ADDRESS_003]."
     )
     assert result.report.verification.passed
+
+
+# --- organizations --------------------------------------------------------------------
+
+
+def with_suggestion(document: DocumentIR, analysis: AnalysisResult, value: str) -> AnalysisResult:
+    """``analysis`` plus a model's suggestion of an organization at every ``value``."""
+    from engine.core.anonymization.placeholders import assign_placeholders
+    from engine.core.detection.models import DetectedEntity, DetectionMethod
+    from engine.core.document_ir.models import Language
+
+    for block in document.blocks:
+        start = block.text.find(value)
+        while start >= 0:
+            analysis.entities.append(
+                DetectedEntity(
+                    entity_type="ORGANIZATION",
+                    original_text=value,
+                    block_id=block.id,
+                    start=start,
+                    end=start + len(value),
+                    score=0.85,
+                    language=Language.RU,
+                    location=document.location(block.id, start),
+                    detection_method=DetectionMethod.NER,
+                    recognizer="spacy:test",
+                    suggestion=True,
+                )
+            )
+            start = block.text.find(value, start + 1)
+    assign_placeholders(analysis.entities, document)
+    return analysis
+
+
+def test_organizations_share_a_placeholder_with_their_bare_name(deterministic: Analyzer) -> None:
+    text = (
+        "ТОО «Каспий Технолоджи» и «Каспий Технолоджи» ЖШС.\n"
+        "Каспий Технолоджи оплатит. АО «Альфа» и Альфа; Казахстан."
+    )
+    document, analysis = analyze(deterministic, text)
+    result = anonymize(document, analysis)
+    assert result.text == (
+        "[ORGANIZATION_001] и [ORGANIZATION_001].\n"
+        "[ORGANIZATION_001] оплатит. [ORGANIZATION_002] и [ORGANIZATION_002]; Казахстан."
+    )
+    assert result.report.verification.passed
+
+
+def test_one_decision_covers_every_spelling_of_an_organization(deterministic: Analyzer) -> None:
+    document, analysis = analyze(deterministic, "ТОО «Альфа Плюс» и Альфа Плюс; АО «Бета».")
+    first = analysis.entities[0]
+    assert [e.original_text for e in occurrences(analysis, first.id)] == [
+        "ТОО «Альфа Плюс»",
+        "Альфа Плюс",
+    ]
+    set_status_everywhere(analysis, first.id, ReviewStatus.REJECTED)
+    assert anonymize(document, analysis).text == (
+        "ТОО «Альфа Плюс» и Альфа Плюс; [ORGANIZATION_002]."
+    )
+
+
+def test_pending_suggestions_are_kept_and_reported(deterministic: Analyzer) -> None:
+    document, analysis = analyze(deterministic, "Письмо от Kbeta Group, тел. 8 701 123 45 67.")
+    with_suggestion(document, analysis, "Kbeta Group")
+    result = anonymize(document, analysis)
+    assert result.text == "Письмо от Kbeta Group, тел. [PHONE_NUMBER_001]."
+    assert result.report.suggestions_kept == 1
+    assert result.report.pending_redacted == 1
+    assert [w.code for w in result.report.warnings] == ["suggestions_kept"]
+    assert "Kbeta" not in result.report.model_dump_json()
+    assert result.report.verification.passed  # kept on purpose, not a leak
+
+
+def test_suggestions_do_not_block_the_fail_policy(deterministic: Analyzer) -> None:
+    document, analysis = analyze(deterministic, "Письмо от Kbeta Group, тел. 8 701 123 45 67.")
+    with_suggestion(document, analysis, "Kbeta Group")
+    set_status_where(analysis, ReviewStatus.APPROVED, entity_type="PHONE_NUMBER")
+    result = anonymize(document, analysis, pending=PendingPolicy.FAIL)
+    assert "Kbeta Group" in result.text
+
+
+def test_an_approved_suggestion_is_replaced(deterministic: Analyzer) -> None:
+    document, analysis = analyze(deterministic, "Kbeta Group пишет. Снова Kbeta Group.")
+    with_suggestion(document, analysis, "Kbeta Group")
+    first = analysis.entities[0]
+    assert set_status_everywhere(analysis, first.id, ReviewStatus.APPROVED) == 2
+    result = anonymize(document, analysis)
+    assert result.text == "[ORGANIZATION_001] пишет. Снова [ORGANIZATION_001]."
+    assert result.report.suggestions_kept == 0
+
+
+def test_verification_finds_a_quoted_organization_left_behind(deterministic: Analyzer) -> None:
+    from engine.core.verification.residual import default_scanners, verify_output
+
+    report = verify_output(
+        "Договор с ТОО «Бета Сервис» подписан.", [], [], default_scanners(["ORGANIZATION"])
+    )
+    assert not report.passed
+    # An organization's name is matched case-sensitively: the word, not the name.
+    document, analysis = analyze(deterministic, "ТОО «Роза» и роза в вазе.")
+    result = anonymize(document, analysis)
+    assert result.text == "[ORGANIZATION_001] и роза в вазе."
+    assert result.report.verification.passed

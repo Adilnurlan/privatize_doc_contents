@@ -1,6 +1,7 @@
 """Quality gates on the synthetic corpus (CLAUDE.md §13).
 
-* Deterministic identifiers: 99 %+ exact precision and recall (the stated target).
+* Deterministic identifiers: 99 %+ exact precision and recall (the stated target). Rule
+  categories (addresses, organizations by legal form) are held to the same gate.
 * Negative samples: no detections at all.
 * Names (English, Russian): regression floors, set below the current scores. The corpus is
   small and was written alongside the heuristics, so these numbers are optimistic; they
@@ -28,6 +29,7 @@ DETERMINISTIC = (
     "IP_ADDRESS",
     "DATE_OF_BIRTH",
     "ADDRESS",
+    "ORGANIZATION",
 )
 SAMPLES = load_corpus(CORPUS.glob("*.yaml"))
 

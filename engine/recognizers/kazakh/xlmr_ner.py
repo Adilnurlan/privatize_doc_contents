@@ -1,4 +1,5 @@
-"""Kazakh person names with XLM-RoBERTa large fine-tuned on KazNERD, run with ONNX Runtime.
+"""Kazakh person names (and organizations, as suggestions) with XLM-RoBERTa large
+fine-tuned on KazNERD, run with ONNX Runtime.
 
 Model: ``yeshpanovrustem/xlm-roberta-large-kaznerd`` (CC BY 4.0), exported to ONNX and
 int8-quantized by ``scripts/export_kazakh_ner.py``. The model directory is verified against
@@ -28,11 +29,11 @@ import numpy as np
 import regex
 from presidio_analyzer import AnalysisExplanation, LocalRecognizer, RecognizerResult
 
-from engine.core.detection.entity_types import PERSON
+from engine.core.detection.entity_types import MODEL_ORGANIZATION, PERSON
 from engine.core.detection.models import DetectionMethod
 from engine.models.registry import KAZAKH_NER, models_dir, verify_model_dir
 from engine.recognizers.base import DETECTION_METHOD_KEY
-from engine.recognizers.ner.spacy_ner import refine_person_span
+from engine.recognizers.ner.spacy_ner import refine_span
 
 __all__ = ["KazakhNerRecognizer", "decode_iob", "split_words"]
 
@@ -79,7 +80,8 @@ def decode_iob(predictions: list[WordPrediction]) -> list[tuple[int, int, str, f
 
 class KazakhNerRecognizer(LocalRecognizer):
     name: str
-    ENTITIES: ClassVar[tuple[str, ...]] = (PERSON,)
+    # Organizations are only suggestions for review (see the analyzer).
+    ENTITIES: ClassVar[tuple[str, ...]] = (PERSON, MODEL_ORGANIZATION)
 
     def __init__(
         self,
@@ -180,8 +182,7 @@ class KazakhNerRecognizer(LocalRecognizer):
             if score < self.min_score:
                 continue
             span = (words[first][0], words[last][1])
-            spans = refine_person_span(text, *span) if entity_type == PERSON else [span]
-            for start, end in spans:
+            for start, end in refine_span(entity_type, text, *span):
                 results.append(self._result(entity_type, start, end, kind, score))
         return results
 

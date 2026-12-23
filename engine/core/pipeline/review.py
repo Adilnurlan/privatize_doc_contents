@@ -21,6 +21,7 @@ from engine.core.detection.entity_types import (
     KZ_BIN,
     KZ_IBAN,
     KZ_IIN,
+    ORGANIZATION,
     PAYMENT_CARD,
     PHONE_NUMBER,
 )
@@ -33,6 +34,7 @@ from engine.core.detection.models import (
 from engine.core.document_ir.models import DocumentIR, Language
 from engine.core.text_search import NOT_AFTER_WORD, NOT_BEFORE_WORD
 from engine.recognizers.common.dates import date_keys, find_dates
+from engine.recognizers.common.organization import same_organization
 
 __all__ = [
     "add_manual_entity",
@@ -80,6 +82,7 @@ _KEYED_TYPES = frozenset(
         KZ_BIN,
         KZ_IBAN,
         KZ_IIN,
+        ORGANIZATION,
         PAYMENT_CARD,
         PHONE_NUMBER,
     }
@@ -89,6 +92,11 @@ _KEYED_TYPES = frozenset(
 def _same_entity_value(entity_type: str, a: str, b: str) -> bool:
     if same_value(a, b):
         return True
+    if entity_type == ORGANIZATION:
+        # "ТОО «Альфа»" and "Альфа" found elsewhere; not "АО «Альфа»".
+        return same_organization(
+            normalization_key(ORGANIZATION, a), normalization_key(ORGANIZATION, b)
+        )
     return entity_type in _KEYED_TYPES and normalization_key(entity_type, a) == normalization_key(
         entity_type, b
     )

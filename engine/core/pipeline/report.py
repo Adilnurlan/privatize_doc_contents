@@ -74,6 +74,8 @@ WARNING_KINDS: dict[str, WarningKind] = {
     "encoding_cp1251": WarningKind.LIMITED,
     "kk_ner_unavailable": WarningKind.LIMITED,
     "placeholder_collision": WarningKind.LIMITED,
+    # model suggestions nobody approved were kept
+    "suggestions_kept": WarningKind.LIMITED,
     "xlsx_formulas_without_values": WarningKind.LIMITED,
     # worth a look
     "docx_comments": WarningKind.ATTENTION,
@@ -171,6 +173,7 @@ class DocumentReport(BaseModel):
     replaced_by_type: dict[str, int] = Field(default_factory=dict)
     approved: int = 0
     pending_redacted: int = 0
+    suggestions_kept: int = 0
     rejected: int = 0
     warnings: list[ReportWarning] = Field(default_factory=list)
     verification: VerificationReport | None = None
@@ -196,7 +199,13 @@ def build_document_report(
     ``output`` is given only when it passed verification."""
     import hashlib
 
-    statuses = Counter(e.status for e in analysis.entities)
+    # A suggestion left pending was kept, not replaced unreviewed: it is no undecided
+    # detection.
+    statuses = Counter(
+        e.status
+        for e in analysis.entities
+        if not (e.suggestion and e.status is ReviewStatus.PENDING)
+    )
     decided = statuses[ReviewStatus.APPROVED] + statuses[ReviewStatus.REJECTED]
     if decided == 0:
         review = HumanReview.NONE
@@ -251,6 +260,7 @@ def build_document_report(
         replaced_by_type=dict(sorted(export.replaced_by_type.items())) if export else {},
         approved=export.approved if export else 0,
         pending_redacted=export.pending_redacted if export else 0,
+        suggestions_kept=export.suggestions_kept if export else 0,
         rejected=export.rejected if export else 0,
         warnings=warnings,
         verification=export.verification if export else None,

@@ -154,6 +154,9 @@ def _print_summary(analysis: AnalysisResult) -> None:
         + "  ".join(f"{t}={n}" for t, n in sorted(by_type.items()))
     )
     _err("review: " + "  ".join(f"{s}={n}" for s, n in sorted(by_status.items())))
+    suggestions = sum(e.suggestion for e in analysis.entities)
+    if suggestions:
+        _err(f"model suggestions (kept unless approved): {suggestions}")
     conflicts = sum(e.conflict for e in analysis.entities)
     if conflicts:
         _err(f"overlapping detections to check: {conflicts}")
@@ -208,6 +211,7 @@ def _print_report(report: DocumentReport) -> None:
         _err(
             f"approved: {report.approved}, pending redacted: {report.pending_redacted}, "
             f"rejected (kept): {report.rejected}"
+            + (f", suggestions kept: {report.suggestions_kept}" if report.suggestions_kept else "")
         )
     v = report.verification
     if v is None:
@@ -392,6 +396,7 @@ def review(
             f"{entity.detection_method.value}  {entity.language.value}  "
             f"{_where(entity.location)}  {entity.status.value}  -> {entity.replacement}"
             + ("  (overlaps another detection)" if entity.conflict else "")
+            + ("  (model suggestion: kept unless approved)" if entity.suggestion else "")
             + (f"  ({len(same)} pending occurrences)" if len(same) > 1 else "")
         )
         marked = typer.style(f"[{entity.original_text}]", bold=True, fg="red")
