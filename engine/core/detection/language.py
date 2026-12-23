@@ -18,7 +18,11 @@ Detection is a deterministic script heuristic (no model, no network):
   dative ``-ға/-қа``): Russian grammar never produces those, so "Сәрсенбаевтың" counts
   as a Kazakh-marked word while "Сәрсенбаев" does not.
 
-Known limitation: Kazakh written in the Latin alphabet is detected as English.
+* Latin: Kazakh if enough words carry a letter of the Kazakh Latin alphabets
+  (ä ğ ñ ö ū ü ş ı, á ǵ ń ó ú ý, a ``q`` not in ``qu``) or are Kazakh function words
+  (:func:`engine.core.kazakh_latin.is_kazakh_latin`); otherwise English. The analyzer
+  reads a Kazakh run in Latin letters through its Cyrillic transliteration. A Latin
+  sentence with no frequent English word either is classified by its neighbours.
 
 The thresholds are first estimates, to be tuned on the benchmark corpus.
 """
@@ -31,6 +35,7 @@ from typing import Protocol
 import regex
 
 from engine.core.document_ir.models import Language
+from engine.core.kazakh_latin import is_kazakh_latin
 
 __all__ = [
     "KAZAKH_LETTERS",
@@ -54,6 +59,13 @@ KAZAKH_FUNCTION_WORDS = frozenset({"деп", "мен", "бен", "пен", "ос
 _CYRILLIC_WORD = regex.compile(r"[\u0400-\u04ff]+")
 # Kazakh case endings with Kazakh-only letters, after a stem of at least three letters.
 _KAZAKH_CASE_ENDING = regex.compile(r"\p{L}{3,}(?:[ндт][ыі]ң|[ғқ]а)")
+# Frequent English words: a Latin sentence without any, and without Kazakh letters, is
+# classified by its neighbours (a line of labels and values).
+_ENGLISH_WORD = regex.compile(
+    r"\b(?:the|and|of|to|in|for|with|by|is|are|was|were|be|on|at|from|as|this|that|"
+    r"please|dear|our|your|we|you|it|or|not|has|have|will|an|a|i)\b",
+    regex.IGNORECASE,
+)
 # A sentence this short cannot be classified reliably; it joins its neighbour's run.
 MIN_LETTERS = 12
 
@@ -78,7 +90,8 @@ class ScriptLanguageDetector:
         if latin == cyrillic == 0:
             return Language.UNKNOWN
         if latin > ENGLISH_DOMINANCE * cyrillic:
-            return Language.EN
+            # Kazakh in the Latin alphabet (2021 or 2018): Kazakh letters or words.
+            return Language.KK if is_kazakh_latin(text) else Language.EN
         words = _CYRILLIC_WORD.findall(text)
         lower_words = [w for w in words if w[0].islower()]
         inflected = [w for w in words if w[0].isupper() and _KAZAKH_CASE_ENDING.fullmatch(w)]
@@ -197,6 +210,10 @@ def language_runs(
         chunk = text[start:end]
         letters = sum(c.isalpha() for c in chunk)
         language = detector.detect(chunk) if letters >= MIN_LETTERS else None
+        if language is Language.EN and not _ENGLISH_WORD.search(chunk):
+            # Latin letters with neither English words nor Kazakh letters ("tel.: …,
+            # el. poshta: …, JSK KZ57 …"): the language of the sentences around it.
+            language = None
         labelled.append((start, end, language))
 
     known = [lang for _, _, lang in labelled if lang not in (None, Language.UNKNOWN)]

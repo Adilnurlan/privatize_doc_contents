@@ -1,6 +1,12 @@
 """Evaluate the installed Kazakh NER model on the KazNERD test split (exact-match F1).
 
     uv run python scripts/eval_kazakh_ner.py path/to/IOB2_test.txt [--limit N]
+        [--latin 2021|2018 [--transliterate]]
+
+``--latin`` writes every sentence in that Latin alphabet first (Phase 4, step 4): the
+model alone on Kazakh in Latin letters. With ``--transliterate`` the Latin text is
+turned back into Cyrillic by the engine's rules (``engine.core.kazakh_latin``), as the
+engine does, before the model sees it.
 
 KazNERD (CC BY 4.0): https://github.com/IS2AI/KazNERD, file ``KazNERD/IOB2_test.txt``.
 The gold tokens are fed to the model as words, so scores are comparable with the model
@@ -20,6 +26,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from engine.core.kazakh_latin import kazakh_latin_version, to_cyrillic, to_latin  # noqa: E402
 from engine.offline import block_network  # noqa: E402
 from engine.recognizers.kazakh.xlmr_ner import KazakhNerRecognizer, decode_iob  # noqa: E402
 
@@ -50,7 +57,11 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("test_file", type=Path)
     parser.add_argument("--limit", type=int, default=None)
+    parser.add_argument("--latin", choices=("2021", "2018"), default=None)
+    parser.add_argument("--transliterate", action="store_true")
     args = parser.parse_args()
+    if args.transliterate and not args.latin:
+        parser.error("--transliterate needs --latin")
 
     block_network()
     sentences = read_iob(args.test_file)[: args.limit]
@@ -61,6 +72,11 @@ def main() -> None:
     started = time.perf_counter()
     for index, sentence in enumerate(sentences, 1):
         tokens = [t for t, _ in sentence]
+        if args.latin:
+            tokens = [to_latin(t, args.latin).text or t for t in tokens]
+            if args.transliterate:
+                version = kazakh_latin_version(" ".join(tokens))
+                tokens = [to_cyrillic(t, version).text or t for t in tokens]
         text = " ".join(tokens)
         words = []
         position = 0

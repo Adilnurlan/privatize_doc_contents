@@ -152,3 +152,34 @@ def test_a_name_added_by_hand_joins_its_person() -> None:
     assign_placeholders(entities[:1], doc)
     fill_missing_placeholders(entities, doc)
     assert entities[1].suggested_replacement == entities[0].suggested_replacement
+
+
+def test_one_name_in_three_scripts_is_one_person() -> None:
+    names = [
+        "Сәрсенбаев Асқар Қайратұлы",
+        "Сарсенбаев Аскар Кайратович",
+        "Särsenbaev Asqar",
+        "Sársenbaev A.Q.",
+        "Askar Sarsenbayev",
+        "Asqar Särsenbaevtyñ",
+    ]
+    text = "; ".join(names)
+    assert set(_placeholders(text, names)) == {"[PERSON_001]"}
+
+
+def test_kazakh_and_russian_spellings_are_one() -> None:
+    pairs = [
+        ("Рахымова Жанна", "Рахимова Жанна"),
+        ("Бауыржан Ысқақов", "Бауржан Искаков"),
+        ("Гүлнара Омарова", "Гульнара Омарова"),
+        ("Zhanibek Aliev", "Әлиев Жәнібек Маратұлы"),
+        ("Kenjebaev Ashat Maratuly", "Kenjebaev A.M."),
+    ]
+    for a, b in pairs:
+        assert len(set(_placeholders(f"{a}; {b}", [a, b]))) == 1, (a, b)
+
+
+def test_spellings_never_join_two_people() -> None:
+    names = ["Есенов Арман", "Esenova Aigerim", "Ахмедов Арман", "Akhmetov Arman"]
+    text = "; ".join(names)
+    assert len(set(_placeholders(text, names))) == 4

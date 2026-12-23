@@ -44,14 +44,18 @@ from engine.core.detection.entity_types import (
     PERSON,
     PHONE_NUMBER,
 )
+from engine.core.kazakh_latin import to_latin
 from engine.evaluation.corpus import Sample, Span
 from engine.recognizers.kazakh.identifiers import kz_check_digit
 
-__all__ = ["KINDS", "LANGS", "SPLITS", "generate", "kk_case", "ru_case"]
+__all__ = ["KINDS", "LANGS", "LATIN", "SPLITS", "generate", "kk_case", "ru_case"]
 
 Split = Literal["dev", "held-out"]
 SPLITS: tuple[Split, ...] = ("dev", "held-out")
-LANGS = ("ru", "kk", "en", "mixed")
+# "kk-latn": the Kazakh templates written in the Latin alphabet, 2021 and 2018 versions in
+# turn (Phase 4, step 4).
+LANGS = ("ru", "kk", "en", "mixed", "kk-latn")
+LATIN = "kk-latn"
 KINDS = ("contract", "form", "cv", "letter")
 
 Case = Literal["nom", "gen", "dat", "acc", "ins"]
@@ -1229,13 +1233,44 @@ def generate(
     samples = []
     for lang in langs:
         for kind in kinds:
-            template = TEMPLATES[(lang, kind)]
+            template = TEMPLATES[("kk" if lang == LATIN else lang, kind)]
             for index in range(count):
                 # Reproducible test data, not secrets.
                 rng = random.Random(f"{split}/{seed}/{lang}/{kind}/{index}")  # noqa: S311
                 writer = _Writer()
                 template(writer, _Gen(rng, split))
                 sample_id = f"{split}-{lang}-{kind}-{index:03d}"
+                text = writer.text
                 gold, people = tuple(sorted(writer.gold)), tuple(sorted(writer.people))
-                samples.append(Sample(sample_id, lang, kind, writer.text, gold, people))
+                if lang == LATIN:
+                    text, gold, people = _in_latin(
+                        text, gold, people, "2021" if index % 2 else "2018"
+                    )
+                samples.append(Sample(sample_id, lang, kind, text, gold, people))
     return samples
+
+
+def _in_latin(
+    text: str,
+    gold: tuple[tuple[int, int, str], ...],
+    people: tuple[tuple[int, int, int], ...],
+    version: Literal["2021", "2018"],
+) -> tuple[str, tuple[tuple[int, int, str], ...], tuple[tuple[int, int, int], ...]]:
+    """The sample in Latin letters, its spans moved with it. Latin text (e-mail
+    addresses, "LLP") and digits are kept as they are."""
+    latin = to_latin(text, version)
+    # The first Latin character of each Cyrillic offset, and of the text's end.
+    first: dict[int, int] = {}
+    for index, source in enumerate(latin.offsets):
+        first.setdefault(source, index)
+
+    def at(offset: int) -> int:
+        while offset not in first:  # a letter that has no Latin form (ь, ъ)
+            offset += 1
+        return first[offset]
+
+    return (
+        latin.text,
+        tuple((at(s), at(e), t) for s, e, t in gold),
+        tuple((at(s), at(e), p) for s, e, p in people),
+    )

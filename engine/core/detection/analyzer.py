@@ -32,6 +32,7 @@ from engine.core.anonymization.placeholders import assign_placeholders
 from engine.core.detection.birth_dates import link_birth_dates, unlabelled_dates_warning
 from engine.core.detection.conflicts import resolve_conflicts
 from engine.core.detection.entity_types import (
+    ADDRESS,
     DATE_OF_BIRTH,
     MODEL_ORGANIZATION,
     ORGANIZATION,
@@ -55,6 +56,7 @@ from engine.core.detection.presidio_adapter import to_entity
 from engine.core.detection.propagation import propagate
 from engine.core.detection.table_hints import author_hints, column_hints
 from engine.core.document_ir.models import DocumentIR, Language
+from engine.core.kazakh_latin import is_latin_script, to_cyrillic
 from engine.models.registry import ModelIntegrityError, ModelNotInstalledError
 from engine.recognizers.registry import build_registry
 from engine.safe_logging import sensitive_values
@@ -164,6 +166,11 @@ class Analyzer:
                 recognizers[language] = other(language.value)
         return recognizers
 
+    def _analyze_kazakh_latin(self, text: str, entities: list[str]) -> list[RecognizerResult]:
+        return _analyze_kazakh_latin_with(
+            self.engine, text, entities, self.settings.score_threshold
+        )
+
     def analyze(self, document: DocumentIR) -> AnalysisResult:
         entities: list[DetectedEntity] = []
         runs: dict[str, list[LanguageRun]] = {}
@@ -196,13 +203,17 @@ class Analyzer:
                         if any(c.isalpha() for c in text)
                         else self.nlp_engine.tokenize_only(text, run.language.value)
                     )
-                    results_cache[key] = self.engine.analyze(
-                        text=text,
-                        language=run.language.value,
-                        entities=asked.get(run.language, entity_types),
-                        score_threshold=self.settings.score_threshold,
-                        nlp_artifacts=artifacts,
-                    )
+                    wanted = asked.get(run.language, entity_types)
+                    if run.language is Language.KK and is_latin_script(text):
+                        results_cache[key] = self._analyze_kazakh_latin(text, wanted)
+                    else:
+                        results_cache[key] = self.engine.analyze(
+                            text=text,
+                            language=run.language.value,
+                            entities=wanted,
+                            score_threshold=self.settings.score_threshold,
+                            nlp_artifacts=artifacts,
+                        )
                 for result in results_cache[key]:
                     entity = to_entity(
                         result,
@@ -264,6 +275,53 @@ class Analyzer:
             entities=entities,
             warnings=warnings,
         )
+
+
+# Found in Kazakh written in Latin letters as it is: e-mail addresses, numbers and codes,
+# which transliteration would spoil ("CASPKZKA", "a.nurlanova@example.kz").
+_IN_ANY_SCRIPT_EXCLUDED = frozenset({PERSON, ORGANIZATION, MODEL_ORGANIZATION, ADDRESS})
+# Found in its Cyrillic transliteration: by the Kazakh model and the Kazakh rules.
+_FROM_CYRILLIC = frozenset({PERSON, ORGANIZATION, MODEL_ORGANIZATION, ADDRESS, DATE_OF_BIRTH})
+
+
+def _analyze_kazakh_latin_with(
+    engine: AnalyzerEngine, text: str, entities: list[str], threshold: float
+) -> list[RecognizerResult]:
+    """Kazakh in Latin letters (Phase 4, step 4): identifiers in the text as it is,
+    names, organizations, addresses and dates in its Cyrillic transliteration, their
+    spans moved back to the Latin text."""
+    direct = engine.analyze(
+        text=text,
+        language=Language.KK.value,
+        entities=[e for e in entities if e not in _IN_ANY_SCRIPT_EXCLUDED],
+        score_threshold=threshold,
+    )
+    cyrillic = to_cyrillic(text)
+    found: list[RecognizerResult] = list(direct)
+    for result in engine.analyze(
+        text=cyrillic.text,
+        language=Language.KK.value,
+        entities=[e for e in entities if e in _FROM_CYRILLIC],
+        score_threshold=threshold,
+    ):
+        # The name filter knows months and labels in Cyrillic: "24 qarasha" is a date.
+        if result.entity_type == PERSON and not is_plausible_person(
+            cyrillic.text, result.start, result.end
+        ):
+            continue
+        start, end = cyrillic.source_span(result.start, result.end)
+        if start < end:
+            found.append(
+                RecognizerResult(
+                    entity_type=result.entity_type,
+                    start=start,
+                    end=end,
+                    score=result.score,
+                    analysis_explanation=result.analysis_explanation,
+                    recognition_metadata=result.recognition_metadata,
+                )
+            )
+    return found
 
 
 def _language_at(runs: dict[str, list[LanguageRun]]) -> Callable[[str, int], Language]:

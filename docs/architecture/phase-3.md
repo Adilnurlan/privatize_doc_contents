@@ -275,7 +275,7 @@ the tests themselves come with step 6.
   name is. Categories apply to documents added afterwards. The screen also says what is
   stored (only the token and these settings; documents live in the engine's memory),
   which languages are detected and how (per sentence, by script; Kazakh in Latin letters
-  is taken for English), and that custom dictionaries and rules are not available yet.
+  was taken for English until Phase 4, step 4), and that custom dictionaries and rules are not available yet.
 * **Export.** The options start from the settings and can be changed for one export.
   The output is chosen in the system's save dialog (the window's second and last dialog
   permission, `dialog:allow-save`), suggested as `name.anonymized.ext` next to the

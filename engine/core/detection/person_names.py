@@ -25,6 +25,7 @@ Kazakh letters are folded to their Russian counterparts in the keys (Сәрсе�
 
 from __future__ import annotations
 
+import functools
 import itertools
 import unicodedata
 from collections.abc import Iterable
@@ -33,6 +34,14 @@ from typing import Literal
 
 import regex
 
+from engine.core.kazakh_latin import (
+    is_kazakh_latin,
+    is_latin_script,
+    kazakh_latin_version,
+    to_cyrillic,
+    to_latin,
+)
+
 __all__ = [
     "NameReading",
     "compatible",
@@ -40,6 +49,7 @@ __all__ = [
     "other_forms",
     "readings",
     "same_person",
+    "skeleton",
     "surname_forms",
 ]
 
@@ -397,8 +407,12 @@ def _likely_layouts(
 
 
 def readings(text: str) -> list[NameReading]:
-    """Every consistent reading of the name ``text``; empty if it is not shaped like one."""
-    text = _POSSESSIVE.sub("", text.strip())
+    """Every consistent reading of the name ``text``; empty if it is not shaped like one.
+
+    A Kazakh name in Latin letters ("Zarına Toqtarovanyń") is read in its Cyrillic
+    transliteration, endings and all; another Latin name as it is.
+    """
+    text = _in_cyrillic(_POSSESSIVE.sub("", text.strip()))
     comma = "," in text
     initials = [m.group()[0] for m in _INITIAL.finditer(text)]
     without = _INITIAL.sub(" ", text)
@@ -454,16 +468,18 @@ def _reading_order(reading: NameReading) -> tuple[str, ...]:
 
 def compatible(a: NameReading, b: NameReading) -> bool:
     """Nothing in ``a`` and ``b`` disagrees: surname, sex, first name, patronymic and
-    their initials, where both have them."""
+    their initials, where both have them. Names compare by :func:`skeleton`: one name in
+    Kazakh, Russian and Latin spelling is one."""
+    if a.sex and b.sex and a.sex != b.sex:
+        return False
     pairs = (
         (a.surname, b.surname),
-        (a.sex, b.sex),
         (a.given, b.given),
         (a.given_initial, b.given_initial),
         (a.patronymic, b.patronymic),
         (a.patronymic_initial, b.patronymic_initial),
     )
-    return all(x is None or y is None or x == y for x, y in pairs)
+    return all(x is None or y is None or skeleton(x) == skeleton(y) for x, y in pairs)
 
 
 def same_person(a: NameReading, b: NameReading) -> bool:
@@ -471,9 +487,75 @@ def same_person(a: NameReading, b: NameReading) -> bool:
     share a surname or a first name."""
     if not compatible(a, b):
         return False
-    shared_surname = a.surname is not None and a.surname == b.surname
-    shared_given = a.given is not None and a.given == b.given
+    shared_surname = a.surname is not None and b.surname is not None
+    shared_given = a.given is not None and b.given is not None
     return shared_surname or shared_given
+
+
+# --- Spellings ------------------------------------------------------------------------
+
+# Cyrillic, after fold(): the sound each letter stands for, in plain Latin letters.
+_SKELETON_CYRILLIC = {
+    "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ж": "zh", "з": "z",
+    "и": "i", "й": "i", "к": "k", "л": "l", "м": "m", "н": "n", "о": "o", "п": "p",
+    "р": "r", "с": "s", "т": "t", "у": "u", "ф": "f", "х": "kh", "ц": "ts", "ч": "ch",
+    "ш": "sh", "щ": "shch", "ъ": "", "ы": "i", "ь": "", "э": "e", "ю": "iu", "я": "ia",
+}  # fmt: skip
+# Latin letters of the Kazakh alphabets and of passports, to the same plain letters.
+_SKELETON_LATIN = {
+    "ä": "a", "á": "a", "ğ": "g", "ǵ": "g", "ñ": "n", "ń": "n", "ö": "o", "ó": "o",
+    "ū": "u", "ü": "u", "ú": "u", "ý": "u", "ş": "sh", "ı": "i", "é": "e", "j": "zh",
+    "q": "k", "y": "i", "c": "ts", "x": "ks", "w": "u",
+}  # fmt: skip
+_SKELETON_RULES = (
+    (regex.compile(r"tsh"), "ch"),  # 2021 "tş"
+    (regex.compile(r"(?<![kzsc])h"), "kh"),  # 2021 "h" for х
+    (regex.compile(r"i+e"), "e"),  # "Yerlan", "Sarsenbayev", "Grigoryev": е, ье
+    (regex.compile(r"i+"), "i"),  # "Daniiar", "Daniyar", "Данияр"
+    (regex.compile(r"ui(?=[^aeiou])"), "u"),  # "Бауыржан", "Bauyrzhan", "Бауржан"
+)
+
+
+@functools.lru_cache(maxsize=4096)
+def skeleton(value: str) -> str:
+    """The plain-letter skeleton a name is compared by, whatever its alphabet:
+    "Сәрсенбаев", "Сарсенбаев", "Särsenbaev" and "Sarsenbayev" share "sarsenbaev";
+    "Рахымов" and "Rakhimov", "Бауыржан" and "Baurzhan", "Гүлнара" and "Гульнара" too.
+    It is looser than the spellings, never used to write anything."""
+    lower = regex.sub(r"\p{Mn}", "", fold(value))  # "İ" folds to "i" and a dot
+    out = []
+    for char in lower:
+        out.append(_SKELETON_CYRILLIC.get(char, _SKELETON_LATIN.get(char, char)))
+    result = "".join(out)
+    for pattern, replacement in _SKELETON_RULES:
+        result = pattern.sub(replacement, result)
+    return result
+
+
+def _in_cyrillic(text: str) -> str:
+    """A Kazakh or Russian name in Latin letters, in Cyrillic; any other text as it is.
+
+    Kazakh Latin letters tell a Kazakh name ("Särsenbaev Asqar"); a passport spelling
+    ("Zhanibek Aliev", "Kenjebaev Ashat Maratuly") is told by the shape of its
+    surname or patronymic in Cyrillic. "Laura Bennett" stays as it is.
+    """
+    if not is_latin_script(text):
+        return text
+    cyrillic = to_cyrillic(text).text
+    if is_kazakh_latin(text):
+        return cyrillic
+    words = _WORD.findall(_INITIAL.sub(" ", cyrillic))
+    if any(_PASSPORT_SHAPE.search(w.lower()) for w in words):
+        return cyrillic
+    return text
+
+
+# A surname or patronymic in the nominative, as passports write them: "Aliev",
+# "Kenzhebaeva", "Maratuly", "Sergeevich". Not "Steven" (Стевен).
+_PASSPORT_SHAPE = regex.compile(
+    r"\p{L}{2,}(?:ов|ев|ёв|ова|ева|ёва|ский|цкий|ская|цкая|улы|ұлы|кызы|қызы|ович|евич|"
+    r"овна|евна|ична)$"
+)
 
 
 # --- Forms to look for ---------------------------------------------------------------
@@ -509,6 +591,11 @@ def other_forms(text: str) -> set[str]:
     not decline; only its initials forms are given ("L. Bennett").
     """
     forms: set[str] = set()
+    if _in_cyrillic(text) != text:  # Kazakh in Latin letters: the forms, written back
+        version = kazakh_latin_version(text)
+        forms = {to_latin(f, version).text for f in other_forms(_in_cyrillic(text))}
+        forms.discard(text)
+        return forms
     if not _CYRILLIC.search(text):
         words = _WORD.findall(_POSSESSIVE.sub("", text.strip()))
         if len(words) == 2 and "," not in text and not _INITIAL.search(text):
@@ -525,6 +612,9 @@ def surname_forms(text: str) -> set[str]:
     "Сапаровым", "Сапаровтың" after "Сапаров Ержан". Only -ов / -ев / -ин / -ын /
     -ский / -цкий surnames, which are seldom anything else."""
     forms: set[str] = set()
+    if _in_cyrillic(text) != text:
+        version = kazakh_latin_version(text)
+        return {to_latin(f, version).text for f in surname_forms(_in_cyrillic(text))}
     if not _CYRILLIC.search(text):
         return forms
     for layout, combination in _complete_analyses(text):

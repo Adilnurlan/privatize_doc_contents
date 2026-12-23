@@ -102,7 +102,7 @@ def evaluate_consistency(
 
 def format_consistency(result: dict[str, ConsistencyCounts]) -> str:
     header = (
-        f"{'lang':6} {'names':>6} {'found':>6} {'people':>7} {'split':>7} "
+        f"{'lang':7} {'names':>6} {'found':>6} {'people':>7} {'split':>7} "
         f"{'placeh.':>8} {'merged':>7}"
     )
     lines = [header, "-" * len(header)]
@@ -111,7 +111,7 @@ def format_consistency(result: dict[str, ConsistencyCounts]) -> str:
         split = c.split / c.people if c.people else 0.0
         merged = c.merged / c.placeholders if c.placeholders else 0.0
         lines.append(
-            f"{lang:6} {c.names:6} {c.found:6} {c.people:7} {split:7.1%} "
+            f"{lang:7} {c.names:6} {c.found:6} {c.people:7} {split:7.1%} "
             f"{c.placeholders:8} {merged:7.1%}"
         )
     lines.append(

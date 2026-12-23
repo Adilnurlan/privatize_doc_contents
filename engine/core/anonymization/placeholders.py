@@ -34,8 +34,8 @@ genitive, or a woman) next to ``Иванов Иван`` keeps its own placeholde
 one placeholder would change what the document says; a person under two only loses the
 link between them, which the reviewer sees.
 
-Known limitation: a name in two scripts (``Сарсенбаев`` / ``Sarsenbayev``) gets two
-placeholders.
+Names compare by their spelling skeleton (:func:`~engine.core.detection.person_names.skeleton`):
+``Сәрсенбаев``, ``Сарсенбаев``, ``Särsenbaev`` and ``Sarsenbayev`` are one name.
 """
 
 from __future__ import annotations
@@ -64,7 +64,13 @@ from engine.core.detection.entity_types import (
     PHONE_NUMBER,
 )
 from engine.core.detection.models import DetectedEntity, ProcessingWarning
-from engine.core.detection.person_names import NameReading, compatible, readings, same_person
+from engine.core.detection.person_names import (
+    NameReading,
+    compatible,
+    readings,
+    same_person,
+    skeleton,
+)
 from engine.core.document_ir.models import DocumentIR
 from engine.recognizers.common.address import address_key
 from engine.recognizers.common.bic import normalize_bic
@@ -239,7 +245,14 @@ def _person_keys(
             continue
         # Its own person, shared with the same name in another case ("Иванов И.И.",
         # "Иванову И.И.").
-        shape = frozenset((r.surname, r.given_initial, r.patronymic_initial, r.sex) for r in found)
+        shape = frozenset(
+            (
+                *(skeleton(x) if x else None for x in (r.surname, r.given_initial)),
+                skeleton(r.patronymic_initial) if r.patronymic_initial else None,
+                r.sex,
+            )
+            for r in found
+        )
         if shape not in alone:
             people.append([])
             alone[shape] = len(people) - 1
@@ -274,11 +287,15 @@ def _known(found: list[NameReading], person: list[list[NameReading]]) -> bool:
     the person: as some form of their name has it, or by its initial. Initials alone
     take two: "Михаил Сергеевич" is "Алексеев М.С.", "Михаил" alone is not."""
     forms = [r for name in person for r in name]
-    surnames = {r.surname for r in forms}
-    given = {r.given for r in forms}
-    given_initials = {r.given_initial for r in forms}
-    patronymics = {r.patronymic for r in forms}
-    patronymic_initials = {r.patronymic_initial for r in forms}
+
+    def keys(values: Iterable[str | None]) -> set[str]:
+        return {skeleton(v) for v in values if v is not None}
+
+    surnames = keys(r.surname for r in forms)
+    given = keys(r.given for r in forms)
+    given_initials = keys(r.given_initial for r in forms)
+    patronymics = keys(r.patronymic for r in forms)
+    patronymic_initials = keys(r.patronymic_initial for r in forms)
 
     def known(r: NameReading) -> bool:
         exact = by_initial = 0
@@ -289,9 +306,9 @@ def _known(found: list[NameReading], person: list[list[NameReading]]) -> bool:
         ):
             if value is None:
                 continue
-            if value in values:
+            if skeleton(value) in values:
                 exact += 1
-            elif initial is not None and initial in initials:
+            elif initial is not None and skeleton(initial) in initials:
                 by_initial += 1
             else:
                 return False
@@ -305,7 +322,7 @@ def _known(found: list[NameReading], person: list[list[NameReading]]) -> bool:
 def _decided(found: list[NameReading]) -> bool:
     """The readings agree on the surname, where they have one: "Иванова" does not
     (Иванов in the genitive, or Иванова)."""
-    return len({r.surname for r in found if r.surname}) <= 1
+    return len({skeleton(r.surname) for r in found if r.surname}) <= 1
 
 
 def _parts(reading: NameReading) -> int:

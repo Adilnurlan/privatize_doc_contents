@@ -1,7 +1,6 @@
 # Phase 4: multilingual support
 
-Status: plan approved by the project owner on 2026-12-23; step 1 done; step 2 done except
-the measurement of spaCy `ru_core_news_lg` (download in progress).
+Status: plan approved by the project owner on 2026-12-23; steps 1 to 4 done.
 
 The order is measurement first, improvements after: every change is backed by numbers
 per language and per entity type. The existing text corpus (216 annotations, 100 %) was
@@ -216,3 +215,33 @@ Measured with the same generator before and after (`--count 25`):
 Russian, Kazakh and English documents are at 0 % splits on both splits. What is left is
 in mixed documents: one person written in two spellings (step 4). PERSON detection and
 analysis time are unchanged within noise.
+
+## Step 4: Kazakh
+
+Decision and figures: [ADR 0016](../adr/0016-kazakh-latin.md). Kazakh in the Latin
+alphabet (2021 and 2018 versions, the owner's choice) is recognised as Kazakh. It is read
+through a Cyrillic transliteration, and the spans are moved back to the Latin text. Names
+compare across Cyrillic, Kazakh and Russian spellings and Latin letters.
+
+| Module | Change |
+| --- | --- |
+| `engine/core/kazakh_latin.py` | new: telling Kazakh Latin from English, the version, transliteration both ways with offsets |
+| `engine/core/detection/language.py` | Latin sentences can be Kazakh; a Latin sentence with no sign of either language takes its neighbours' |
+| `engine/core/detection/analyzer.py` | a Kazakh Latin run: identifiers as written, the rest in its transliteration |
+| `engine/core/detection/person_names.py` | `skeleton`; Kazakh and passport-style Latin names read in Cyrillic; forms written back in Latin |
+| `engine/core/anonymization/placeholders.py` | people grouped by skeleton |
+| `engine/evaluation/generator.py` | `kk-latn`: the Kazakh templates in Latin letters |
+| `scripts/eval_kazakh_ner.py` | `--latin 2021|2018 [--transliterate]` |
+| `apps/desktop/src/strings.ts` | the languages text of the settings screen |
+
+XLM-R on Kazakh contracts and forms in Cyrillic, measured since step 1 on generated
+documents, stays at 100 % on names (dev and held-out). These are documents of this
+project's own templates; KazNERD (news and other texts) is the independent check.
+
+Held-out, before and after: names in Kazakh Latin F1 28.9 % → 98.9 %. Splits in all
+languages fell from 21.4 % to 2.4 %, and merges stayed at 0 %. All types F1 86.4 % →
+97.8 %.
+
+The spaCy `ru_core_news_lg` measurement promised in step 2 is in ADR 0014. Its first run
+found nothing: the engine mapped NER labels only for the pipelines in its registry. That
+is fixed in `nlp_engine.py`.

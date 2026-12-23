@@ -37,7 +37,9 @@ model suggestion. Public organizations (banks, courts, counterparties) are repla
 like the rest: reject them in review to keep them. Details and limits:
 `docs/architecture/categories.md`.
 
-Languages: English, Russian, Kazakh, also mixed inside one document.
+Languages: English, Russian, Kazakh, also mixed inside one document. Kazakh in the Latin
+alphabet (the 2021 and the 2018 versions) is recognised as Kazakh and read through its
+Cyrillic transliteration; the found values are shown and replaced in the original text.
 
 ## Install
 

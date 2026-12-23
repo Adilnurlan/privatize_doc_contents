@@ -167,14 +167,14 @@ def format_table(result: BenchmarkResult) -> str:
     langs = sorted({lang for lang, _ in result.by_group})
     types = sorted({t for _, t in result.by_group})
     header = (
-        f"{'lang':6} {'type':14} {'gold':>5} {'pred':>5} {'P':>7} {'R':>7} {'F1':>7} "
+        f"{'lang':7} {'type':14} {'gold':>5} {'pred':>5} {'P':>7} {'R':>7} {'F1':>7} "
         f"{'P~':>7} {'R~':>7} {'cover':>7}"
     )
     lines = [header, "-" * len(header)]
 
     def row(lang: str, entity_type: str, c: Counts) -> str:
         return (
-            f"{lang:6} {entity_type:14} {c.gold:5} {c.predicted:5} {c.precision:7.1%} "
+            f"{lang:7} {entity_type:14} {c.gold:5} {c.predicted:5} {c.precision:7.1%} "
             f"{c.recall:7.1%} {c.f1:7.1%} {c.overlap_precision:7.1%} "
             f"{c.overlap_recall:7.1%} {c.coverage:7.1%}"
         )

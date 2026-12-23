@@ -11,6 +11,7 @@ from engine.core.detection.person_names import (
     other_forms,
     readings,
     same_person,
+    skeleton,
     surname_forms,
 )
 
@@ -158,3 +159,38 @@ def test_surname_forms() -> None:
 )
 def test_kazakh_forms(word: str, expected: set[str]) -> None:
     assert expected <= kazakh_forms(word)
+
+
+@pytest.mark.parametrize(
+    ("a", "b"),
+    [
+        ("Сәрсенбаев", "Sarsenbayev"),
+        ("Särsenbaev", "Сарсенбаев"),
+        ("Рахымов", "Rakhimov"),
+        ("Rahymov", "Рахимов"),
+        ("Бауыржан", "Baurzhan"),
+        ("Гүлнара", "Гульнара"),
+        ("Ысқақов", "Iskakov"),
+        ("Данияр", "Daniyar"),
+        ("Жәнібек", "Janibek"),
+        ("Ерлан", "Yerlan"),
+        ("Григорьев", "Grigoryev"),
+        ("İlias", "Ильяс"),
+        ("Чингиз", "Tşiñgiz"),
+    ],
+)
+def test_one_name_in_several_spellings(a: str, b: str) -> None:
+    assert skeleton(a) == skeleton(b)
+
+
+@pytest.mark.parametrize(("a", "b"), [("Есенов", "Есенова"), ("Ахметов", "Ахмедов")])
+def test_different_names_stay_different(a: str, b: str) -> None:
+    assert skeleton(a) != skeleton(b)
+
+
+def test_latin_names_read_in_cyrillic_when_kazakh_or_russian() -> None:
+    assert _parts("Zarına Toqtarovanyń") == {("токтарова", "зарина", None, "f")}
+    # In 2018 letters "sh" is ш and "s"+"h" is сх alike: "Ashat" (Асхат) reads Ашат.
+    assert ("кенжебаев", "ашат", "марат", "m") in _parts("Kenjebaev Ashat Maratuly")
+    # An English name stays as it is.
+    assert {r.surname for r in readings("Steven Turner")} == {"steven", "turner"}
