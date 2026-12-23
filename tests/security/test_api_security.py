@@ -316,3 +316,46 @@ def test_the_server_listens_on_loopback_only(tmp_path: Path) -> None:
         thread.join(5)
         engine.shutdown()
         sock.close()
+
+
+@pytest.mark.enable_socket
+def test_the_server_stops_when_its_parent_closes_stdin(tmp_path: Path) -> None:
+    import socket
+    import subprocess
+    import sys
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    process = subprocess.Popen(  # noqa: S603 - our own interpreter and arguments
+        [
+            sys.executable,
+            "-m",
+            "engine.cli.main",
+            "serve",
+            "--port",
+            str(port),
+            "--exit-with-stdin",
+        ],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        env={**os.environ, "PRIVACY_ENGINE_HOME": str(tmp_path / "home")},
+    )
+    try:
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            try:
+                socket.create_connection(("127.0.0.1", port), timeout=1).close()
+                break
+            except OSError:
+                time.sleep(0.2)
+        else:
+            raise AssertionError("the server did not start")
+        assert process.poll() is None
+        assert process.stdin is not None
+        process.stdin.close()  # the application quit or crashed
+        assert process.wait(timeout=20) == 0
+    finally:
+        if process.poll() is None:
+            process.kill()

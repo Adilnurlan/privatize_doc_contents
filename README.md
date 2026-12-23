@@ -118,6 +118,17 @@ folders (default: your home folder, without hidden folders) are read or written;
 documents and analyses stay in the server's memory. Endpoints and security:
 `docs/architecture/phase-3.md`.
 
+## Desktop application (in progress)
+
+```bash
+uv sync                                   # the engine the application starts
+cd apps/desktop && npm install
+npm run tauri dev                         # needs Rust (rustup) and Xcode on macOS
+```
+
+The application starts `privacy-engine serve` from the project's `.venv` and stops it
+on exit. Status and design: `docs/architecture/phase-3.md`.
+
 ## Development
 
 ```bash

@@ -597,6 +597,13 @@ def serve(
             "desktop application's development server. Default: the Tauri origins.",
         ),
     ] = None,
+    exit_with_stdin: Annotated[
+        bool,
+        typer.Option(
+            help="Stop when standard input is closed: for a parent process (the desktop "
+            "application) that holds it open while it runs."
+        ),
+    ] = False,
 ) -> None:
     """Run the local API on 127.0.0.1 (never on another address). Every request needs the
     token from the token file; nothing about documents is logged."""
@@ -623,6 +630,7 @@ def serve(
             port=port,
             roots=allow_dir or None,
             origins=origins,
+            exit_with=sys.stdin.buffer if exit_with_stdin else None,
         )
     except OSError as error:
         _err(f"error: cannot listen on 127.0.0.1:{port}: {error.strerror}")

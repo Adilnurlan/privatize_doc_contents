@@ -9,8 +9,10 @@ and its own logging setup are off: the engine's scrubbing log handler is the onl
 from __future__ import annotations
 
 import socket
+import threading
 from collections.abc import Iterable
 from pathlib import Path
+from typing import BinaryIO
 
 import uvicorn
 from fastapi import FastAPI
@@ -57,15 +59,32 @@ def serve(
     origins: Iterable[str] = DEFAULT_ORIGINS,
     analyzer_factory: AnalyzerFactory | None = None,
     token_dir: Path | None = None,
+    exit_with: BinaryIO | None = None,
 ) -> None:
+    """``exit_with``: a stream the parent holds open (the desktop application's pipe to
+    stdin); the server stops when it is closed, also when the parent crashed."""
     token, _ = load_or_create_token(token_dir)
     sock = bind(port)
     bound = sock.getsockname()[1]
     engine = Engine(analyzer_factory)
     paths = PathPolicy(tuple(roots)) if roots else PathPolicy()
     app = create_app(engine, token=token, port=bound, paths=paths, origins=origins)
+    server = uvicorn.Server(server_config(app))
+    if exit_with is not None:
+        threading.Thread(
+            target=_stop_at_eof, args=(exit_with, server), name="parent-watch", daemon=True
+        ).start()
     try:
-        uvicorn.Server(server_config(app)).run(sockets=[sock])
+        server.run(sockets=[sock])
     finally:
         engine.shutdown()
         sock.close()
+
+
+def _stop_at_eof(stream: BinaryIO, server: uvicorn.Server) -> None:
+    try:
+        while stream.read(4096):
+            pass
+    except OSError:
+        pass
+    server.should_exit = True

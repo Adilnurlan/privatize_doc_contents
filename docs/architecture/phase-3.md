@@ -1,14 +1,13 @@
 # Phase 3: desktop application
 
-Status: step 1 (the core of the local API) built, 2026-12-23. Steps 2 to 6 to do.
+Status: steps 1 (the core of the local API) and 2 (the Tauri scaffold) built,
+2026-12-23. Steps 3 to 6 to do.
 
 Plan approved by the project owner on 2026-12-23:
 
 1. **Core of the local API** (ADR 0011) (built): below.
-2. Tauri 2 scaffold: React, strict TypeScript, Vite, MUI Joy, React Query; the
-   application starts the engine (`uv run privacy-engine serve` from the project for now;
-   a packaged engine is Phase 5) and shows its offline status. Needs a Rust toolchain,
-   which the owner installs.
+2. Tauri 2 scaffold (built): React, strict TypeScript, Vite, MUI Joy, React Query; the
+   application starts the engine from the project and shows its offline status.
 3. Upload: drag and drop, analysis with progress.
 4. Review: a text preview with detections highlighted, categories, confidence, approve,
    reject, add a value, change a replacement; model suggestions shown apart.
@@ -112,9 +111,52 @@ for another Origin and for `/etc/passwd`, analyze and redact of an invented text
 the full models, verification passed); `lsof` showed the only listening socket on
 127.0.0.1; the log held only the start line.
 
-### Not yet
+### Not yet (step 1)
 
 * SDKs (Python, then TypeScript), encrypted mapping storage, security testing of the
   packaged application: Phase 5 (ADR 0011).
 * Cancelling a running job; progress within a stage.
 * Jobs and documents do not survive a restart of the server, by design for now.
+
+## Step 2: the Tauri scaffold (as built)
+
+`apps/desktop`: Tauri 2, React 19, strict TypeScript, Vite, MUI Joy, React Query.
+
+| File | Responsibility |
+|---|---|
+| `src-tauri/src/engine.rs` | finding, starting and stopping the engine; reading the token |
+| `src-tauri/src/lib.rs` | the commands `engine_connection` and `engine_exit_code`; stopping the engine on exit |
+| `src-tauri/tauri.conf.json` | the window, the content security policy |
+| `src/api/client.ts` | calls to the API with the token; API errors |
+| `src/api/engine.ts` | the engine's state (starting, ready, stopped, unavailable), polled |
+| `src/components/` | the status in the header (engine, offline), the first screen |
+| `src/strings.ts` | the interface text, in Russian for now |
+
+* **Starting the engine.** The application runs `.venv/bin/privacy-engine serve --port
+  8765 --exit-with-stdin` of the project (`PRIVACY_ENGINE_PROJECT`, or the repository the
+  application was built in), plus `--allow-origin http://localhost:1420` in debug builds
+  for the Vite server. It runs the virtual environment's entry point, not `uv run`: `uv
+  run` may sync packages over the network on start, and killing `uv` may leave the
+  engine running. The engine is a direct child; its standard input is a pipe the
+  application holds. On exit the application closes it, and the engine stops by itself
+  (`--exit-with-stdin`), also when the application crashed; after five seconds it is
+  killed. If the port is taken by an engine started by hand, the child exits and the
+  window uses that engine, which has the same token.
+* **The token.** The engine creates it; the application reads it from the engine's data
+  folder (the same rule as `engine/paths.py`), refusing a file others can read, and
+  gives it to its own window through a command. The window calls the API directly.
+* **Content security policy.** `connect-src` allows only the application itself, its
+  IPC, and `http://127.0.0.1:8765`; scripts only from the application; no frames,
+  objects or forms; inline styles for Emotion. Development adds the Vite websocket and
+  inline scripts (React refresh). System fonts only; nothing is loaded from the network.
+  The window's only capability is `core:default`; the template's opener plugin was
+  removed (it opens URLs and files outside the application).
+* **Offline status.** The header shows the engine's state and the API's `offline` flag
+  (the network guard of the engine's process is on); "not confirmed" when it is off.
+
+### Tests
+
+`cargo test` (the engine's arguments, the virtual environment's entry point, the
+repository as the project, refused token files), `npm run typecheck`, `npm run build`;
+`tests/security/test_api_security.py` checks that the engine stops when its stdin
+closes. Playwright comes with step 6.
