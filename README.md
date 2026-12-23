@@ -127,7 +127,9 @@ npm run tauri dev                         # needs Rust (rustup) and Xcode on mac
 ```
 
 The application starts `privacy-engine serve` from the project's `.venv` and stops it
-on exit. Status and design: `docs/architecture/phase-3.md`.
+on exit. Drop documents on the window (or choose them) to analyse them; files are read
+only from the home folder, and nothing is kept after the application closes. Status and
+design: `docs/architecture/phase-3.md`.
 
 ## Development
 

@@ -3,6 +3,10 @@
 //! The engine runs as a child process (see `engine.rs`). The window asks for the API's
 //! address and token with `engine_connection` and talks to the API directly; the
 //! content security policy lets it reach only 127.0.0.1 on the engine's port.
+//!
+//! The only plugin is the native file dialog, for choosing documents; the window may
+//! open it and nothing else (capabilities/default.json). The chosen paths go to the
+//! engine, whose own path policy decides what it may read.
 
 mod engine;
 
@@ -26,6 +30,7 @@ fn engine_exit_code(engine: State<'_, Engine>) -> Option<i32> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(Engine::new())
         .setup(|app| {
             app.state::<Engine>().start();

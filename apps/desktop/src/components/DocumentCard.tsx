@@ -1,0 +1,114 @@
+import Alert from "@mui/joy/Alert";
+import Button from "@mui/joy/Button";
+import Card from "@mui/joy/Card";
+import Chip from "@mui/joy/Chip";
+import LinearProgress from "@mui/joy/LinearProgress";
+import Stack from "@mui/joy/Stack";
+import Typography from "@mui/joy/Typography";
+
+import { errorBody } from "../api/client";
+import { useDocument, useJob } from "../api/documents";
+import type { ApiErrorBody, DocumentView } from "../api/types";
+import { entityName, errorText, t } from "../strings";
+
+/** A document of this session: the file's name, and what the engine did with it. */
+export interface Upload {
+  key: string;
+  name: string;
+  jobId: string | null;
+  documentId: string | null;
+  error: ApiErrorBody | null; // the request itself was refused
+}
+
+export function DocumentCard({ upload, onRemove }: { upload: Upload; onRemove: () => void }) {
+  const job = useJob(upload.jobId);
+  const done = job.data?.status === "succeeded";
+  const document = useDocument(upload.documentId, done);
+
+  const error: ApiErrorBody | null =
+    upload.error ??
+    (job.error ? errorBody(job.error) : null) ??
+    job.data?.error ??
+    (document.error ? errorBody(document.error) : null);
+  // The engine cannot stop an analysis yet, so a document is removed once it settled.
+  const settled = error !== null || document.data !== undefined;
+
+  return (
+    <Card variant="outlined" data-testid="document-card">
+      <Stack direction="row" alignItems="center" spacing={1}>
+        <Typography level="title-md" sx={{ flex: 1, wordBreak: "break-all" }}>
+          {upload.name}
+        </Typography>
+        {document.data?.format && <Chip size="sm">{document.data.format.toUpperCase()}</Chip>}
+        <Button
+          size="sm"
+          variant="plain"
+          color="neutral"
+          disabled={!settled}
+          onClick={onRemove}
+        >
+          {t.document.remove}
+        </Button>
+      </Stack>
+      {error !== null ? (
+        <Alert color="danger" data-testid="document-error">
+          {t.document.failed}: {errorText(error.code, error.message)}
+        </Alert>
+      ) : document.data ? (
+        <Summary document={document.data} />
+      ) : (
+        <Stack spacing={0.5} data-testid="document-progress">
+          <LinearProgress />
+          <Typography level="body-sm">
+            {t.document.stage[job.data?.stage ?? "queued"]}
+          </Typography>
+        </Stack>
+      )}
+    </Card>
+  );
+}
+
+function Summary({ document }: { document: DocumentView }) {
+  const total = Object.values(document.found).reduce((a, b) => a + b, 0);
+  const blocking = document.warnings.some((w) => w.blocking);
+  return (
+    <Stack spacing={1} data-testid="document-summary">
+      {total === 0 ? (
+        <Alert color="warning">{t.document.nothingFound}</Alert>
+      ) : (
+        <>
+          <Typography level="body-md">
+            {t.document.found(total)} ({t.document.pending(document.pending)}
+            {document.suggestions > 0 && `, ${t.document.suggestions(document.suggestions)}`})
+          </Typography>
+          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+            {Object.entries(document.found).map(([type, count]) => (
+              <Chip key={type} size="sm" variant="soft">
+                {entityName(type)}: {count}
+              </Chip>
+            ))}
+          </Stack>
+        </>
+      )}
+      {document.warnings.length > 0 && (
+        <Alert color={blocking ? "danger" : "warning"} variant="soft">
+          <Stack spacing={0.5}>
+            <Typography level="title-sm">
+              {t.document.warnings(document.warnings.length)}
+              {blocking && ` — ${t.document.blocking}`}
+            </Typography>
+            {document.warnings.map((w, i) => (
+              <Typography key={`${w.code}-${i}`} level="body-xs">
+                {w.message}
+              </Typography>
+            ))}
+          </Stack>
+        </Alert>
+      )}
+      <Stack direction="row" spacing={1} alignItems="center">
+        <Button size="sm" disabled>{t.document.review}</Button>
+        <Typography level="body-xs">{t.document.reviewSoon}</Typography>
+      </Stack>
+    </Stack>
+  );
+}

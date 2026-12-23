@@ -160,3 +160,46 @@ the full models, verification passed); `lsof` showed the only listening socket o
 repository as the project, refused token files), `npm run typecheck`, `npm run build`;
 `tests/security/test_api_security.py` checks that the engine stops when its stdin
 closes. Playwright comes with step 6.
+
+## Step 3: upload and analysis (as built)
+
+| File | Responsibility |
+|---|---|
+| `src/components/DropZone.tsx` | files dropped on the window, or chosen in the system dialog |
+| `src/components/DocumentCard.tsx` | one document: the stage of its analysis, then what was found |
+| `src/api/documents.ts` | `POST /analyze`, the job polled every 500 ms, the document, `DELETE` |
+| `src/App.tsx` | this session's list of documents |
+
+* **Paths, not files.** Tauri's drag-and-drop event and the dialog give the window
+  absolute paths; the window sends them to `POST /analyze` and never reads a file. What
+  may be read is decided by the engine's path policy: files in the home folder, outside
+  hidden and system folders (`path_not_allowed` otherwise, shown in Russian).
+* **The dialog plugin.** `tauri-plugin-dialog` is the one plugin; the window's
+  capabilities are `core:default` and `dialog:allow-open` (no saving, no messages, no
+  file system access). The plugin pulls in `tauri-plugin-fs` as a library to remember
+  chosen paths; its commands are not granted to the window. The dialog filters PDF, DOCX,
+  XLSX, CSV and TXT; a dropped file of any kind goes to the engine, which recognizes the
+  format by content and refuses what it cannot read.
+* **No history.** The list lives in the window's memory and is gone when the application
+  closes (a Phase 3 decision); the engine keeps documents in memory too, at most 16, and
+  may forget an idle one; the card then says so (`document_not_found`). "Remove" forgets
+  the document in the engine as well; it is offered once the analysis has finished,
+  because an analysis cannot be cancelled yet.
+* **Progress.** The stage the job reports (in the queue, reading, loading models,
+  detecting) under an indeterminate bar: the engine gives no percentage, and the window
+  does not invent one. Jobs run one at a time, so several files wait in the queue.
+* **The summary.** Counts by category (suggestions included), how many wait for review,
+  the warnings with a mark when content cannot be inspected; "nothing found" says that
+  this does not mean the document holds nothing sensitive. The review button waits for
+  step 4.
+
+Checked by hand with the application's own engine and invented content: a text file
+went through the stages to `ready` with its counts; a damaged PDF failed with
+`unreadable_document`; a folder, a missing file and a file outside the home folder were
+refused (`not_a_file`, `file_not_found`, `path_not_allowed`); a removed document is gone
+(404). The window itself is checked by Playwright in step 6.
+
+### Not yet (step 3)
+
+* Engine warnings are shown with the engine's own (English) text.
+* No cancellation of an analysis; no choice of categories before it (settings, step 5).

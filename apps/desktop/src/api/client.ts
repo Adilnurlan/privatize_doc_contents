@@ -20,6 +20,13 @@ export class ApiError extends Error {
   }
 }
 
+/** Any thrown error as a code and a message, for display. */
+export function errorBody(error: unknown): { code: string; message: string } {
+  return error instanceof ApiError
+    ? { code: error.code, message: error.message }
+    : { code: "internal_error", message: String(error) };
+}
+
 let connection: Promise<Connection> | null = null;
 
 /** The engine's address and token; asked once, again after a failure. */
