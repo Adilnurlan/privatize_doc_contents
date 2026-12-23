@@ -10,13 +10,13 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import sys
 from dataclasses import dataclass
 from functools import cache
 from importlib import metadata
 from pathlib import Path
 
 from engine.core.document_ir.models import Language
+from engine.paths import app_data_dir
 
 __all__ = [
     "KAZAKH_NER",
@@ -86,16 +86,12 @@ KAZAKH_NER = KazakhNerSpec(
 
 
 def models_dir() -> Path:
-    """Model store: ``$PRIVACY_ENGINE_MODELS_DIR`` or the per-user application data dir."""
+    """Model store: ``$PRIVACY_ENGINE_MODELS_DIR`` or ``models`` in the application data
+    directory (:func:`engine.paths.app_data_dir`)."""
     configured = os.environ.get(MODELS_DIR_ENV)
     if configured:
         return Path(configured).expanduser()
-    if sys.platform == "darwin":
-        return Path.home() / "Library" / "Application Support" / "privacy-engine" / "models"
-    if sys.platform == "win32":
-        return Path(os.environ.get("LOCALAPPDATA", Path.home())) / "privacy-engine" / "models"
-    base = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
-    return Path(base) / "privacy-engine" / "models"
+    return app_data_dir() / "models"
 
 
 def spacy_model_version(package: str) -> str | None:

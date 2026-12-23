@@ -1,0 +1,318 @@
+"""Security of the local API (CLAUDE.md §9, ADR 0011): token, Host, Origin, paths, logs."""
+
+import http.client
+import logging
+import os
+import stat
+import threading
+import time
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+import uvicorn
+
+from engine.api.app import create_app
+from engine.api.security import (
+    MAX_BODY_BYTES,
+    PathPolicy,
+    TokenFileError,
+    check_origins,
+    load_or_create_token,
+)
+from engine.api.server import bind, server_config
+from engine.api.service import Engine
+from tests.api.helpers import AUTH, TOKEN, VALUES, Api, deterministic, make_api
+
+
+@pytest.fixture
+def api(tmp_path: Path) -> Iterator[Api]:
+    made = make_api(tmp_path / "docs")
+    yield made
+    made.engine.shutdown()
+
+
+ROUTES = [
+    ("GET", "/api/v1/health"),
+    ("POST", "/api/v1/analyze"),
+    ("POST", "/api/v1/redact"),
+    ("POST", "/api/v1/process"),
+    ("GET", "/api/v1/jobs/00000000-0000-0000-0000-000000000000"),
+    ("GET", "/api/v1/documents/00000000-0000-0000-0000-000000000000/entities"),
+    ("DELETE", "/api/v1/documents/00000000-0000-0000-0000-000000000000"),
+    ("GET", "/api/v1/openapi.json"),
+    ("GET", "/api/v1/no-such-route"),
+    ("GET", "/docs"),
+]
+
+
+# --- token ------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("method", "path"), ROUTES)
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {},
+        {"Authorization": f"Bearer {TOKEN}x"},
+        {"Authorization": f"Basic {TOKEN}"},
+        {"Authorization": TOKEN},
+        {"Authorization": "Bearer "},
+    ],
+)
+def test_every_route_needs_the_token(
+    api: Api, method: str, path: str, headers: dict[str, str]
+) -> None:
+    response = api.client.request(method, path, headers=headers)
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "unauthorized"
+    assert response.headers["www-authenticate"] == "Bearer"
+
+
+def test_the_token_is_not_taken_from_the_query(api: Api) -> None:
+    assert api.client.get(f"/api/v1/health?token={TOKEN}").status_code == 401
+
+
+def test_the_scheme_is_case_insensitive(api: Api) -> None:
+    response = api.client.get("/api/v1/health", headers={"Authorization": f"bearer {TOKEN}"})
+    assert response.status_code == 200
+
+
+def test_no_interactive_docs(api: Api) -> None:
+    assert api.client.get("/docs", headers=AUTH).status_code == 404
+    assert api.client.get("/redoc", headers=AUTH).status_code == 404
+
+
+# --- host and origin --------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "host", ["evil.example", "evil.example:8765", "127.0.0.1:9999", "0.0.0.0:8765", ""]
+)
+def test_other_hosts_are_refused(api: Api, host: str) -> None:
+    # A page that rebinds its own name to 127.0.0.1 still sends that name.
+    response = api.client.get("/api/v1/health", headers={**AUTH, "Host": host})
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "bad_host"
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1:8765", "localhost:8765", "LOCALHOST:8765"])
+def test_local_hosts_are_served(api: Api, host: str) -> None:
+    assert api.client.get("/api/v1/health", headers={**AUTH, "Host": host}).status_code == 200
+
+
+@pytest.mark.parametrize("origin", ["https://evil.example", "null", "http://localhost:9999"])
+def test_other_origins_are_refused(api: Api, origin: str) -> None:
+    response = api.client.get("/api/v1/health", headers={**AUTH, "Origin": origin})
+    assert response.status_code == 403
+    assert "access-control-allow-origin" not in response.headers
+    preflight = api.client.options(
+        "/api/v1/analyze",
+        headers={"Origin": origin, "Access-Control-Request-Method": "POST"},
+    )
+    assert preflight.status_code == 403
+
+
+def test_the_application_origin_gets_cors(api: Api) -> None:
+    preflight = api.client.options(
+        "/api/v1/analyze",
+        headers={
+            "Origin": "tauri://localhost",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "authorization, content-type",
+        },
+    )
+    assert preflight.status_code == 204
+    assert preflight.headers["access-control-allow-origin"] == "tauri://localhost"
+    assert "authorization" in preflight.headers["access-control-allow-headers"]
+    response = api.client.get("/api/v1/health", headers={**AUTH, "Origin": "tauri://localhost"})
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == "tauri://localhost"
+    # The token is still required from the application.
+    unauthorized = api.client.get("/api/v1/health", headers={"Origin": "tauri://localhost"})
+    assert unauthorized.status_code == 401
+
+
+@pytest.mark.parametrize(
+    "origin", ["https://evil.example", "*", "http://localhost.evil.example", "file://"]
+)
+def test_only_local_origins_can_be_allowed(origin: str) -> None:
+    with pytest.raises(ValueError, match="only tauri"):
+        check_origins([origin])
+    assert check_origins(["http://localhost:1420", "tauri://localhost"])
+
+
+def test_large_bodies_are_refused(api: Api) -> None:
+    body = b'{"path": "' + b"a" * (MAX_BODY_BYTES + 10) + b'"}'
+    response = api.client.post(
+        "/api/v1/analyze", content=body, headers={**AUTH, "content-type": "application/json"}
+    )
+    assert response.status_code == 413
+
+
+# --- paths ------------------------------------------------------------------------------
+
+
+def analyze(api: Api, path: str) -> tuple[int, str]:
+    response = api.post("/analyze", {"path": path})
+    body = response.json()
+    return response.status_code, body.get("error", {}).get("code", "")
+
+
+def test_paths_outside_the_allowed_folders(api: Api, tmp_path: Path) -> None:
+    outside = tmp_path / "outside.txt"
+    outside.write_text("ИИН 900101300126", encoding="utf-8")
+    assert analyze(api, str(outside)) == (403, "path_not_allowed")
+    assert analyze(api, str(api.root / ".." / "outside.txt")) == (403, "path_not_allowed")
+    assert analyze(api, "/etc/passwd") == (403, "path_not_allowed")
+    assert analyze(api, "docs/a.txt") == (400, "bad_path")
+    assert analyze(api, str(api.root / "a\x00.txt")) == (400, "bad_path")
+    assert analyze(api, str(api.root / "missing.txt")) == (404, "file_not_found")
+    assert analyze(api, str(api.root)) == (400, "not_a_file")
+
+
+def test_hidden_and_denied_folders(api: Api) -> None:
+    for folder in (".ssh", "appdata"):
+        (api.root / folder).mkdir()
+        (api.root / folder / "key.txt").write_text("secret", encoding="utf-8")
+        assert analyze(api, str(api.root / folder / "key.txt")) == (403, "path_not_allowed")
+    (api.root / ".hidden.txt").write_text("secret", encoding="utf-8")
+    assert analyze(api, str(api.root / ".hidden.txt")) == (403, "path_not_allowed")
+
+
+def test_symbolic_links_are_followed_before_the_check(api: Api, tmp_path: Path) -> None:
+    outside = tmp_path / "outside.txt"
+    outside.write_text("secret", encoding="utf-8")
+    (api.root / "escape.txt").symlink_to(outside)
+    (api.root / "escape-dir").symlink_to(tmp_path)
+    assert analyze(api, str(api.root / "escape.txt")) == (403, "path_not_allowed")
+    assert analyze(api, str(api.root / "escape-dir" / "outside.txt")) == (403, "path_not_allowed")
+    (api.root / "inside.txt").write_text("ИИН 900101300126", encoding="utf-8")
+    (api.root / "link.txt").symlink_to(api.root / "inside.txt")
+    assert analyze(api, str(api.root / "link.txt"))[0] == 202
+
+
+def test_output_paths(api: Api, tmp_path: Path) -> None:
+    document_id = api.analyzed()
+
+    def redact(path: str, **extra: object) -> tuple[int, str]:
+        response = api.post("/redact", {"document_id": document_id, "output_path": path, **extra})
+        return response.status_code, response.json().get("error", {}).get("code", "")
+
+    assert redact(str(tmp_path / "out.txt")) == (403, "path_not_allowed")
+    assert redact(str(api.root / ".out.txt")) == (400, "bad_output_name")
+    assert redact(str(api.root / "missing" / "out.txt")) == (404, "file_not_found")
+    assert redact(str(api.root / "a.txt"), overwrite=True) == (409, "output_is_source")
+    (api.root / "link-out.txt").symlink_to(tmp_path / "target.txt")
+    assert redact(str(api.root / "link-out.txt"), overwrite=True) == (403, "path_not_allowed")
+    assert not (tmp_path / "target.txt").exists()
+
+
+def test_errors_name_no_path_and_no_value(api: Api, tmp_path: Path) -> None:
+    name = "Иванов_Иван_договор.txt"
+    probes = [
+        api.post("/analyze", {"path": str(tmp_path / name)}),
+        api.post("/analyze", {"path": str(api.root / name)}),
+        api.post("/analyze", {"path": str(api.root / ".x" / name)}),
+    ]
+    for response in probes:
+        assert response.status_code >= 400
+        assert "Иванов" not in response.text
+        assert str(tmp_path) not in response.text
+
+
+def test_default_policy_keeps_the_application_folder_out(tmp_path: Path) -> None:
+    policy = PathPolicy()
+    assert Path.home().resolve() in policy.roots
+    assert any(Path(d).name in ("privacy-engine", "Library", "AppData") for d in policy.denied)
+
+
+# --- logs -------------------------------------------------------------------------------
+
+
+def test_a_whole_workflow_logs_no_value_and_no_file_name(
+    api: Api, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    document_id = api.analyzed("Ким_договор.txt")
+    entities = api.get(f"/documents/{document_id}/entities").json()["entities"]
+    api.post(
+        f"/documents/{document_id}/decisions",
+        {"decisions": [{"entity_id": entities[0]["id"], "status": "approved"}]},
+    )
+    accepted = api.post(
+        "/redact", {"document_id": document_id, "output_path": str(api.root / "out.txt")}
+    ).json()
+    api.wait(accepted["job_id"])
+    api.post("/analyze", {"path": "/etc/passwd"})
+    text = caplog.text
+    for value in (*VALUES, "Ким_договор", str(api.root)):
+        assert value not in text
+
+
+# --- token file -------------------------------------------------------------------------
+
+
+def test_the_token_file_is_private(tmp_path: Path) -> None:
+    token, path = load_or_create_token(tmp_path / "home")
+    assert len(token) >= 40
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
+    again, _ = load_or_create_token(tmp_path / "home")
+    assert again == token
+
+
+def test_an_unsafe_token_file_is_refused(tmp_path: Path) -> None:
+    _, path = load_or_create_token(tmp_path / "home")
+    os.chmod(path, 0o644)
+    with pytest.raises(TokenFileError, match="readable by others"):
+        load_or_create_token(tmp_path / "home")
+    path.unlink()
+    path.symlink_to(tmp_path / "elsewhere")
+    (tmp_path / "elsewhere").write_text("x" * 50)
+    with pytest.raises(TokenFileError):
+        load_or_create_token(tmp_path / "home")
+    path.unlink()
+    path.write_text("short")
+    os.chmod(path, 0o600)
+    with pytest.raises(TokenFileError, match="damaged"):
+        load_or_create_token(tmp_path / "home")
+
+
+# --- telemetry and the real server -------------------------------------------------------
+
+
+def test_fastapi_telemetry_is_off(api: Api) -> None:
+    app = api.client.app
+    config = app._telemetry  # type: ignore[attr-defined]
+    assert not any(config[k] for k in ("tracing", "metrics", "logs", "operation_spans"))
+    assert config["auto_configure"] is False
+    assert config["exclude"]({}) is True
+    assert not app._native_telemetry.enabled()  # type: ignore[attr-defined]
+
+
+@pytest.mark.enable_socket
+def test_the_server_listens_on_loopback_only(tmp_path: Path) -> None:
+    sock = bind(0)
+    host, port = sock.getsockname()
+    assert host == "127.0.0.1"
+    engine = Engine(deterministic)
+    app = create_app(engine, token=TOKEN, port=port, paths=PathPolicy((tmp_path,)))
+    server = uvicorn.Server(server_config(app))
+    thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+    thread.start()
+    try:
+        deadline = time.monotonic() + 10
+        while not server.started and time.monotonic() < deadline:
+            time.sleep(0.02)
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        connection.request("GET", "/api/v1/health", headers=AUTH)
+        response = connection.getresponse()
+        assert response.status == 200
+        assert response.getheader("server") is None
+        connection.close()
+    finally:
+        server.should_exit = True
+        thread.join(5)
+        engine.shutdown()
+        sock.close()

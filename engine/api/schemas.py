@@ -1,0 +1,156 @@
+"""Request and response bodies of the local API (``/api/v1``)."""
+
+from __future__ import annotations
+
+from enum import StrEnum
+from typing import Annotated
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from engine.core.anonymization.models import AnonymizationMode, PendingPolicy
+from engine.core.detection.models import DetectedEntity, ProcessingWarning, ReviewStatus
+from engine.core.document_ir.models import BlockKind, BlockOrigin, DocumentFormat
+
+__all__ = [
+    "AnalyzeRequest",
+    "BlockView",
+    "Decision",
+    "DecisionsRequest",
+    "DecisionsResult",
+    "DocumentView",
+    "EntitiesView",
+    "ErrorView",
+    "HealthView",
+    "JobAccepted",
+    "JobView",
+    "ManualEntityRequest",
+    "ProcessRequest",
+    "RedactRequest",
+]
+
+Path = Annotated[str, Field(min_length=1, max_length=4096, description="An absolute path")]
+EntityType = Annotated[str, Field(pattern=r"^[A-Z][A-Z0-9_]{1,40}$")]
+
+
+class _Request(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class _Detection(_Request):
+    entities: list[EntityType] | None = Field(default=None, max_length=64)
+    threshold: float | None = Field(default=None, ge=0.0, le=1.0)
+    allow_degraded: bool = False
+
+
+class AnalyzeRequest(_Detection):
+    path: Path
+
+
+class _Export(_Request):
+    output_path: Path
+    mode: AnonymizationMode = AnonymizationMode.PLACEHOLDER
+    allow_unsupported: bool = False
+    overwrite: bool = False
+
+
+class RedactRequest(_Export):
+    document_id: UUID
+    pending: PendingPolicy = PendingPolicy.REDACT
+
+
+class ProcessRequest(_Export, _Detection):
+    """Analyze and export in one job, without review: every detection is replaced."""
+
+    path: Path
+
+
+class Scope(StrEnum):
+    ONE = "one"
+    EVERYWHERE = "everywhere"  # every pending occurrence of the same value
+
+
+class Decision(_Request):
+    entity_id: UUID
+    status: ReviewStatus
+    replacement: str | None = Field(default=None, max_length=200)
+    scope: Scope = Scope.EVERYWHERE
+
+
+class DecisionsRequest(_Request):
+    decisions: list[Decision] = Field(min_length=1, max_length=10_000)
+
+
+class DecisionsResult(BaseModel):
+    changed: int
+
+
+class ManualEntityRequest(_Request):
+    value: str = Field(min_length=1, max_length=500)
+    entity_type: EntityType
+
+
+class ManualEntityResult(BaseModel):
+    added: int
+
+
+class ErrorView(BaseModel):
+    code: str
+    message: str
+
+
+class JobAccepted(BaseModel):
+    job_id: UUID
+    document_id: UUID
+
+
+class JobView(BaseModel):
+    id: UUID
+    kind: str
+    status: str
+    stage: str
+    document_id: UUID
+    error: ErrorView | None = None
+    verified: bool | None = None
+    written: bool | None = None
+
+
+class DocumentView(BaseModel):
+    """A document's state and counts. ``name`` is the file name, for the client's own
+    display; the API never logs it."""
+
+    id: UUID
+    name: str
+    status: str
+    format: DocumentFormat | None = None
+    size: int | None = None
+    entity_types: list[str] = []
+    found: dict[str, int] = {}
+    pending: int = 0
+    suggestions: int = 0
+    warnings: list[ProcessingWarning] = []
+    has_report: bool = False
+
+
+class EntitiesView(BaseModel):
+    entities: list[DetectedEntity]
+
+
+class BlockView(BaseModel):
+    id: str
+    kind: BlockKind
+    text: str
+    origin: BlockOrigin
+
+
+class BlocksView(BaseModel):
+    blocks: list[BlockView]
+
+
+class HealthView(BaseModel):
+    status: str
+    version: str
+    offline: bool
+    formats: list[DocumentFormat]
+    entity_types: list[str]
+    default_entity_types: list[str]

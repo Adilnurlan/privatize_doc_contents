@@ -1,0 +1,302 @@
+"""The local API: FastAPI routes over :class:`engine.api.service.Engine`.
+
+    GET    /api/v1/health
+    POST   /api/v1/analyze                      -> job (a new document)
+    POST   /api/v1/redact                       -> job (export a reviewed document)
+    POST   /api/v1/process                      -> job (analyze and export, no review)
+    GET    /api/v1/jobs/{id}
+    GET    /api/v1/documents/{id}
+    GET    /api/v1/documents/{id}/entities      detections, with their values
+    GET    /api/v1/documents/{id}/blocks        the document's text, for a preview
+    POST   /api/v1/documents/{id}/decisions     approve / reject / change replacements
+    POST   /api/v1/documents/{id}/manual        add a value the detection missed
+    GET    /api/v1/documents/{id}/report        counts and warnings, no values
+    DELETE /api/v1/documents/{id}
+
+Every request passes :class:`engine.api.security.RequestGuard` first. Responses that
+hold document content are ``Cache-Control: no-store``. FastAPI's own telemetry is off,
+and there are no interactive docs (they load scripts from a CDN).
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Iterable
+from uuid import UUID
+
+from fastapi import FastAPI, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+
+from engine import __version__
+from engine.api.errors import ApiError
+from engine.api.schemas import (
+    AnalyzeRequest,
+    BlocksView,
+    BlockView,
+    DecisionsRequest,
+    DecisionsResult,
+    DocumentView,
+    EntitiesView,
+    ErrorView,
+    HealthView,
+    JobAccepted,
+    JobView,
+    ManualEntityRequest,
+    ManualEntityResult,
+    ProcessRequest,
+    RedactRequest,
+    Scope,
+)
+from engine.api.security import DEFAULT_ORIGINS, PathPolicy, RequestGuard
+from engine.api.service import DocumentState, DocumentStatus, Engine, ExportRequest, Job
+from engine.config import EngineSettings
+from engine.core.anonymization.models import PendingPolicy
+from engine.core.detection.entity_types import BUILTIN_ENTITY_TYPES, DEFAULT_ENTITY_TYPES
+from engine.core.detection.models import AnalysisResult, ReviewStatus
+from engine.core.pipeline.documents import LoadedDocument
+from engine.core.pipeline.report import DocumentReport
+from engine.core.pipeline.review import add_manual_entity, set_status, set_status_everywhere
+from engine.formats import supported_formats
+from engine.offline import is_network_blocked
+
+__all__ = ["create_app"]
+
+logger = logging.getLogger(__name__)
+
+PREFIX = "/api/v1"
+_NO_STORE = {"Cache-Control": "no-store"}
+_TELEMETRY_OFF = {
+    "tracing": False,
+    "metrics": False,
+    "logs": False,
+    "operation_spans": False,
+    "auto_configure": False,
+    "exclude": lambda _scope: True,
+}
+
+
+def create_app(
+    engine: Engine,
+    *,
+    token: str,
+    port: int,
+    paths: PathPolicy | None = None,
+    origins: Iterable[str] = DEFAULT_ORIGINS,
+) -> FastAPI:
+    paths = paths or PathPolicy()
+    app = FastAPI(
+        title="privacy-engine local API",
+        version=__version__,
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=f"{PREFIX}/openapi.json",
+        telemetry=_TELEMETRY_OFF,  # type: ignore[arg-type]
+    )
+    app.add_middleware(RequestGuard, token=token, port=port, origins=tuple(origins))
+
+    @app.exception_handler(ApiError)
+    async def api_error(_request: Request, error: ApiError) -> JSONResponse:
+        return JSONResponse(error.payload(), status_code=error.status, headers=_NO_STORE)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid(_request: Request, error: RequestValidationError) -> JSONResponse:
+        # Where and what, never the input: it may be a path or a value.
+        fields = [
+            {"loc": [str(part) for part in item.get("loc", ())], "msg": item.get("msg", "")}
+            for item in error.errors()
+        ]
+        payload = ApiError(422, "invalid_request", "The request is not valid.").payload()
+        return JSONResponse({**payload, "fields": fields}, status_code=422, headers=_NO_STORE)
+
+    @app.exception_handler(Exception)
+    async def failed(_request: Request, error: Exception) -> JSONResponse:
+        logger.error("request failed: %s", type(error).__name__)
+        payload = ApiError(500, "internal_error", "The request failed.").payload()
+        return JSONResponse(payload, status_code=500, headers=_NO_STORE)
+
+    @app.get(f"{PREFIX}/health")
+    def health() -> HealthView:
+        return HealthView(
+            status="ok",
+            version=__version__,
+            offline=is_network_blocked(),
+            formats=supported_formats(),
+            entity_types=sorted(BUILTIN_ENTITY_TYPES),
+            default_entity_types=sorted(DEFAULT_ENTITY_TYPES),
+        )
+
+    @app.post(f"{PREFIX}/analyze", status_code=202)
+    def analyze(body: AnalyzeRequest) -> JobAccepted:
+        source = paths.input_file(body.path)
+        return _accepted(engine.analyze(source, _settings(body)))
+
+    @app.post(f"{PREFIX}/process", status_code=202)
+    def process(body: ProcessRequest) -> JobAccepted:
+        source = paths.input_file(body.path)
+        output = paths.output_file(body.output_path, source=source, overwrite=body.overwrite)
+        export = ExportRequest(
+            output, body.mode, PendingPolicy.REDACT, body.allow_unsupported, body.overwrite
+        )
+        return _accepted(engine.process(source, _settings(body), export))
+
+    @app.post(f"{PREFIX}/redact", status_code=202)
+    def redact(body: RedactRequest) -> JobAccepted:
+        state = engine.document(body.document_id)
+        output = paths.output_file(body.output_path, source=state.source, overwrite=body.overwrite)
+        export = ExportRequest(
+            output, body.mode, body.pending, body.allow_unsupported, body.overwrite
+        )
+        return _accepted(engine.redact(state.id, export))
+
+    @app.get(f"{PREFIX}/jobs/{{job_id}}")
+    def job(job_id: UUID) -> JobView:
+        return _job_view(engine.job(job_id))
+
+    @app.get(f"{PREFIX}/documents/{{document_id}}")
+    def document(document_id: UUID, response: Response) -> DocumentView:
+        response.headers.update(_NO_STORE)
+        return _document_view(engine.document(document_id))
+
+    @app.delete(f"{PREFIX}/documents/{{document_id}}", status_code=204)
+    def remove(document_id: UUID) -> Response:
+        engine.remove(document_id)
+        return Response(status_code=204)
+
+    @app.get(f"{PREFIX}/documents/{{document_id}}/entities")
+    def entities(document_id: UUID, response: Response) -> EntitiesView:
+        response.headers.update(_NO_STORE)
+        state = engine.document(document_id)
+        with state.lock:
+            analysis = _analysis(state)
+            return EntitiesView(entities=[e.model_copy() for e in analysis.entities])
+
+    @app.get(f"{PREFIX}/documents/{{document_id}}/blocks")
+    def blocks(document_id: UUID, response: Response) -> BlocksView:
+        response.headers.update(_NO_STORE)
+        state = engine.document(document_id)
+        with state.lock:
+            loaded, _ = _analyzed(state)
+            return BlocksView(
+                blocks=[
+                    BlockView(id=b.id, kind=b.kind, text=b.text, origin=b.origin)
+                    for b in loaded.document.blocks
+                ]
+            )
+
+    @app.post(f"{PREFIX}/documents/{{document_id}}/decisions")
+    def decisions(document_id: UUID, body: DecisionsRequest) -> DecisionsResult:
+        state = engine.document(document_id)
+        with state.lock:
+            analysis = _editable(state)
+            known = {e.id for e in analysis.entities}
+            if any(d.entity_id not in known for d in body.decisions):
+                raise ApiError(404, "entity_not_found", "No such detection in this document.")
+            changed = 0
+            for decision in body.decisions:
+                if decision.scope is Scope.EVERYWHERE and decision.status is not (
+                    ReviewStatus.PENDING
+                ):
+                    changed += set_status_everywhere(
+                        analysis, decision.entity_id, decision.status, decision.replacement
+                    )
+                else:
+                    set_status(analysis, decision.entity_id, decision.status, decision.replacement)
+                    changed += 1
+            state.report = None  # stale
+            return DecisionsResult(changed=changed)
+
+    @app.post(f"{PREFIX}/documents/{{document_id}}/manual")
+    def manual(document_id: UUID, body: ManualEntityRequest) -> ManualEntityResult:
+        state = engine.document(document_id)
+        with state.lock:
+            analysis = _editable(state)
+            if body.entity_type not in analysis.entity_types:
+                analysis.entity_types = sorted({*analysis.entity_types, body.entity_type})
+            loaded, _ = _analyzed(state)
+            try:
+                added = add_manual_entity(loaded.document, analysis, body.value, body.entity_type)
+            except ValueError:
+                raise ApiError(400, "empty_value", "The value is empty.") from None
+            state.report = None
+            return ManualEntityResult(added=added)
+
+    @app.get(f"{PREFIX}/documents/{{document_id}}/report")
+    def report(document_id: UUID) -> DocumentReport:
+        state = engine.document(document_id)
+        with state.lock:
+            if state.report is None:
+                raise ApiError(404, "report_not_found", "The document has no report yet.")
+            return state.report
+
+    return app
+
+
+def _settings(body: AnalyzeRequest | ProcessRequest) -> EngineSettings:
+    values: dict[str, object] = {"allow_degraded": body.allow_degraded}
+    if body.entities is not None:
+        unknown = set(body.entities) - BUILTIN_ENTITY_TYPES
+        if unknown:
+            raise ApiError(400, "unknown_entity_type", "An entity type is not known.")
+        values["entities"] = frozenset(body.entities)
+    if body.threshold is not None:
+        values["score_threshold"] = body.threshold
+    return EngineSettings.model_validate(values)
+
+
+def _accepted(job: Job) -> JobAccepted:
+    return JobAccepted(job_id=job.id, document_id=job.document_id)
+
+
+def _job_view(job: Job) -> JobView:
+    error = (
+        ErrorView(code=job.error_code, message=job.error_message or "") if job.error_code else None
+    )
+    return JobView(
+        id=job.id,
+        kind=job.kind.value,
+        status=job.status.value,
+        stage=job.stage,
+        document_id=job.document_id,
+        error=error,
+        verified=job.verified,
+        written=job.written,
+    )
+
+
+def _analyzed(state: DocumentState) -> tuple[LoadedDocument, AnalysisResult]:
+    if state.analysis is None or state.loaded is None:
+        raise ApiError(409, "document_not_ready", "The document is not analyzed yet.")
+    return state.loaded, state.analysis
+
+
+def _analysis(state: DocumentState) -> AnalysisResult:
+    return _analyzed(state)[1]
+
+
+def _editable(state: DocumentState) -> AnalysisResult:
+    if state.status is not DocumentStatus.READY:
+        raise ApiError(409, "document_busy", "The document cannot be changed now.")
+    return _analysis(state)
+
+
+def _document_view(state: DocumentState) -> DocumentView:
+    with state.lock:
+        view = DocumentView(id=state.id, name=state.name, status=state.status.value)
+        if state.loaded is not None:
+            view.format = state.loaded.document.format
+            view.size = len(state.loaded.source.data)
+        if state.analysis is not None:
+            entities = state.analysis.entities
+            view.entity_types = list(state.analysis.entity_types)
+            found: dict[str, int] = {}
+            for entity in entities:
+                found[entity.entity_type] = found.get(entity.entity_type, 0) + 1
+            view.found = dict(sorted(found.items()))
+            view.pending = sum(
+                e.status is ReviewStatus.PENDING and not e.suggestion for e in entities
+            )
+            view.suggestions = sum(e.suggestion for e in entities)
+            view.warnings = list(state.analysis.warnings)
+        view.has_report = state.report is not None
+        return view

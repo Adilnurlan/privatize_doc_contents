@@ -5,6 +5,7 @@
     privacy-engine review   input.txt.analysis.json --input input.txt
     privacy-engine anonymize input.txt --analysis input.txt.analysis.json [-o out.txt]
     privacy-engine process  input.txt [-o out.txt]          # analyze + anonymize, no review
+    privacy-engine serve    [--port 8765] [--allow-dir DIR]  # the local API, 127.0.0.1 only
 
 ``anonymize`` and ``process`` print a report (inspected, found, not inspected, changed,
 verification); ``--report FILE`` also writes it as JSON, without any values.
@@ -574,6 +575,58 @@ def process(
     _err("No human review in this mode: all detections are replaced, misses are possible.")
     target = output or _default_output(input, loaded)
     _anonymize_and_write(loaded, analysis, target, mode, "redact", force, allow_unsupported, report)
+
+
+@app.command()
+def serve(
+    port: Annotated[int, typer.Option(min=1, max=65535, help="Port on 127.0.0.1")] = 8765,
+    allow_dir: Annotated[
+        list[Path] | None,
+        typer.Option(
+            "--allow-dir",
+            file_okay=False,
+            help="A folder the API may read and write in (repeatable). Default: your home "
+            "folder, without hidden folders and the application data folder.",
+        ),
+    ] = None,
+    allow_origin: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--allow-origin",
+            help="A browser origin allowed to call the API (repeatable), e.g. the "
+            "desktop application's development server. Default: the Tauri origins.",
+        ),
+    ] = None,
+) -> None:
+    """Run the local API on 127.0.0.1 (never on another address). Every request needs the
+    token from the token file; nothing about documents is logged."""
+    from engine.api.security import (
+        DEFAULT_ORIGINS,
+        TokenFileError,
+        check_origins,
+        load_or_create_token,
+    )
+    from engine.api.server import serve as run
+
+    try:
+        origins = check_origins((*DEFAULT_ORIGINS, *(allow_origin or ())))
+    except ValueError as error:
+        raise typer.BadParameter(str(error), param_hint="--allow-origin") from None
+    try:
+        _, token_file = load_or_create_token()
+    except (TokenFileError, OSError) as error:
+        _err(f"error: {error}")
+        raise typer.Exit(EXIT_ERROR) from None
+    _err(f"local API on http://127.0.0.1:{port}/api/v1 (token in {token_file})")
+    try:
+        run(
+            port=port,
+            roots=allow_dir or None,
+            origins=origins,
+        )
+    except OSError as error:
+        _err(f"error: cannot listen on 127.0.0.1:{port}: {error.strerror}")
+        raise typer.Exit(EXIT_ERROR) from None
 
 
 def _check_choice(value: str, choices: tuple[str, ...], name: str) -> None:

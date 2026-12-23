@@ -1,0 +1,71 @@
+"""Run the local API: ``privacy-engine serve``.
+
+The socket is bound here, to 127.0.0.1 only, before uvicorn sees it: there is no option
+to listen on another address. Network access stays blocked for the process (the guard
+refuses outbound connections; accepting on loopback is not one). Uvicorn's access log
+and its own logging setup are off: the engine's scrubbing log handler is the only one.
+"""
+
+from __future__ import annotations
+
+import socket
+from collections.abc import Iterable
+from pathlib import Path
+
+import uvicorn
+from fastapi import FastAPI
+
+from engine.api.app import create_app
+from engine.api.security import DEFAULT_ORIGINS, PathPolicy, load_or_create_token
+from engine.api.service import AnalyzerFactory, Engine
+
+__all__ = ["DEFAULT_PORT", "HOST", "bind", "serve", "server_config"]
+
+HOST = "127.0.0.1"
+DEFAULT_PORT = 8765
+
+
+def server_config(app: FastAPI) -> uvicorn.Config:
+    """No logging setup, no access log, no server or date header, no proxy headers."""
+    return uvicorn.Config(
+        app,
+        log_config=None,
+        access_log=False,
+        server_header=False,
+        date_header=False,
+        proxy_headers=False,
+        lifespan="off",
+    )
+
+
+def bind(port: int) -> socket.socket:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        sock.bind((HOST, port))
+        sock.listen(64)
+    except OSError:
+        sock.close()
+        raise
+    sock.set_inheritable(False)
+    return sock
+
+
+def serve(
+    *,
+    port: int = DEFAULT_PORT,
+    roots: Iterable[Path] | None = None,
+    origins: Iterable[str] = DEFAULT_ORIGINS,
+    analyzer_factory: AnalyzerFactory | None = None,
+    token_dir: Path | None = None,
+) -> None:
+    token, _ = load_or_create_token(token_dir)
+    sock = bind(port)
+    bound = sock.getsockname()[1]
+    engine = Engine(analyzer_factory)
+    paths = PathPolicy(tuple(roots)) if roots else PathPolicy()
+    app = create_app(engine, token=token, port=bound, paths=paths, origins=origins)
+    try:
+        uvicorn.Server(server_config(app)).run(sockets=[sock])
+    finally:
+        engine.shutdown()
+        sock.close()

@@ -8,8 +8,9 @@ or mapping is sent over the network: the CLI blocks network access for its whole
 process before doing anything else.
 
 Status: Phase 2 (documents: TXT, CSV, DOCX, XLSX, PDF) and the new categories (bank
-details, dates of birth, addresses, organizations). Next: Phase 3, starting with the core
-of the local API (ADR 0011). See `CLAUDE.md` for requirements.
+details, dates of birth, addresses, organizations) built. Phase 3 (desktop application):
+its first step, the core of the local API (ADR 0011), is built; the application itself is
+next. See `CLAUDE.md` for requirements.
 
 ## What it detects
 
@@ -102,6 +103,20 @@ privacy-engine process contract.txt                 # analyze + anonymize, no re
 * Anonymization is irreversible in Phase 1: no mapping back to the originals is kept.
 
 Automatic detection is never complete. Always check the output before sharing it.
+
+## Local API
+
+```bash
+privacy-engine serve                      # http://127.0.0.1:8765/api/v1, never another address
+privacy-engine serve --allow-dir ~/Documents --allow-origin http://localhost:1420
+TOKEN=$(cat ~/Library/Application\ Support/privacy-engine/api-token)   # macOS
+curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8765/api/v1/health
+```
+
+Every request needs the per-install token; only absolute paths inside the allowed
+folders (default: your home folder, without hidden folders) are read or written;
+documents and analyses stay in the server's memory. Endpoints and security:
+`docs/architecture/phase-3.md`.
 
 ## Development
 

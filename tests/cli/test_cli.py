@@ -297,3 +297,12 @@ def test_review_by_text(runner: CliRunner, doc: Path, tmp_path: Path) -> None:
     )
     assert "rejected 1 occurrence(s)" in r.output
     assert "10.20.30.40" not in r.output  # counts only
+
+
+def test_serve_refuses_a_non_local_origin(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PRIVACY_ENGINE_HOME", str(tmp_path / "home"))
+    result = runner.invoke(app, ["serve", "--allow-origin", "https://evil.example"])
+    assert result.exit_code == 2
+    assert not (tmp_path / "home").exists()  # refused before anything was created
