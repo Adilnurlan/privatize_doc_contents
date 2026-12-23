@@ -10,6 +10,9 @@ A ``+`` number may be broken over two lines (a PDF line wraps inside it,
 ``+`` only directly after a phone label ("тел. 8 777 412 09\n63") and read in the first
 region, as the end of one line and the start of the next are too often different numbers
 ("2025\n100 000").
+
+A number without ``+`` directly after the label of another identifier ("Паспорт:",
+"ИНН", "р/с", "Удостоверение личности №") is that identifier, not a phone.
 """
 
 from __future__ import annotations
@@ -28,6 +31,17 @@ from engine.recognizers.base import (
     context_pattern,
     has_label_before,
 )
+from engine.recognizers.kazakh.id_documents import ID_CARD_LABELS
+from engine.recognizers.kazakh.identifiers import BIN_LABELS, IIN_LABELS
+from engine.recognizers.russian.identifiers import (
+    ACCOUNT_LABELS,
+    BIK_LABELS,
+    CORRESPONDENT_LABELS,
+    INN_LABELS,
+    OGRN_LABELS,
+    PASSPORT_LABELS,
+    SNILS_LABELS,
+)
 
 __all__ = ["DEFAULT_PHONE_REGIONS", "PhoneRecognizer"]
 
@@ -35,6 +49,22 @@ DEFAULT_PHONE_REGIONS: tuple[str, ...] = ("KZ", "US", "GB")
 
 # Words that name a phone number, not just any number ("номер", "сотрудник" do not).
 _PHONE_LABELS = context_pattern(("тел", "phone", "tel", "mobile", "моб", "whatsapp", "ұялы"))
+# Labels of other identifiers: "Паспорт: 4506 123456" is a valid Russian phone number
+# and a passport. A number written without "+" right after one of them is not a phone.
+_OTHER_LABELS = context_pattern(
+    (
+        *IIN_LABELS,
+        *BIN_LABELS,
+        *ID_CARD_LABELS,
+        *PASSPORT_LABELS,
+        *INN_LABELS,
+        *SNILS_LABELS,
+        *OGRN_LABELS,
+        *ACCOUNT_LABELS,
+        *CORRESPONDENT_LABELS,
+        *BIK_LABELS,
+    )
+)
 # One line break between digit groups, with spaces around it (not a blank line).
 _WRAP = regex.compile(r"(?<=\d[ \t]*)\r?\n(?=[ \t]*[\d(])")
 
@@ -98,6 +128,10 @@ class PhoneRecognizer(DeterministicRecognizer):
                     ):
                         continue
                     if _overlaps_taken(taken, match.start, match.end):
+                        continue
+                    if not match.raw_string.startswith("+") and has_label_before(
+                        text, match.start, _OTHER_LABELS
+                    ):
                         continue
                     insort(taken, (match.start, match.end))
                     yield Candidate(match.start, match.end, self.SCORE, True, "phone: valid number")

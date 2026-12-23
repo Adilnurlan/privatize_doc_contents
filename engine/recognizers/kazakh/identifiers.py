@@ -13,6 +13,14 @@ BIN.
 Leading zero: a spreadsheet or a CSV saved by one stores an IIN of someone born in
 2000..2009, or a BIN registered then, as a number, so ``050440123454`` becomes the 11
 digits ``50440123454``. A cell holding exactly 11 digits is read with the zero put back.
+
+Spaces: forms print the number in groups, ``900101 300126`` (date and the rest) or
+``9001 0130 0126``. A group of a longer run (a card's ``4400 4301 2345 6789``) is not
+one.
+
+A Russian ИНН of a person has 12 digits too. Under an "ИНН" label the number is the
+Russian recognizer's (:mod:`engine.recognizers.russian.inn`), unless an IIN or BIN label
+is closer to it.
 """
 
 from __future__ import annotations
@@ -21,7 +29,8 @@ from typing import Final
 
 import regex
 
-from engine.recognizers.base import context_pattern
+from engine.recognizers.base import context_pattern, label_gap
+from engine.recognizers.russian.identifiers import INN_LABEL_RE
 
 __all__ = [
     "BIN_LABELS",
@@ -29,6 +38,7 @@ __all__ = [
     "IIN_LABELS",
     "kz_check_digit",
     "lost_leading_zero",
+    "russian_label_closer",
     "twelve_digits",
 ]
 
@@ -58,8 +68,15 @@ BIN_LABELS: Final = (
 ID_LABELS = context_pattern((*IIN_LABELS, *BIN_LABELS))
 
 # 12 digits not glued to other digits or Latin letters (IBANs, hex ids, order numbers).
-# Cyrillic letters may touch the number: "ИИН900101300123" is still an IIN.
-_TWELVE = regex.compile(r"(?<![0-9A-Za-z])[0-9]{12}(?![0-9A-Za-z])")
+# Cyrillic letters may touch the number: "ИИН900101300123" is still an IIN. Written in
+# groups (6-6, 4-4-4), they must not be the groups of a longer run.
+_TWELVE = regex.compile(
+    r"(?<![0-9A-Za-z])[0-9]{12}(?![0-9A-Za-z])"
+    r"|(?<![0-9A-Za-z])(?<![0-9][ \u00a0])"
+    r"(?:[0-9]{6}[ \u00a0][0-9]{6}|[0-9]{4}[ \u00a0][0-9]{4}[ \u00a0][0-9]{4})"
+    r"(?![0-9A-Za-z])(?![ \u00a0][0-9])"
+)
+_SPACE = regex.compile(r"[ \u00a0]")
 _ELEVEN_ALONE = regex.compile(r"\s*([0-9]{11})\s*")
 
 
@@ -75,8 +92,18 @@ def kz_check_digit(first_eleven: str) -> int | None:
     return None
 
 
-def twelve_digits(text: str) -> list[tuple[int, int]]:
-    return [m.span() for m in _TWELVE.finditer(text)]
+def twelve_digits(text: str) -> list[tuple[int, int, str]]:
+    """Spans of 12-digit numbers, together or in groups, and their digits."""
+    return [(m.start(), m.end(), _SPACE.sub("", m.group())) for m in _TWELVE.finditer(text)]
+
+
+def russian_label_closer(text: str, start: int) -> bool:
+    """Whether an "ИНН" label, not an IIN or BIN one, names the number at ``start``."""
+    inn = label_gap(text, start, INN_LABEL_RE)
+    if inn is None:
+        return False
+    kazakh = label_gap(text, start, ID_LABELS)
+    return kazakh is None or inn < kazakh
 
 
 def lost_leading_zero(text: str) -> tuple[int, int] | None:

@@ -31,6 +31,13 @@ DETERMINISTIC = (
     "DATE_OF_BIRTH",
     "ADDRESS",
     "ORGANIZATION",
+    "KZ_ID_CARD",
+    "KZ_PASSPORT",
+    "RU_PASSPORT",
+    "RU_INN",
+    "RU_SNILS",
+    "RU_OGRN",
+    "RU_BANK_ACCOUNT",
 )
 SAMPLES = load_corpus(CORPUS.glob("*.yaml"))
 

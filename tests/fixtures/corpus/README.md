@@ -13,6 +13,9 @@ Bank details are invented too: IBANs have computed check digits and invented ban
 may hold one (BINs of legal entities are public, not personal data); card numbers are
 industry test numbers (4111 1111 1111 1111, 5555 5555 5555 4444) or random digits with a
 computed Luhn digit; the bank "АО «Банк Примерный»" and its BIC `PRMRKZKA` do not exist.
+Russian identifiers (ИНН, СНИЛС, ОГРН, accounts) have computed check digits on simple
+digit runs (`1234567894`, `4501234568`); the БИК `044512345` and its accounts are
+invented; ID card and passport numbers are random digits.
 
 Gold lists the types detected by default (`DEFAULT_ENTITY_TYPES`). BICs are not personal
 data and are off by default, so they are never gold: run with `BIC` enabled and the

@@ -5,7 +5,8 @@ their own without changing the engine. The constants below are the built-in type
 
 ``BUILTIN_ENTITY_TYPES`` is everything the engine can detect; ``DEFAULT_ENTITY_TYPES`` is
 what it looks for unless told otherwise. A bank's BIC identifies the bank, not a person,
-and is printed on every invoice, so it is detected only when asked for.
+and is printed on every invoice, so it is detected only when asked for; so is a Russian
+bank's correspondent account, reported as a BIC.
 """
 
 from __future__ import annotations
@@ -24,12 +25,19 @@ __all__ = [
     "IP_ADDRESS",
     "KZ_BIN",
     "KZ_IBAN",
+    "KZ_ID_CARD",
     "KZ_IIN",
+    "KZ_PASSPORT",
     "MODEL_ORGANIZATION",
     "ORGANIZATION",
     "PAYMENT_CARD",
     "PERSON",
     "PHONE_NUMBER",
+    "RU_BANK_ACCOUNT",
+    "RU_INN",
+    "RU_OGRN",
+    "RU_PASSPORT",
+    "RU_SNILS",
     "EntityType",
 ]
 
@@ -47,6 +55,14 @@ BIC: Final = "BIC"
 DATE_OF_BIRTH: Final = "DATE_OF_BIRTH"
 ADDRESS: Final = "ADDRESS"
 ORGANIZATION: Final = "ORGANIZATION"
+# Phase 4, step 5: identity documents and Russian identifiers.
+KZ_ID_CARD: Final = "KZ_ID_CARD"
+KZ_PASSPORT: Final = "KZ_PASSPORT"
+RU_PASSPORT: Final = "RU_PASSPORT"
+RU_INN: Final = "RU_INN"
+RU_SNILS: Final = "RU_SNILS"
+RU_OGRN: Final = "RU_OGRN"
+RU_BANK_ACCOUNT: Final = "RU_BANK_ACCOUNT"
 # Inside the analyzer only: an organization a language model found. It becomes an
 # ORGANIZATION suggestion; a type of its own keeps Presidio from merging it with an
 # organization a rule found at the same place.
@@ -66,6 +82,13 @@ BUILTIN_ENTITY_TYPES: Final = frozenset(
         DATE_OF_BIRTH,
         ADDRESS,
         ORGANIZATION,
+        KZ_ID_CARD,
+        KZ_PASSPORT,
+        RU_PASSPORT,
+        RU_INN,
+        RU_SNILS,
+        RU_OGRN,
+        RU_BANK_ACCOUNT,
     }
 )
 DEFAULT_ENTITY_TYPES: Final = BUILTIN_ENTITY_TYPES - {BIC}

@@ -22,9 +22,15 @@ from engine.recognizers.common.payment_card import PaymentCardRecognizer
 from engine.recognizers.common.phone import PhoneRecognizer
 from engine.recognizers.kazakh.bin import KzBinRecognizer
 from engine.recognizers.kazakh.iban import KzIbanRecognizer
+from engine.recognizers.kazakh.id_documents import KzIdCardRecognizer, KzPassportRecognizer
 from engine.recognizers.kazakh.iin import KzIinRecognizer
 from engine.recognizers.ner.spacy_ner import SpacyNerRecognizer
+from engine.recognizers.russian.bank_account import RuBankAccountRecognizer
+from engine.recognizers.russian.inn import RuInnRecognizer
 from engine.recognizers.russian.name_initials import NameInitialsRecognizer
+from engine.recognizers.russian.ogrn import RuOgrnRecognizer
+from engine.recognizers.russian.passport import RuPassportRecognizer
+from engine.recognizers.russian.snils import RuSnilsRecognizer
 
 __all__ = ["build_registry"]
 
@@ -51,6 +57,13 @@ def build_registry(
             DateOfBirthRecognizer(code),
             AddressRecognizer(code),
             OrganizationRecognizer(code),
+            KzIdCardRecognizer(code),
+            KzPassportRecognizer(code),
+            RuPassportRecognizer(code),
+            RuInnRecognizer(code),
+            RuSnilsRecognizer(code),
+            RuOgrnRecognizer(code),
+            RuBankAccountRecognizer(code),
         ]
         if language in (Language.RU, Language.KK):
             recognizers.append(NameInitialsRecognizer(code))

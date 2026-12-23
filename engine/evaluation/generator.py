@@ -38,15 +38,23 @@ from engine.core.detection.entity_types import (
     IP_ADDRESS,
     KZ_BIN,
     KZ_IBAN,
+    KZ_ID_CARD,
     KZ_IIN,
+    KZ_PASSPORT,
     ORGANIZATION,
     PAYMENT_CARD,
     PERSON,
     PHONE_NUMBER,
+    RU_BANK_ACCOUNT,
+    RU_INN,
+    RU_OGRN,
+    RU_PASSPORT,
+    RU_SNILS,
 )
 from engine.core.kazakh_latin import to_latin
 from engine.evaluation.corpus import Sample, Span
 from engine.recognizers.kazakh.identifiers import kz_check_digit
+from engine.recognizers.russian.identifiers import account_key_valid, snils_check
 
 __all__ = ["KINDS", "LANGS", "LATIN", "SPLITS", "generate", "kk_case", "ru_case"]
 
@@ -56,7 +64,9 @@ SPLITS: tuple[Split, ...] = ("dev", "held-out")
 # turn (Phase 4, step 4).
 LANGS = ("ru", "kk", "en", "mixed", "kk-latn")
 LATIN = "kk-latn"
-KINDS = ("contract", "form", "cv", "letter")
+# "ids": a personnel form with identity documents and, for Russia, tax and pension
+# numbers and bank details (Phase 4, step 5).
+KINDS = ("contract", "form", "cv", "letter", "ids")
 
 Case = Literal["nom", "gen", "dat", "acc", "ins"]
 
@@ -606,6 +616,90 @@ class _Gen:
             check = kz_check_digit(head)
             if check is not None:
                 return Value(head + str(check), KZ_IIN)
+
+    def spaced_iin(self, person: Person | EnPerson) -> Value:
+        """An IIN as forms print it: together, 6 and 6, or 4, 4 and 4."""
+        digits = self.iin(person).text
+        text = self.rng.choice(
+            (digits, f"{digits[:6]} {digits[6:]}", f"{digits[:4]} {digits[4:8]} {digits[8:]}")
+        )
+        return Value(text, KZ_IIN)
+
+    def kz_id_card(self) -> Value:
+        return Value("0" + self.digits(8), KZ_ID_CARD)
+
+    def kz_passport(self, spaced: bool = False) -> Value:
+        return Value(("N " if spaced else "N") + self.digits(8), KZ_PASSPORT)
+
+    # Russian identifiers -------------------------------------------------------------
+    def _region(self) -> str:
+        return f"{self.rng.randint(1, 92):02d}"
+
+    def ru_inn(self, person: bool = True) -> Value:
+        """A person's 12-digit ИНН, or an organization's 10-digit one."""
+        weights_10 = (2, 4, 10, 3, 5, 9, 4, 6, 8)
+        weights_11 = (7, 2, 4, 10, 3, 5, 9, 4, 6, 8)
+        weights_12 = (3, 7, 2, 4, 10, 3, 5, 9, 4, 6, 8)
+
+        def check(head: str, weights: tuple[int, ...]) -> str:
+            return str(sum(int(d) * w for d, w in zip(head, weights, strict=True)) % 11 % 10)
+
+        if not person:
+            head = self._region() + self.digits(7)
+            return Value(head + check(head, weights_10), RU_INN)
+        head = self._region() + self.digits(8)
+        head += check(head, weights_11)
+        return Value(head + check(head, weights_12), RU_INN)
+
+    def snils(self) -> Value:
+        head = f"{self.rng.randint(2_000_000, 999_999_999):09d}"
+        check = f"{snils_check(head):02d}"
+        sep = self.rng.choice(("-", "-", " "))
+        return Value(f"{head[:3]}{sep}{head[3:6]}{sep}{head[6:9]} {check}", RU_SNILS)
+
+    def ogrn(self, entrepreneur: bool = False) -> Value:
+        year = f"{self.rng.randint(2, 24):02d}"
+        if entrepreneur:
+            head = "3" + year + self.digits(11)
+            return Value(head + str(int(head) % 13 % 10), RU_OGRN)
+        head = self.rng.choice("15") + year + self.digits(9)
+        return Value(head + str(int(head) % 11 % 10), RU_OGRN)
+
+    def ru_passport(self) -> Value:
+        series = self._region() + f"{self.rng.randint(0, 24):02d}"
+        number = self.digits(6)
+        text = self.rng.choice((
+            f"{series} {number}", f"{series[:2]} {series[2:]} {number}",
+            f"{series[:2]} {series[2:]} № {number}", f"{series} № {number}",
+        ))  # fmt: skip
+        return Value(text, RU_PASSPORT)
+
+    def ru_bik(self) -> str:
+        """A БИК: not a gold value, the bank's (``BIC`` is off by default)."""
+        return "04" + self._region() + self.digits(2) + str(self.rng.randint(100, 999))
+
+    def _keyed(self, head: str, tail: str, bik: str) -> str:
+        for key in "0123456789":
+            if account_key_valid(head + key + tail, bik):
+                return head + key + tail
+        raise AssertionError("every account has a key")  # pragma: no cover
+
+    def ru_account(self, bik: str, balance: str = "40817") -> Value:
+        number = self._keyed(balance + "810", self.digits(11), bik)
+        if self.rng.random() < 0.2:
+            number = f"{number[:5]} {number[5:8]} {number[8]} {number[9:13]} {number[13:]}"
+        return Value(number, RU_BANK_ACCOUNT)
+
+    def ru_correspondent(self, bik: str) -> str:
+        return self._keyed("30101810", "00000000" + bik[6:], bik)
+
+    def ru_phone(self) -> Value:
+        code = self.rng.choice(("903", "905", "910", "915", "916", "925", "926", "985"))
+        a, b, c = self.digits(3), self.digits(2), self.digits(2)
+        text = self.rng.choice(
+            (f"+7 {code} {a}-{b}-{c}", f"8 ({code}) {a}-{b}-{c}", f"+7 ({code}) {a} {b} {c}")
+        )
+        return Value(text, PHONE_NUMBER)
 
     def bin(self) -> Value:
         while True:
@@ -1200,6 +1294,110 @@ def _mixed_letter(w: _Writer, g: _Gen) -> None:
     w.line(P(sender.full(), sender), ", ", g.en_phone() if rng.random() < 0.5 else g.kz_phone())
 
 
+def _ru_ids(w: _Writer, g: _Gen) -> None:
+    """A personnel form: of Russia (passport, ИНН, СНИЛС, bank details) or of Kazakhstan
+    (ID card, passport, IIN)."""
+    rng = g.rng
+    if rng.random() < 0.6:
+        _ru_ids_russia(w, g)
+        return
+    person, org = g.person(kazakh=rng.random() < 0.8), g.ru_org()
+    w.line("АНКЕТА РАБОТНИКА")
+    w.line("ФИО: ", P(person.ru(), person))
+    w.line("Дата рождения: ", *_ru_dob(person.birth, rng))
+    w.line("ИИН: ", g.spaced_iin(person))
+    issued = g.contract_date().replace(year=rng.randint(2012, 2022))
+    w.line("Удостоверение личности № ", g.kz_id_card(), f", выдано МВД РК {issued:%d.%m.%Y}")
+    if rng.random() < 0.6:
+        w.line("Паспорт: ", g.kz_passport(spaced=rng.random() < 0.2))
+    w.line("Адрес проживания: ", g.ru_address())
+    w.line("Телефон: ", g.kz_phone(), ", e-mail: ", g.email(person.name, person.family))
+    w.line("Работодатель: ", org, ", БИН ", g.bin())
+    w.line("ИИК для зарплаты: ", g.iban())
+
+
+def _ru_ids_russia(w: _Writer, g: _Gen) -> None:
+    rng = g.rng
+    person = g.person(kazakh=False)
+    org = Value(f"{rng.choice(('ООО', 'ООО', 'АО'))} «{g.pick('orgs')}»", ORGANIZATION)
+    w.line("АНКЕТА РАБОТНИКА")
+    w.line("Фамилия, имя, отчество: ", P(person.ru(), person))
+    w.line("Дата рождения: ", *_ru_dob(person.birth, rng))
+    issued = g.contract_date().replace(year=rng.randint(2012, 2022))
+    if rng.random() < 0.5:
+        w.line("Паспорт: ", g.ru_passport(), f", дата выдачи {issued:%d.%m.%Y}")
+    else:
+        passport = g.ru_passport()
+        series, _, number = passport.text.rpartition(" ")
+        series = series.removesuffix(" №")
+        w.line("Паспорт гражданина РФ: серия ", Value(f"{series} номер {number}", RU_PASSPORT),
+               f", выдан {issued:%d.%m.%Y}")  # fmt: skip
+    w.line("ИНН: ", g.ru_inn())
+    w.line("СНИЛС: ", g.snils())
+    w.line("Телефон: ", g.ru_phone(), ", e-mail: ", g.email(person.name, person.family))
+    if rng.random() < 0.4:
+        w.line("Зарегистрирован как ИП, ОГРНИП ", g.ogrn(entrepreneur=True))
+    w.line("Работодатель: ", org, ", ИНН ", g.ru_inn(person=False), ", ОГРН ", g.ogrn())
+    bik = g.ru_bik()
+    balance = rng.choice(("40817", "40817", "40820"))
+    w.line("Реквизиты для перечисления заработной платы:")
+    w.line("р/с ", g.ru_account(bik, balance), ", БИК ", bik, ", к/с ", g.ru_correspondent(bik))
+
+
+def _kk_ids(w: _Writer, g: _Gen) -> None:
+    rng = g.rng
+    person, org = g.person(kazakh=True), g.kk_org()
+    w.line("ҚЫЗМЕТКЕР САУАЛНАМАСЫ")
+    w.line("Тегі, аты, әкесінің аты: ", P(person.kk(), person))
+    w.line("Туған күні: ", _dob(_kk_date(person.birth, rng)))
+    w.line("ЖСН: ", g.spaced_iin(person))
+    issued = g.contract_date().replace(year=rng.randint(2012, 2022))
+    w.line("Жеке куәлік № ", g.kz_id_card(), f", берген ҚР ІІМ, {issued:%d.%m.%Y}")
+    if rng.random() < 0.6:
+        w.line("Төлқұжат: ", g.kz_passport(spaced=rng.random() < 0.2))
+    w.line("Мекенжайы: ", g.kk_address())
+    w.line("Телефон: ", g.kz_phone(), ", эл. пошта: ", g.email(*person.kk_email_parts()))
+    w.line("Жұмыс беруші: ", org, ", БСН ", g.bin())
+    w.line("Жалақы шоты (ЖСК): ", g.iban())
+
+
+def _en_ids(w: _Writer, g: _Gen) -> None:
+    """An employee data sheet in English for a citizen of Kazakhstan or of Russia."""
+    rng = g.rng
+    person = g.person(kazakh=rng.random() < 0.6)
+    w.line("EMPLOYEE DATA SHEET")
+    w.line("Full name: ", P(person.latin(), person))
+    w.line("Date of birth: ", _dob(_en_date(person.birth, rng)))
+    if person.kazakh:
+        w.line("Passport No.: ", g.kz_passport())
+        w.line("ID card No.: ", g.kz_id_card())
+        w.line("IIN: ", g.spaced_iin(person))
+        w.line("Mobile: ", g.kz_phone())
+    else:
+        w.line("Passport: ", g.ru_passport())
+        w.line("INN: ", g.ru_inn())
+        w.line("SNILS: ", g.snils())
+        w.line("Mobile: ", g.ru_phone())
+    w.line("Email: ", g.email(person.name, person.family))
+    w.line("Employer: ", g.en_org())
+
+
+def _mixed_ids(w: _Writer, g: _Gen) -> None:
+    """A bilingual form, Russian and English labels."""
+    rng = g.rng
+    person = g.person(kazakh=False)
+    w.line("АНКЕТА / APPLICATION FORM")
+    w.line("ФИО / Full name: ", P(person.ru(), person), " / ", P(person.latin(), person))
+    w.line("Дата рождения / Date of birth: ", _dob(person.birth.strftime("%d.%m.%Y")))
+    w.line("Паспорт / Passport: ", g.ru_passport())
+    w.line("ИНН / INN: ", g.ru_inn())
+    w.line("СНИЛС / SNILS: ", g.snils())
+    w.line("Телефон / Phone: ", g.ru_phone())
+    if rng.random() < 0.5:
+        bik = g.ru_bik()
+        w.line("Счёт / Account: ", g.ru_account(bik), ", БИК / BIC: ", bik)
+
+
 TEMPLATES: dict[tuple[str, str], Template] = {
     ("ru", "contract"): _ru_contract,
     ("ru", "form"): _ru_form,
@@ -1217,6 +1415,10 @@ TEMPLATES: dict[tuple[str, str], Template] = {
     ("mixed", "form"): _mixed_form,
     ("mixed", "cv"): _mixed_cv,
     ("mixed", "letter"): _mixed_letter,
+    ("ru", "ids"): _ru_ids,
+    ("kk", "ids"): _kk_ids,
+    ("en", "ids"): _en_ids,
+    ("mixed", "ids"): _mixed_ids,
 }
 
 

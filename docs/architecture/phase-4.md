@@ -1,6 +1,6 @@
 # Phase 4: multilingual support
 
-Status: plan approved by the project owner on 2026-12-23; steps 1 to 4 done.
+Status: plan approved by the project owner on 2026-12-23; steps 1 to 5 done.
 
 The order is measurement first, improvements after: every change is backed by numbers
 per language and per entity type. The existing text corpus (216 annotations, 100 %) was
@@ -245,3 +245,27 @@ languages fell from 21.4 % to 2.4 %, and merges stayed at 0 %. All types F1 86.4
 The spaCy `ru_core_news_lg` measurement promised in step 2 is in ADR 0014. Its first run
 found nothing: the engine mapped NER labels only for the pipelines in its registry. That
 is fixed in `nlp_engine.py`.
+
+## Step 5: country-specific identifiers
+
+Decision and figures: [ADR 0017](../adr/0017-country-identifiers.md). As the owner
+approved: a type of its own for each identifier, all on by default; the Russian БИК in
+`BIC`, off by default; numbers without a check digit only under a label.
+
+| Module | Change |
+| --- | --- |
+| `engine/recognizers/russian/identifiers.py` | new: check digits of ИНН, СНИЛС, ОГРН / ОГРНИП, the account key, БИК; labels |
+| `engine/recognizers/russian/{inn,snils,ogrn,passport,bank_account}.py` | new recognizers |
+| `engine/recognizers/kazakh/id_documents.py` | new: ID card and passport numbers |
+| `engine/recognizers/kazakh/identifiers.py` | IINs and BINs in groups; the closer of an "ИНН" and an IIN or BIN label |
+| `engine/recognizers/base.py` | `label_gap`: how close a label is |
+| `engine/recognizers/common/phone.py` | no phone right after the label of another identifier |
+| `engine/recognizers/common/bic.py` | the Russian БИК and correspondent account |
+| `engine/core/detection/table_hints.py` | headers of the new types; an account column typed per value |
+| `engine/core/anonymization/placeholders.py`, `engine/core/pipeline/review.py`, `engine/core/verification/residual.py` | the new types compared by their digits |
+| `engine/evaluation/generator.py` | kind `ids`: personnel forms of Kazakhstan and Russia in every language |
+| `apps/desktop/src/strings.ts` | names of the new categories |
+
+Held-out, before and after: the new identifiers 0 % → 100 % (P and R), IINs 85.4 % →
+100 % recall (groups), phone precision 97.4 % → 100 % (passports were read as phones),
+all types F1 94.6 % → 98.0 %. Dev is the same: 100 % on every identifier.

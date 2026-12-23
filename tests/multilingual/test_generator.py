@@ -21,10 +21,17 @@ from engine.core.detection.entity_types import (
     IP_ADDRESS,
     KZ_BIN,
     KZ_IBAN,
+    KZ_ID_CARD,
     KZ_IIN,
+    KZ_PASSPORT,
     PAYMENT_CARD,
     PERSON,
     PHONE_NUMBER,
+    RU_BANK_ACCOUNT,
+    RU_INN,
+    RU_OGRN,
+    RU_PASSPORT,
+    RU_SNILS,
 )
 from engine.evaluation.corpus import Sample
 from engine.evaluation.generator import (
@@ -41,6 +48,12 @@ from engine.recognizers.common.payment_card import card_digits, luhn_valid
 from engine.recognizers.kazakh.bin import is_valid_bin
 from engine.recognizers.kazakh.iban import is_valid_kz_iban
 from engine.recognizers.kazakh.iin import is_valid_iin
+from engine.recognizers.russian.identifiers import (
+    account_key_valid,
+    is_valid_inn,
+    is_valid_ogrn,
+    is_valid_snils,
+)
 
 DEV = generate("dev", count=6)
 HELD_OUT = generate("held-out", count=6)
@@ -106,20 +119,43 @@ def test_every_occurrence_of_a_gold_value_is_gold() -> None:
                 )
 
 
+def _digits(value: str) -> str:
+    return regex.sub(r"\D", "", value)
+
+
 def test_identifiers_are_valid() -> None:
     today = dt.date(2026, 12, 1)
-    assert all(is_valid_iin(v, today) for v in _values(ALL, KZ_IIN))
+    assert all(is_valid_iin(_digits(v), today) for v in _values(ALL, KZ_IIN))
     assert all(is_valid_bin(v) for v in _values(ALL, KZ_BIN))
     assert all(is_valid_kz_iban(v) for v in _values(ALL, KZ_IBAN))
     assert all(luhn_valid(card_digits(v)) for v in _values(ALL, PAYMENT_CARD))
-    for kind in (KZ_IIN, KZ_BIN, KZ_IBAN, PAYMENT_CARD):
+    assert all(is_valid_inn(v) for v in _values(ALL, RU_INN))
+    assert all(is_valid_snils(_digits(v)) for v in _values(ALL, RU_SNILS))
+    assert all(is_valid_ogrn(v, today) for v in _values(ALL, RU_OGRN))
+    assert all(regex.fullmatch(r"0\d{8}", v) for v in _values(ALL, KZ_ID_CARD))
+    assert all(regex.fullmatch(r"N ?\d{8}", v) for v in _values(ALL, KZ_PASSPORT))
+    assert all(len(_digits(v)) == 10 for v in _values(ALL, RU_PASSPORT))
+    kinds = (KZ_IIN, KZ_BIN, KZ_IBAN, PAYMENT_CARD, RU_INN, RU_SNILS, RU_OGRN, KZ_ID_CARD,
+             KZ_PASSPORT, RU_PASSPORT, RU_BANK_ACCOUNT)  # fmt: skip
+    for kind in kinds:
         assert _values(ALL, kind), kind
+
+
+def test_a_russian_account_has_the_key_of_its_bank() -> None:
+    checked = 0
+    for sample in ALL:
+        biks = regex.findall(r"БИК(?: / BIC)?:? (04\d{7})", sample.text)
+        for value in _values([sample], RU_BANK_ACCOUNT):
+            assert len(biks) == 1, sample.id
+            assert account_key_valid(_digits(value), biks[0]), sample.id
+            checked += 1
+    assert checked
 
 
 def test_an_iin_encodes_its_holders_birth_date() -> None:
     for sample in ALL:
         births = {sample.text[a:b] for a, b, t in sample.gold if t == DATE_OF_BIRTH}
-        iins = [sample.text[a:b] for a, b, t in sample.gold if t == KZ_IIN]
+        iins = [_digits(sample.text[a:b]) for a, b, t in sample.gold if t == KZ_IIN]
         numeric = [b for b in births if regex.fullmatch(r"\d\d\.\d\d\.\d{4}", b)]
         if len(iins) == 1 and len(numeric) == 1:
             iin, birth = iins[0], numeric[0]

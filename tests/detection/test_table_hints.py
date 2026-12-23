@@ -151,6 +151,7 @@ def test_mixed_identifier_column_is_typed_per_value(header: str) -> None:
 
 def test_no_keyword_belongs_to_two_types() -> None:
     from engine.core.detection.table_hints import (
+        _NORMALIZED_ACCOUNT,
         _NORMALIZED_KEYWORDS,
         _NORMALIZED_MIXED,
     )
@@ -160,7 +161,41 @@ def test_no_keyword_belongs_to_two_types() -> None:
         for keyword in keywords:
             assert keyword not in seen, (keyword, seen.get(keyword), entity_type)
             assert keyword not in _NORMALIZED_MIXED, keyword
+            assert keyword not in _NORMALIZED_ACCOUNT, keyword
             seen[keyword] = entity_type
+
+
+RUSSIAN_TYPES = ("RU_INN", "RU_SNILS", "RU_OGRN", "RU_PASSPORT", "RU_BANK_ACCOUNT", "KZ_ID_CARD")
+
+
+def test_identity_document_and_russian_columns() -> None:
+    found = hints(
+        "ИНН;СНИЛС;ОГРН;Серия и номер паспорта;Номер удостоверения;Р/с\n"
+        "123456789048;123-456-789 65;1024501234561;4506 123456;012345678;40817810412345678901\n"
+        "-;н/д;;;;\n",
+        types=RUSSIAN_TYPES,
+    )
+    # Values the recognizers reject (wrong check digits, no label) are candidates.
+    assert sorted((h.entity_type, h.block_id) for h in found) == [
+        ("KZ_ID_CARD", "r2c5"),
+        ("RU_BANK_ACCOUNT", "r2c6"),
+        ("RU_INN", "r2c1"),
+        ("RU_OGRN", "r2c3"),
+        ("RU_PASSPORT", "r2c4"),
+        ("RU_SNILS", "r2c2"),
+    ]
+
+
+@pytest.mark.parametrize("header", ["Счёт", "Р/с", "Номер счета", "Account number"])
+def test_an_account_column_is_typed_per_value(header: str) -> None:
+    text = f"{header}\nKZ89998KZT0000012346\n40817810412345678901\n12345\n"
+    found = hints(text, types=("KZ_IBAN", "RU_BANK_ACCOUNT"))
+    assert sorted((h.block_id, h.entity_type) for h in found) == [
+        ("r2c1", "KZ_IBAN"),
+        ("r3c1", "RU_BANK_ACCOUNT"),
+    ]
+    only_ibans = hints(text, types=("KZ_IBAN",))
+    assert [(h.block_id, h.entity_type) for h in only_ibans] == [("r2c1", "KZ_IBAN")]
 
 
 def test_date_of_birth_column_takes_dates_and_years() -> None:

@@ -31,6 +31,7 @@ from engine.recognizers.kazakh.identifiers import (
     ID_LABELS,
     kz_check_digit,
     lost_leading_zero,
+    russian_label_closer,
     twelve_digits,
 )
 
@@ -63,8 +64,9 @@ class KzBinRecognizer(DeterministicRecognizer):
     CONTEXT_ONLY_SCORE: ClassVar[float] = 0.4
 
     def find(self, text: str) -> Iterable[Candidate]:
-        for start, end in twelve_digits(text):
-            value = text[start:end]
+        for start, end, value in twelve_digits(text):
+            if russian_label_closer(text, start):
+                continue  # a Russian ИНН: engine.recognizers.russian.inn
             if is_valid_bin(value):
                 yield Candidate(start, end, self.VALID_SCORE, True, "bin: structure and checksum")
             elif is_bin_shaped(value) and has_label_before(text, start, ID_LABELS):

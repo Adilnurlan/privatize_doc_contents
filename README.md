@@ -16,7 +16,7 @@ next. See `CLAUDE.md` for requirements.
 
 | Type | How |
 |---|---|
-| `KZ_IIN` | 12 digits, checksum + birth-date validation |
+| `KZ_IIN` | 12 digits, checksum + birth-date validation; also in groups (`900101 300126`, `9001 0130 0126`) |
 | `KZ_BIN` | 12 digits, the IIN checksum, a legal-entity type digit, a real month |
 | `KZ_IBAN` | ИИК / ЖСК: `KZ` + 18 characters, ISO 13616 mod-97 check, spaced or not |
 | `PAYMENT_CARD` | Luhn check and an issuer's first digit; masked forms (`**** 1234`) after a card label |
@@ -27,11 +27,17 @@ next. See `CLAUDE.md` for requirements.
 | `DATE_OF_BIRTH` | a date (ru/kk/en forms), a month and a year, or a year with a birth label ("Дата рождения", "г.р.", "туған күні", "DOB"), in a birth column or form row; the same date elsewhere; a date an IIN of the document encodes |
 | `ADDRESS` | street level (ru/kk/en): a street with its house, a microdistrict or residential complex with a house or flat, a village plot, a PO box, Kazpost's building code; the whole chain with its postcode and city is one value. After an address label or under an address column also a street alone or "Абая 10", under a "Улица" column the street's name. A city or country alone is left |
 | `ORGANIZATION` | a legal form with a name (ru/kk/en): `ТОО «…»`, `«…» ЖШС`, `АО …`, `ИП «…»`, the full forms, `… LLC` / `Ltd` / `GmbH`; the name alone elsewhere in the document. `ТОО`, `ЖШС` and `LLP` of one name share a placeholder. Organizations only a model finds are *suggestions*, kept unless approved in review |
-| `BIC` | БИК / SWIFT of Kazakh banks. Off by default: it names a bank, not a person |
+| `KZ_ID_CARD` | number of a Kazakh ID card (удостоверение личности, жеке куәлік): 9 digits after an ID card label |
+| `KZ_PASSPORT` | Kazakh passport: `N` and 8 digits; not after the name of another document ("Договор N…") |
+| `RU_PASSPORT` | Russian passport: series and number (`45 06 № 123456`), or a travel passport, after a passport or series label |
+| `RU_INN` | Russian taxpayer number: 10 digits after an "ИНН" label, 12 digits with both check digits (unlabelled only if not a valid IIN or BIN) |
+| `RU_SNILS` | Russian pension number: check number; `XXX-XXX-XXX YY` needs no label, 11 bare digits do |
+| `RU_OGRN` | ОГРН (13 digits) and ОГРНИП (15): record kind, year, check digit |
+| `RU_BANK_ACCOUNT` | Russian 20-digit account: its key agrees with a БИК in the text, or after an account label |
+| `BIC` | БИК / SWIFT of Kazakh banks, Russian БИК after a label, a Russian bank's correspondent account. Off by default: it names a bank, not a person |
 
 Every type is on by default except `BIC`. Choose types with `--entities`, e.g.
-`--entities PERSON,KZ_IIN,KZ_BIN,KZ_IBAN,PAYMENT_CARD,PHONE_NUMBER,EMAIL_ADDRESS,IP_ADDRESS,DATE_OF_BIRTH,ADDRESS,ORGANIZATION,BIC`
-to add BICs. Dates without a birth label are left and counted in the report. An
+`--entities PERSON,KZ_IIN,PHONE_NUMBER,EMAIL_ADDRESS,BIC` (only these, BICs included). Dates without a birth label are left and counted in the report. An
 organization without a legal form ("Kaspi Bank", "Министерство финансов") is at most a
 model suggestion. Public organizations (banks, courts, counterparties) are replaced
 like the rest: reject them in review to keep them. Details and limits:

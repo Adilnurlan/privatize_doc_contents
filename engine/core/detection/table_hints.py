@@ -52,11 +52,18 @@ from engine.core.detection.entity_types import (
     IP_ADDRESS,
     KZ_BIN,
     KZ_IBAN,
+    KZ_ID_CARD,
     KZ_IIN,
+    KZ_PASSPORT,
     ORGANIZATION,
     PAYMENT_CARD,
     PERSON,
     PHONE_NUMBER,
+    RU_BANK_ACCOUNT,
+    RU_INN,
+    RU_OGRN,
+    RU_PASSPORT,
+    RU_SNILS,
 )
 from engine.core.detection.models import DetectedEntity, DetectionMethod
 from engine.core.document_ir.models import BlockKind, DocumentIR, Language, TextBlock
@@ -116,6 +123,37 @@ HEADER_KEYWORDS: dict[str, frozenset[str]] = {
         }
     ),
     KZ_IIN: frozenset({"иин", "жсн", "iin", "иин сотрудника", "иин клиента"}),
+    KZ_ID_CARD: frozenset(
+        {
+            "удостоверение личности",
+            "номер удостоверения",
+            "номер удостоверения личности",
+            "№ удостоверения личности",
+            "уд личности",
+            "жеке куәлік",
+            "жеке куәлік нөмірі",
+            "id card",
+            "id card number",
+        }
+    ),
+    KZ_PASSPORT: frozenset({"паспорт рк", "номер паспорта рк", "төлқұжат", "төлқұжат нөмірі"}),
+    RU_PASSPORT: frozenset(
+        {
+            "паспорт",
+            "паспорт рф",
+            "серия и номер паспорта",
+            "паспорт серия номер",
+            "серия номер паспорта",
+            "номер паспорта",
+            "паспортные данные",
+            "passport",
+            "passport number",
+        }
+    ),
+    RU_INN: frozenset({"инн", "inn", "инн сотрудника", "инн контрагента", "инн организации"}),
+    RU_SNILS: frozenset({"снилс", "snils", "страховой номер"}),
+    RU_OGRN: frozenset({"огрн", "огрнип", "огрн/огрнип", "ogrn"}),
+    RU_BANK_ACCOUNT: frozenset({"лицевой счет", "текущий счет"}),
     EMAIL_ADDRESS: frozenset(
         {
             "email",
@@ -153,25 +191,8 @@ HEADER_KEYWORDS: dict[str, frozenset[str]] = {
     KZ_BIN: frozenset(
         {"бин", "bin", "бсн", "бин компании", "бин организации", "бин контрагента", "ұйым бсн"}
     ),
-    KZ_IBAN: frozenset(
-        {
-            "иик",
-            "iban",
-            "жск",
-            "р/с",
-            "расчетный счет",
-            "номер счета",
-            "банковский счет",
-            "счет",
-            "иик/iban",
-            "шот",
-            "шот нөмірі",
-            "банк шоты",
-            "account",
-            "account number",
-            "bank account",
-        }
-    ),
+    # And the account headers of either kind of account (ACCOUNT_HEADERS).
+    KZ_IBAN: frozenset({"иик", "iban", "жск", "иик/iban", "шот", "шот нөмірі", "банк шоты"}),
     PAYMENT_CARD: frozenset(
         {
             "карта",
@@ -290,6 +311,24 @@ MIXED_ID_HEADERS = frozenset(
     {"иин/бин", "бин/иин", "иин бин", "бин иин", "iin/bin", "bin/iin", "жсн/бсн", "бсн/жсн"}
 )
 
+# A column of bank accounts ("Счёт", "Account"): a Kazakh IBAN or a Russian 20-digit
+# account, typed by its shape.
+ACCOUNT_COLUMN = "KZ_IBAN|RU_BANK_ACCOUNT"
+ACCOUNT_HEADERS = frozenset(
+    {
+        "р/с",
+        "р/сч",
+        "расчетный счет",
+        "номер счета",
+        "банковский счет",
+        "счет",
+        "счет получателя",
+        "account",
+        "account number",
+        "bank account",
+    }
+)
+
 # A column of street names ("Улица" | "Абая", next to "Дом" | "10"): each value is an
 # address hint, a name without its house, as under an address label.
 STREET_COLUMN = "ADDRESS|street"
@@ -316,6 +355,7 @@ _NORMALIZED_KEYWORDS = {
     for entity_type, keywords in HEADER_KEYWORDS.items()
 }
 _NORMALIZED_MIXED = frozenset(normalize_header(k) for k in MIXED_ID_HEADERS)
+_NORMALIZED_ACCOUNT = frozenset(normalize_header(k) for k in ACCOUNT_HEADERS)
 _NORMALIZED_STREET = frozenset(normalize_header(k) for k in STREET_HEADERS)
 
 
@@ -354,6 +394,8 @@ def _header_variants(header: str) -> list[str]:
 def _match_keyword(normalized: str, wanted: frozenset[str]) -> str | None:
     if normalized in _NORMALIZED_MIXED and wanted & {KZ_IIN, KZ_BIN}:
         return IIN_OR_BIN
+    if normalized in _NORMALIZED_ACCOUNT and wanted & {KZ_IBAN, RU_BANK_ACCOUNT}:
+        return ACCOUNT_COLUMN
     if normalized in _NORMALIZED_STREET and ADDRESS in wanted:
         return STREET_COLUMN
     for entity_type, keywords in _NORMALIZED_KEYWORDS.items():
@@ -363,6 +405,9 @@ def _match_keyword(normalized: str, wanted: frozenset[str]) -> str | None:
 
 
 def _cell_type(column_type: str, text: str, wanted: frozenset[str]) -> str | None:
+    if column_type == ACCOUNT_COLUMN:
+        chosen = KZ_IBAN if _IBAN_LIKE.fullmatch(compact_iban(text)) else RU_BANK_ACCOUNT
+        return chosen if chosen in wanted else None
     if column_type != IIN_OR_BIN:
         return column_type
     digits = "".join(_DIGITS.findall(text))
@@ -376,6 +421,13 @@ _LETTERS = regex.compile(r"\p{L}")
 _IBAN_LIKE = regex.compile(r"KZ[0-9A-Z]{14,22}")
 _CARD_CHARS = regex.compile(r"[\d*xX•∗]")
 _BIC_LIKE = regex.compile(r"(?i)[a-z]{4}[a-z]{2}[0-9a-z]{2}(?:[0-9a-z]{3})?")
+_RU_BIK = regex.compile(r"04\d{7}")
+
+
+def _digit_count(text: str) -> int:
+    return len(_DIGITS.findall(text))
+
+
 # A birth year as lists write it: "1998", "1998 г.", "1997г.", "1985 года", "1990 ж.".
 _YEAR = regex.compile(r"((?:19|20)\d\d)\s*(?:(?:г|гг|ж)\.?|года?|год|жыл\p{L}*)?\.?", regex.I)
 
@@ -389,7 +441,14 @@ _PLAUSIBLE: dict[str, Callable[[str], bool]] = {
     KZ_BIN: lambda t: len(_DIGITS.findall(t)) >= 6,
     KZ_IBAN: lambda t: _IBAN_LIKE.fullmatch(compact_iban(t)) is not None,
     PAYMENT_CARD: lambda t: len(_DIGITS.findall(t)) >= 4 and len(_CARD_CHARS.findall(t)) >= 12,
-    BIC: lambda t: _BIC_LIKE.fullmatch(t.strip()) is not None,
+    BIC: lambda t: any(p.fullmatch(t.strip()) is not None for p in (_BIC_LIKE, _RU_BIK)),
+    KZ_ID_CARD: lambda t: _digit_count(t) == 9,
+    KZ_PASSPORT: lambda t: _digit_count(t) in (8, 9),
+    RU_PASSPORT: lambda t: _digit_count(t) in (9, 10),
+    RU_INN: lambda t: _digit_count(t) in (10, 12),
+    RU_SNILS: lambda t: _digit_count(t) == 11,
+    RU_OGRN: lambda t: _digit_count(t) in (13, 15),
+    RU_BANK_ACCOUNT: lambda t: _digit_count(t) == 20,
     DATE_OF_BIRTH: lambda t: (
         bool(find_dates(t) or find_month_years(t)) or _YEAR.fullmatch(t.strip()) is not None
     ),

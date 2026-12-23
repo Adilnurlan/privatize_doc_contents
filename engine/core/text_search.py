@@ -78,7 +78,8 @@ class WordIndex:
 def _regex_find(text: str, value: str, ignore_case: bool) -> Iterator[tuple[int, int]]:
     flags = regex.IGNORECASE if ignore_case else 0
     pattern = regex.compile(rf"{NOT_AFTER_WORD}{regex.escape(value)}{NOT_BEFORE_WORD}", flags)
-    for match in pattern.finditer(text):
+    # Overlapping too ("@@" twice in "@@@"), as the indexed search finds them.
+    for match in pattern.finditer(text, overlapped=True):
         yield match.span()
 
 

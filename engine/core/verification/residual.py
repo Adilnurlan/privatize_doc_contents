@@ -45,11 +45,18 @@ from engine.core.detection.entity_types import (
     DATE_OF_BIRTH,
     KZ_BIN,
     KZ_IBAN,
+    KZ_ID_CARD,
     KZ_IIN,
+    KZ_PASSPORT,
     ORGANIZATION,
     PAYMENT_CARD,
     PERSON,
     PHONE_NUMBER,
+    RU_BANK_ACCOUNT,
+    RU_INN,
+    RU_OGRN,
+    RU_PASSPORT,
+    RU_SNILS,
 )
 from engine.core.detection.models import DetectedEntity
 from engine.core.text_search import NOT_AFTER_WORD, NOT_BEFORE_WORD, WordIndex
@@ -70,12 +77,30 @@ from engine.recognizers.common.payment_card import PaymentCardRecognizer
 from engine.recognizers.common.phone import PhoneRecognizer
 from engine.recognizers.kazakh.bin import KzBinRecognizer
 from engine.recognizers.kazakh.iban import KzIbanRecognizer, compact_iban
+from engine.recognizers.kazakh.id_documents import KzIdCardRecognizer, KzPassportRecognizer
 from engine.recognizers.kazakh.iin import KzIinRecognizer
+from engine.recognizers.russian.bank_account import RuBankAccountRecognizer
+from engine.recognizers.russian.inn import RuInnRecognizer
+from engine.recognizers.russian.ogrn import RuOgrnRecognizer
+from engine.recognizers.russian.passport import RuPassportRecognizer
+from engine.recognizers.russian.snils import RuSnilsRecognizer
 
 __all__ = ["default_scanners", "document_dates", "verify_output"]
 
 _DIGIT_RUN = regex.compile(r"\+?\d[\d\s().\-]{5,}\d")
-_DIGIT_TYPES = {PHONE_NUMBER, KZ_IIN, KZ_BIN, PAYMENT_CARD}
+_DIGIT_TYPES = {
+    PHONE_NUMBER,
+    KZ_IIN,
+    KZ_BIN,
+    PAYMENT_CARD,
+    KZ_ID_CARD,
+    KZ_PASSPORT,
+    RU_PASSPORT,
+    RU_INN,
+    RU_SNILS,
+    RU_OGRN,
+    RU_BANK_ACCOUNT,
+}
 
 
 def default_scanners(
@@ -97,6 +122,13 @@ def default_scanners(
         # within one line, is an address there.
         AddressRecognizer("ru", structured_only=True, within_lines=True),
         OrganizationRecognizer("ru", quoted_only=True),
+        KzIdCardRecognizer("ru"),
+        KzPassportRecognizer("ru"),
+        RuPassportRecognizer("ru"),
+        RuInnRecognizer("ru"),
+        RuSnilsRecognizer("ru"),
+        RuOgrnRecognizer("ru"),
+        RuBankAccountRecognizer("ru"),
     ]
     return [s for s in scanners if s.ENTITY in wanted]
 

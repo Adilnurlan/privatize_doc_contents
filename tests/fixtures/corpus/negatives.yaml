@@ -109,3 +109,12 @@
     The LLC must file an annual report. The Supreme Court of the United Kingdom ruled on the appeal.
     Each Party shall notify the other Party in writing.
   entities: []
+
+- id: neg-ids-01
+  lang: ru
+  kind: bank
+  text: |
+    Накладная 012345678 к договору N 12345678, партия 12345678901234567890.
+    Серийные номера: 1234567895, 123456789048, 98765432183, 1024501234561.
+    Регистрационный код 450123456781 и номер 1234 5678 9012 3456 7890.
+  entities: []

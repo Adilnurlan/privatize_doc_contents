@@ -281,10 +281,17 @@ export const t = {
     KZ_BIN: "БИН",
     KZ_IBAN: "IBAN",
     PAYMENT_CARD: "Банковские карты",
-    BIC: "БИК",
+    BIC: "БИК и корр. счета",
     DATE_OF_BIRTH: "Даты рождения",
     ADDRESS: "Адреса",
     ORGANIZATION: "Организации",
+    KZ_ID_CARD: "Удостоверения личности РК",
+    KZ_PASSPORT: "Паспорта РК",
+    RU_PASSPORT: "Паспорта РФ",
+    RU_INN: "ИНН",
+    RU_SNILS: "СНИЛС",
+    RU_OGRN: "ОГРН и ОГРНИП",
+    RU_BANK_ACCOUNT: "Банковские счета РФ",
   } as Record<string, string>,
   errors: {
     path_not_allowed:

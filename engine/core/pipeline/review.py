@@ -20,10 +20,17 @@ from engine.core.detection.entity_types import (
     IP_ADDRESS,
     KZ_BIN,
     KZ_IBAN,
+    KZ_ID_CARD,
     KZ_IIN,
+    KZ_PASSPORT,
     ORGANIZATION,
     PAYMENT_CARD,
     PHONE_NUMBER,
+    RU_BANK_ACCOUNT,
+    RU_INN,
+    RU_OGRN,
+    RU_PASSPORT,
+    RU_SNILS,
 )
 from engine.core.detection.models import (
     AnalysisResult,
@@ -85,6 +92,13 @@ _KEYED_TYPES = frozenset(
         ORGANIZATION,
         PAYMENT_CARD,
         PHONE_NUMBER,
+        KZ_ID_CARD,
+        KZ_PASSPORT,
+        RU_BANK_ACCOUNT,
+        RU_INN,
+        RU_OGRN,
+        RU_PASSPORT,
+        RU_SNILS,
     }
 )
 

@@ -31,6 +31,7 @@ __all__ = [
     "has_context",
     "has_label_after",
     "has_label_before",
+    "label_gap",
     "label_regex",
     "same_line_after",
 ]
@@ -105,7 +106,18 @@ def has_label_before(
     separates them, and so do words before the match ("ИИН:\nДоговор № 1234…"). A label
     may itself wrap ("Дата\nрождения: …").
     """
+    return label_gap(text, start, pattern, max_distance) is not None
+
+
+def label_gap(
+    text: str, start: int, pattern: regex.Pattern[str], max_distance: int = 15
+) -> int | None:
+    """How far the closest label of :func:`has_label_before` ends before the match, in
+    characters after its word ("ИНН: " is 2), or ``None`` without one. Of two labels
+    that both qualify ("Идентификационный номер налогоплательщика (ИНН): …"), the
+    closer one names the value."""
     left = text[max(0, start - (max_distance + 80)) : start]
+    best: int | None = None
     for found in pattern.finditer(left):
         if _BLANK_LINE.search(found.group()):
             continue  # "Дата" and "рождения" in two paragraphs are not one label
@@ -117,9 +129,9 @@ def has_label_before(
             continue  # a blank line between, or words before the match on its line
         tail = regex.sub(r"^\w*", "", gap)  # rest of the label word, e.g. "ИИН" -> "ИИН:"
         tail = _FORMAT_HINT.sub("", tail, count=1)
-        if len(tail) <= max_distance:
-            return True
-    return False
+        if len(tail) <= max_distance and (best is None or len(tail) < best):
+            best = len(tail)
+    return best
 
 
 # "(число, месяц, год)", "(полностью)", "(дд.мм.гггг)": not "(не указана)". Also after

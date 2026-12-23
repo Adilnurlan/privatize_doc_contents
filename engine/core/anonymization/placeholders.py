@@ -57,11 +57,18 @@ from engine.core.detection.entity_types import (
     IP_ADDRESS,
     KZ_BIN,
     KZ_IBAN,
+    KZ_ID_CARD,
     KZ_IIN,
+    KZ_PASSPORT,
     ORGANIZATION,
     PAYMENT_CARD,
     PERSON,
     PHONE_NUMBER,
+    RU_BANK_ACCOUNT,
+    RU_INN,
+    RU_OGRN,
+    RU_PASSPORT,
+    RU_SNILS,
 )
 from engine.core.detection.models import DetectedEntity, ProcessingWarning
 from engine.core.detection.person_names import (
@@ -85,6 +92,11 @@ __all__ = [
     "normalization_key",
     "placeholder",
 ]
+
+# Identifiers whose key is their digits.
+_DIGIT_KEYED = frozenset(
+    {KZ_ID_CARD, KZ_PASSPORT, RU_PASSPORT, RU_INN, RU_SNILS, RU_OGRN, RU_BANK_ACCOUNT}
+)
 
 # Between a phone number and its extension in a phone's key.
 EXTENSION = ";ext="
@@ -110,6 +122,9 @@ def normalization_key(entity_type: str, text: str) -> str:
         return f"{key}{EXTENSION}{parsed.extension}" if parsed.extension else key
     if entity_type == PAYMENT_CARD:
         return card_digits(value)
+    if entity_type in _DIGIT_KEYED:
+        # "4506 123456" and "45 06 № 123456", "N12345678" and "N 12345678": one document.
+        return re.sub(r"\D", "", value)
     if entity_type in (KZ_IIN, KZ_BIN):
         digits = re.sub(r"\D", "", value)
         # A spreadsheet number that lost its leading zero is the same identifier.
