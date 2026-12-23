@@ -11,8 +11,9 @@ spans (``*.spans``: name, surname, patronymic, nickname) from the first to the l
 character. Every document is analysed whole, as the engine analyses a text file, and
 scored with :mod:`engine.evaluation.corpus` (exact, overlap, coverage) for ``PERSON``.
 
-The format is checked, not assumed: every span's offsets must give the token texts the
-file lists for it, otherwise the script stops. Runs with networking blocked; prints no
+The format is checked, not assumed: every token (``*.tokens``) must be found at its
+offset, and every span must start at its first token and end at its last, otherwise the
+script stops. Runs with networking blocked; prints no
 text from the documents.
 """
 
@@ -51,13 +52,24 @@ def _lines(path: Path) -> list[str]:
 
 def read_document(folder: Path, stem: str) -> Sample:
     text = _read(folder / f"{stem}.txt")
+    tokens: dict[str, tuple[int, int]] = {}
+    for line in _lines(folder / f"{stem}.tokens"):
+        token_id, start, length, token = line.split(" ", 3)
+        begin, end = int(start), int(start) + int(length)
+        if text[begin:end] != token:
+            raise FormatError(f"{stem}.tokens: token {token_id} is not at its offset")
+        tokens[token_id] = (begin, end)
     spans: dict[str, tuple[int, int, str]] = {}
     for line in _lines(folder / f"{stem}.spans"):
         head, _, reference = line.partition("#")
-        span_id, span_type, start, length, _first_token, tokens = head.split()[:6]
+        span_id, span_type, start, length, first_token, count = head.split()[:6]
         begin, end = int(start), int(start) + int(length)
-        texts = reference.split()[int(tokens) :]
-        if "".join(texts) != "".join(text[begin:end].split()):
+        # The listed tokens; a token split later ("Жан-Мари") is not listed, so the span
+        # is checked at its ends only.
+        listed = reference.split()[: int(count)]
+        if listed[0] != first_token or any(t not in tokens for t in listed):
+            raise FormatError(f"{stem}.spans: span {span_id} lists unknown tokens")
+        if (begin, end) != (tokens[listed[0]][0], tokens[listed[-1]][1]):
             raise FormatError(f"{stem}.spans: span {span_id} does not match its tokens")
         spans[span_id] = (begin, end, span_type)
     gold: set[Span] = set()

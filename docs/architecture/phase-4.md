@@ -1,7 +1,6 @@
 # Phase 4: multilingual support
 
-Status: plan approved by the project owner on 2026-12-23; step 1 in progress (the
-generator and baselines are done; the Russian dataset waits for the owner's consent).
+Status: plan approved by the project owner on 2026-12-23; step 1 done.
 
 The order is measurement first, improvements after: every change is backed by numbers
 per language and per entity type. The existing text corpus (216 annotations, 100 %) was
@@ -130,7 +129,22 @@ Steps 2 to 4 work on these. The numbers describe the generated documents, not re
 https://github.com/dialogue-evaluation/factRuEval-2016): news and analytical texts with
 Person, Org and Location mentions; `devset` for tuning, `testset` only scored. NEREL was
 excluded (no license in its repository), Collection5 too (license not found).
-`scripts/eval_russian_ner.py` reads the documents, the spans and the Person mentions; it
-checks every span against the token texts the files list, so a misread format stops the
-script instead of giving wrong numbers. Not downloaded yet: it waits for the owner's
-consent.
+`scripts/eval_russian_ner.py` reads the documents, the tokens, the spans and the Person
+mentions. It checks every token against the text at its offset and every span against
+its first and last token, so a misread format stops the script instead of giving wrong
+numbers. (The check first compared a span with the joined texts of its listed tokens; the
+devset has spans such as "Жан-Мари Ле Пен" whose hyphenated part was split into tokens
+added later and not listed, so the ends are checked instead.)
+
+Downloaded with the owner's consent on 2026-12-23 (commit `dfe9623`, outside the
+repository). Gold mentions are made of surnames, names, nicknames and patronymics.
+
+| FactRuEval-2016, PERSON | documents | gold | exact P | exact R | F1 | overlap R | coverage |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| devset | 122 | 741 | 91.0 % | 91.1 % | 91.0 % | 94.3 % | 94.2 % |
+| testset | 132 | 1387 | 90.8 % | 90.1 % | 90.4 % | 93.6 % | 94.8 % |
+
+`ru_core_news_md`, as the engine uses it (whole documents, propagation on), 64 ms per
+document. News names public people; documents name private ones in other places
+(headers, signatures, tables), which the generated documents cover. Step 2 compares the
+Russian candidates on both.
