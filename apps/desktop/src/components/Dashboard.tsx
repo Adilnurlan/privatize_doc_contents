@@ -13,9 +13,10 @@ interface Props {
   onFiles: (paths: string[]) => void;
   onRemove: (upload: Upload) => void;
   onReview: (documentId: string) => void;
+  onExport: (documentId: string) => void;
 }
 
-export function Dashboard({ state, uploads, onFiles, onRemove, onReview }: Props) {
+export function Dashboard({ state, uploads, onFiles, onRemove, onReview, onExport }: Props) {
   return (
     <Stack spacing={2} sx={{ maxWidth: 880 }}>
       <Typography level="h2">{t.dashboard.title}</Typography>
@@ -35,6 +36,7 @@ export function Dashboard({ state, uploads, onFiles, onRemove, onReview }: Props
               upload={upload}
               onRemove={() => onRemove(upload)}
               onReview={() => upload.documentId !== null && onReview(upload.documentId)}
+              onExport={() => upload.documentId !== null && onExport(upload.documentId)}
             />
           ))}
         </Stack>

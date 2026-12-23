@@ -13,14 +13,18 @@ import { useEngine } from "./api/engine";
 import { Dashboard } from "./components/Dashboard";
 import type { Upload } from "./components/DocumentCard";
 import { EngineStatus } from "./components/EngineStatus";
+import { ExportScreen } from "./components/export/ExportScreen";
 import { ReviewScreen } from "./components/review/ReviewScreen";
+import { SettingsScreen } from "./components/settings/SettingsScreen";
+import { fileName } from "./paths";
+import { useSettings } from "./settings";
 import { t } from "./strings";
 
 const SCREENS = [
-  { key: "dashboard", label: t.nav.dashboard, ready: true },
-  { key: "review", label: t.nav.review, ready: true },
-  { key: "export", label: t.nav.export, ready: false },
-  { key: "settings", label: t.nav.settings, ready: false },
+  { key: "dashboard", label: t.nav.dashboard },
+  { key: "review", label: t.nav.review },
+  { key: "export", label: t.nav.export },
+  { key: "settings", label: t.nav.settings },
 ] as const;
 
 type Screen = (typeof SCREENS)[number]["key"];
@@ -28,17 +32,18 @@ type Screen = (typeof SCREENS)[number]["key"];
 // Marked inside the analyzer only; a person marks an organization as ORGANIZATION.
 const INTERNAL_TYPES = new Set(["MODEL_ORGANIZATION"]);
 
-/** The last part of a path, for display only (the window never reads the file). */
-function fileName(path: string): string {
-  return path.split(/[\\/]/).filter(Boolean).pop() ?? path;
-}
-
 export default function App() {
   const engine = useEngine();
+  const [settings, changeSettings] = useSettings();
   // This session's documents, in memory only: no history is kept (Phase 3 decision).
   const [uploads, setUploads] = useState<Upload[]>([]);
   const [screen, setScreen] = useState<Screen>("dashboard");
-  const [reviewed, setReviewed] = useState<string | null>(null);
+  // The document open in review and export.
+  const [current, setCurrent] = useState<string | null>(null);
+  const types =
+    engine.kind === "ready"
+      ? engine.health.entity_types.filter((type) => !INTERNAL_TYPES.has(type))
+      : [];
 
   const update = useCallback((key: string, change: Partial<Upload>) => {
     setUploads((list) => list.map((u) => (u.key === key ? { ...u, ...change } : u)));
@@ -49,23 +54,28 @@ export default function App() {
       for (const path of paths) {
         const key = crypto.randomUUID();
         setUploads((list) => [
-          { key, name: fileName(path), jobId: null, documentId: null, error: null },
+          { key, path, name: fileName(path), jobId: null, documentId: null, error: null },
           ...list,
         ]);
-        analyze(path).then(
+        analyze(path, settings.entities).then(
           (accepted) => update(key, { jobId: accepted.job_id, documentId: accepted.document_id }),
           (error: unknown) => update(key, { error: errorBody(error) }),
         );
       }
     },
-    [update],
+    [update, settings.entities],
   );
 
   const remove = useCallback((upload: Upload) => {
     setUploads((list) => list.filter((u) => u.key !== upload.key));
-    setReviewed((id) => (id === upload.documentId ? null : id));
+    setCurrent((id) => (id === upload.documentId ? null : id));
     if (upload.documentId !== null) void removeDocument(upload.documentId).catch(() => undefined);
   }, []);
+
+  const open = (next: Screen) => (id: string) => {
+    setCurrent(id);
+    setScreen(next);
+  };
 
   return (
     <Box sx={{ display: "grid", gridTemplateColumns: "220px 1fr", height: "100vh" }}>
@@ -74,15 +84,8 @@ export default function App() {
         <List size="sm">
           {SCREENS.map((item) => (
             <ListItem key={item.key}>
-              <ListItemButton
-                selected={item.key === screen}
-                disabled={!item.ready}
-                onClick={() => setScreen(item.key)}
-              >
+              <ListItemButton selected={item.key === screen} onClick={() => setScreen(item.key)}>
                 {item.label}
-                {!item.ready && (
-                  <Typography level="body-xs" sx={{ ml: "auto" }}>{t.nav.soon}</Typography>
-                )}
               </ListItemButton>
             </ListItem>
           ))}
@@ -114,13 +117,25 @@ export default function App() {
           {screen === "review" ? (
             <ReviewScreen
               uploads={uploads}
-              documentId={reviewed}
-              onDocument={setReviewed}
-              types={
-                engine.kind === "ready"
-                  ? engine.health.entity_types.filter((type) => !INTERNAL_TYPES.has(type))
-                  : []
-              }
+              documentId={current}
+              onDocument={setCurrent}
+              onExport={open("export")}
+              types={types}
+            />
+          ) : screen === "export" ? (
+            <ExportScreen
+              uploads={uploads}
+              documentId={current}
+              onDocument={setCurrent}
+              onReview={open("review")}
+              settings={settings}
+            />
+          ) : screen === "settings" ? (
+            <SettingsScreen
+              settings={settings}
+              onChange={changeSettings}
+              health={engine.kind === "ready" ? engine.health : null}
+              types={types}
             />
           ) : (
             <Dashboard
@@ -128,10 +143,8 @@ export default function App() {
               uploads={uploads}
               onFiles={addFiles}
               onRemove={remove}
-              onReview={(id) => {
-                setReviewed(id);
-                setScreen("review");
-              }}
+              onReview={open("review")}
+              onExport={open("export")}
             />
           )}
         </Box>

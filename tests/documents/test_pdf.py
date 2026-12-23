@@ -115,6 +115,14 @@ def test_parsing_is_deterministic(source: SourceFile) -> None:
 def test_content_that_cannot_be_inspected_blocks_export(option: str, code: str) -> None:
     loaded = load_document(SourceFile("a.pdf", build_pdf(**{option: True})))
     assert any(w.code == code and w.blocking for w in loaded.warnings)
+    (warning,) = [w for w in loaded.warnings if w.code == code]
+    # A client words the warning itself from the code and these (the message is English).
+    if code in ("pdf_scanned_pages", "pdf_unreadable_text"):
+        assert warning.pages is not None
+        assert all(page >= 1 for page in warning.pages)
+    if code == "embedded_content":
+        assert warning.count is not None
+        assert warning.count >= 1
     with pytest.raises(UnsupportedContentError, match="--allow-unsupported"):
         export_document(loaded, manual(loaded, ("Омаров Тимур", "PERSON")))
 

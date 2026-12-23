@@ -126,6 +126,8 @@ class ReportWarning(BaseModel):
     code: str
     kind: WarningKind
     message: str
+    count: int | None = None
+    pages: tuple[int, ...] | None = None
     blocking: bool = False
 
 
@@ -238,7 +240,14 @@ def build_document_report(
     for warning in sources:
         seen.setdefault((warning.code, warning.message), warning)
     warnings = [
-        ReportWarning(code=w.code, kind=warning_kind(w), message=w.message, blocking=w.blocking)
+        ReportWarning(
+            code=w.code,
+            kind=warning_kind(w),
+            message=w.message,
+            count=w.count,
+            pages=w.pages,
+            blocking=w.blocking,
+        )
         for w in seen.values()
     ]
     kind_order = list(WarningKind)

@@ -49,6 +49,8 @@ export interface Job {
 export interface ProcessingWarning {
   code: string;
   message: string;
+  count: number | null;
+  pages: number[] | null;
   block_id: string | null;
   blocking: boolean;
 }
@@ -135,4 +137,57 @@ export interface Decision {
   status: ReviewStatus;
   replacement?: string | null;
   scope?: "one" | "everywhere";
+}
+
+export type WarningKind = "not_inspected" | "limited" | "attention" | "changed";
+
+export interface ReportWarning {
+  code: string;
+  kind: WarningKind;
+  message: string;
+  count: number | null;
+  pages: number[] | null;
+  blocking: boolean;
+}
+
+export interface Verification {
+  passed: boolean;
+  readable: boolean;
+  residual_by_type: Record<string, number>;
+  kept_by_reviewer: number;
+  unreviewed_by_type: Record<string, number>;
+}
+
+/** The engine's report of an export: counts and codes only, no values, no file name. */
+export interface DocumentReport {
+  schema_version: number;
+  engine_version: string;
+  format: DocumentFormat;
+  source_size: number;
+  output_size: number | null;
+  mode: "placeholder" | "blackout";
+  pending_policy: "redact" | "fail";
+  human_review: "none" | "partial" | "complete";
+  allow_unsupported: boolean;
+  refused: string | null;
+  inspected: {
+    blocks: number;
+    blocks_by_kind: Record<string, number>;
+    pages: number;
+    sheets: number;
+    parts: number;
+  };
+  found: {
+    detections: number;
+    by_type: Record<string, number>;
+    by_status: Record<string, number>;
+  };
+  replaced_by_type: Record<string, number>;
+  approved: number;
+  pending_redacted: number;
+  suggestions_kept: number;
+  rejected: number;
+  warnings: ReportWarning[];
+  verification: Verification | null;
+  statement: string;
 }

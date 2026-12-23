@@ -1,5 +1,6 @@
 """Per-document report: no values in it, warnings grouped, review state."""
 
+import ast
 import re
 from pathlib import Path
 
@@ -76,6 +77,57 @@ def test_every_warning_code_has_a_kind() -> None:
     assert len(codes) > 30
     assert sorted(codes - set(WARNING_KINDS)) == []
     assert sorted(set(WARNING_KINDS) - codes) == []  # no stale entries
+
+
+# Messages whose interpolated parts are words, not numbers a client should show.
+_WORDED = {"kk_ner_unavailable", "csv_encoding_changed", "{prefix}_thumbnail_removed"}
+
+
+def test_warnings_with_numbers_give_them_apart() -> None:
+    """A client words a warning in its own language from the code, ``count`` and
+    ``pages``: every message that interpolates a number must also give it there."""
+    missing: list[str] = []
+    for path in ENGINE.rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for call in ast.walk(tree):
+            if not (
+                isinstance(call, ast.Call)
+                and isinstance(call.func, ast.Name)
+                and call.func.id == "ProcessingWarning"
+            ):
+                continue
+            keywords = {k.arg: k.value for k in call.keywords}
+            message, code = keywords.get("message"), keywords.get("code")
+            if not isinstance(message, ast.JoinedStr) or code is None:
+                continue
+            name = ast.unparse(code).strip("f'\"")
+            if name in _WORDED:
+                continue
+            if "count" not in keywords and "pages" not in keywords:
+                missing.append(f"{path.name}:{call.lineno} {name}")
+    assert missing == []
+
+
+def test_report_keeps_counts_and_pages() -> None:
+    from tests.documents.pdf_builder import build_pdf
+
+    source = SourceFile("a.pdf", build_pdf(scanned_page=True))
+    _, analysis = empty_analysis(source)
+    report = report_for(source, analysis)
+    (scanned,) = [w for w in report.warnings if w.code == "pdf_scanned_pages"]
+    assert scanned.pages
+    assert "pages" in DocumentReport.model_validate_json(report.model_dump_json()).warnings[
+        report.warnings.index(scanned)
+    ].model_dump(exclude_none=True)
+
+
+def test_the_desktop_application_words_every_warning() -> None:
+    """The window shows warnings in Russian from their codes: none may be missing."""
+    source = (ENGINE.parent / "apps" / "desktop" / "src" / "warnings.ts").read_text("utf-8")
+    table = source[source.index("export const WARNINGS") :]
+    worded = set(re.findall(r"^  ([a-z0-9_]+): ", table, flags=re.MULTILINE))
+    assert sorted(set(WARNING_KINDS) - worded) == []
+    assert sorted(worded - set(WARNING_KINDS)) == []
 
 
 def test_blocking_and_unknown_warnings() -> None:

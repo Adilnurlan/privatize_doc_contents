@@ -3,13 +3,35 @@
 import { useQuery } from "@tanstack/react-query";
 
 import { ApiError, api } from "./client";
-import type { DocumentView, Job, JobAccepted } from "./types";
+import type { DocumentReport, DocumentView, Job, JobAccepted } from "./types";
 
 const POLL_MS = 500;
 
-/** Start analysing the file at `path` (absolute; the engine checks what it may read). */
-export function analyze(path: string): Promise<JobAccepted> {
-  return api<JobAccepted>("/analyze", { method: "POST", body: JSON.stringify({ path }) });
+/**
+ * Start analysing the file at `path` (absolute; the engine checks what it may read),
+ * for `entities` (null: the engine's defaults).
+ */
+export function analyze(path: string, entities: string[] | null): Promise<JobAccepted> {
+  return api<JobAccepted>("/analyze", {
+    method: "POST",
+    body: JSON.stringify(entities === null ? { path } : { path, entities }),
+  });
+}
+
+export interface ExportOptions {
+  output_path: string;
+  mode: "placeholder" | "blackout";
+  pending: "redact" | "fail";
+  allow_unsupported: boolean;
+  overwrite: boolean;
+}
+
+/** Export a reviewed document: anonymize, verify, write only if verification passed. */
+export function redact(documentId: string, options: ExportOptions): Promise<JobAccepted> {
+  return api<JobAccepted>("/redact", {
+    method: "POST",
+    body: JSON.stringify({ document_id: documentId, ...options }),
+  });
 }
 
 /** Forget a document in the engine; one the engine already forgot is fine. */
@@ -42,6 +64,16 @@ export function useDocument(id: string | null, enabled: boolean) {
     queryKey: ["document", id],
     queryFn: () => api<DocumentView>(`/documents/${id}`),
     enabled: id !== null && enabled,
+    retry: false,
+  });
+}
+
+/** The report of the document's last export attempt (`attempt` names it), once there is one. */
+export function useReport(documentId: string | null, attempt: string | null, enabled: boolean) {
+  return useQuery({
+    queryKey: ["report", documentId, attempt],
+    queryFn: () => api<DocumentReport>(`/documents/${documentId}/report`),
+    enabled: documentId !== null && enabled,
     retry: false,
   });
 }

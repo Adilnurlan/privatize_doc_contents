@@ -579,6 +579,7 @@ def is_vml(package: OoxmlPackage, name: str) -> bool:
 def media_warning(count: int) -> ProcessingWarning:
     return ProcessingWarning(
         code="images_not_inspected",
+        count=count,
         message=f"{count} image(s) were not inspected: text in images is not detected (OCR "
         "is not available yet). Check them yourself.",
     )
@@ -587,6 +588,7 @@ def media_warning(count: int) -> ProcessingWarning:
 def embedded_warning(count: int) -> ProcessingWarning:
     return ProcessingWarning(
         code="embedded_content",
+        count=count,
         message=f"{count} embedded object(s) (embedded files, OLE objects, ActiveX or macros) "
         "cannot be inspected. Export is refused unless unsupported content is explicitly "
         "allowed; it is then kept unchanged.",

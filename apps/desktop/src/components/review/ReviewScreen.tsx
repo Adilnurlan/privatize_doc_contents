@@ -19,6 +19,7 @@ import type { Decision, ReviewStatus } from "../../api/types";
 import { counts, inDocumentOrder, matches, type Filter, type Tab as TabKey } from "../../review/model";
 import { entityName, errorText, t } from "../../strings";
 import type { Upload } from "../DocumentCard";
+import { DocumentPicker } from "../DocumentPicker";
 import { DocumentText } from "./DocumentText";
 import { EntityDetails } from "./EntityDetails";
 import { EntityList } from "./EntityList";
@@ -28,28 +29,18 @@ interface Props {
   uploads: Upload[];
   documentId: string | null;
   onDocument: (id: string) => void;
+  onExport: (id: string) => void;
   types: string[]; // what can be marked by hand
 }
 
-export function ReviewScreen({ uploads, documentId, onDocument, types }: Props) {
-  const choices = uploads.filter((u) => u.documentId !== null && u.error === null);
+export function ReviewScreen({ uploads, documentId, onDocument, onExport, types }: Props) {
   return (
     <Stack spacing={1.5} sx={{ height: "100%", minHeight: 0 }}>
       <Stack direction="row" spacing={2} alignItems="center">
         <Typography level="h3" sx={{ flex: 1 }}>{t.review.title}</Typography>
-        {choices.length > 0 && (
-          <Select
-            size="sm"
-            placeholder={t.review.document}
-            value={documentId}
-            onChange={(_, id) => id !== null && onDocument(id)}
-            sx={{ minWidth: 260 }}
-            aria-label={t.review.document}
-          >
-            {choices.map((u) => (
-              <Option key={u.key} value={u.documentId}>{u.name}</Option>
-            ))}
-          </Select>
+        <DocumentPicker uploads={uploads} documentId={documentId} onDocument={onDocument} />
+        {documentId !== null && (
+          <Button size="sm" onClick={() => onExport(documentId)}>{t.review.toExport}</Button>
         )}
       </Stack>
       {documentId === null ? (

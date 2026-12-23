@@ -109,6 +109,7 @@ def removed_values_warning(
     return [
         ProcessingWarning(
             code=f"{prefix}_values_removed",
+            count=count,
             message=f"{count} value(s) that must stay dates or numbers (when the file, a "
             "revision or a comment was made, a date picker's date, a chart's cached point) "
             "held what was anonymized and were removed instead of replaced.",

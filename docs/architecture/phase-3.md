@@ -1,7 +1,7 @@
 # Phase 3: desktop application
 
-Status: steps 1 (the core of the local API) and 2 (the Tauri scaffold) built,
-2026-12-23. Steps 3 to 6 to do.
+Status: steps 1 to 5 built, 2026-12-23 (the local API, the Tauri scaffold, upload,
+review, settings and export). Step 6 (Playwright tests) to do.
 
 Plan approved by the project owner on 2026-12-23:
 
@@ -256,3 +256,61 @@ the tests themselves come with step 6.
 * No keyboard shortcuts; no rendering of the file itself (pages, cells) in the preview.
 * Marking by hand finds exact occurrences only; a value spread over two blocks (a PDF
   line break) is not found.
+
+## Step 5: settings, export and the report (as built)
+
+| File | Responsibility |
+|---|---|
+| `src/components/settings/SettingsScreen.tsx` | categories, replacement mode, unreviewed detections |
+| `src/components/export/ExportScreen.tsx` | export options, where to save, the export job |
+| `src/components/export/ReportView.tsx` | the engine's report of the last export |
+| `src/settings.ts` | settings in the window's local storage, checked when read |
+| `src/warnings.ts` | every engine warning in Russian, from its code, count and pages |
+| `src/paths.ts` | file names; the suggested output next to the source |
+
+* **Settings** are preferences only: the categories to look for (the engine's defaults
+  until changed; at least one), the replacement mode (placeholders or blackout) and what
+  to do with unreviewed detections (replace them, or refuse the export). They are kept in
+  the window's local storage, so they survive a restart; no document, value or file
+  name is. Categories apply to documents added afterwards. The screen also says what is
+  stored (only the token and these settings; documents live in the engine's memory),
+  which languages are detected and how (per sentence, by script; Kazakh in Latin letters
+  is taken for English), and that custom dictionaries and rules are not available yet.
+* **Export.** The options start from the settings and can be changed for one export.
+  The output is chosen in the system's save dialog (the window's second and last dialog
+  permission, `dialog:allow-save`), suggested as `name.anonymized.ext` next to the
+  source, like the command line. The dialog asks before replacing a file, so the window
+  sends `overwrite: true`; the engine still refuses the source itself and paths outside
+  its policy. The export button stays disabled while unreviewed detections would refuse
+  it, and while content that cannot be inspected is present and not explicitly allowed.
+  The job's stages (anonymizing, verifying, writing) are shown; a file is written only
+  when verification passed, and the success message says that this proves only that
+  the replaced values are gone.
+* **The report** is the engine's (counts and codes only): the verdict (passed, failed
+  with what remained or what a fresh scan found unreviewed, or refused before
+  verification), how much a person reviewed, what was replaced, what was inspected,
+  and the warnings grouped by what they ask of the user: not inspected, limited, worth
+  a look, changed by the export. It ends with the engine's statement, in Russian. A
+  decision made after an export makes the report stale; the engine drops it and the
+  screen hides it.
+* **Warnings in Russian.** `ProcessingWarning` and the report's warnings gained two
+  optional fields, `count` and `pages`: the numbers a message interpolates, so that a
+  client can word a warning in its own language without parsing English. A test checks
+  that every warning whose message interpolates a number also gives it there, and
+  another that the desktop application has a text for every warning code. The fields
+  are additive; the report's schema version is unchanged.
+
+Checked in Chrome against a separate engine with invented documents: a category
+turned off in the settings is not looked for; a text file exported with every found
+value replaced (read back from the written file) and the report shown; a decision after
+the export hid the stale report; refusing unreviewed detections disabled the export; a
+PDF with a scanned page needed the explicit allowance, was exported with its text
+removed, and its report listed the scanned page under "not inspected". No console
+errors; the engine's log holds only its start line.
+
+### Not yet (step 5)
+
+* The report is shown, not saved to a file (the window cannot write files; the command
+  line's `--report` can).
+* No "show in Finder" (the opener plugin was left out on purpose).
+* Reversible mappings and their encrypted storage are Phase 5.

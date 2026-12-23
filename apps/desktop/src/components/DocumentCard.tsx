@@ -10,10 +10,12 @@ import { errorBody } from "../api/client";
 import { useDocument, useJob } from "../api/documents";
 import type { ApiErrorBody, DocumentView } from "../api/types";
 import { entityName, errorText, t } from "../strings";
+import { warningText } from "../warnings";
 
 /** A document of this session: the file's name, and what the engine did with it. */
 export interface Upload {
   key: string;
+  path: string; // where the file is; kept in memory only, like the whole list
   name: string;
   jobId: string | null;
   documentId: string | null;
@@ -24,9 +26,10 @@ interface Props {
   upload: Upload;
   onRemove: () => void;
   onReview: () => void;
+  onExport: () => void;
 }
 
-export function DocumentCard({ upload, onRemove, onReview }: Props) {
+export function DocumentCard({ upload, onRemove, onReview, onExport }: Props) {
   const job = useJob(upload.jobId);
   const done = job.data?.status === "succeeded";
   const document = useDocument(upload.documentId, done);
@@ -61,7 +64,7 @@ export function DocumentCard({ upload, onRemove, onReview }: Props) {
           {t.document.failed}: {errorText(error.code, error.message)}
         </Alert>
       ) : document.data ? (
-        <Summary document={document.data} onReview={onReview} />
+        <Summary document={document.data} onReview={onReview} onExport={onExport} />
       ) : (
         <Stack spacing={0.5} data-testid="document-progress">
           <LinearProgress />
@@ -74,7 +77,13 @@ export function DocumentCard({ upload, onRemove, onReview }: Props) {
   );
 }
 
-function Summary({ document, onReview }: { document: DocumentView; onReview: () => void }) {
+interface SummaryProps {
+  document: DocumentView;
+  onReview: () => void;
+  onExport: () => void;
+}
+
+function Summary({ document, onReview, onExport }: SummaryProps) {
   const total = Object.values(document.found).reduce((a, b) => a + b, 0);
   const blocking = document.warnings.some((w) => w.blocking);
   return (
@@ -105,15 +114,23 @@ function Summary({ document, onReview }: { document: DocumentView; onReview: () 
             </Typography>
             {document.warnings.map((w, i) => (
               <Typography key={`${w.code}-${i}`} level="body-xs">
-                {w.message}
+                {warningText(w)}
               </Typography>
             ))}
           </Stack>
         </Alert>
       )}
-      <Stack direction="row">
+      <Stack direction="row" spacing={1}>
         <Button size="sm" disabled={document.status !== "ready"} onClick={onReview}>
           {t.document.review}
+        </Button>
+        <Button
+          size="sm"
+          variant="outlined"
+          disabled={document.status !== "ready"}
+          onClick={onExport}
+        >
+          {t.document.export}
         </Button>
       </Stack>
     </Stack>

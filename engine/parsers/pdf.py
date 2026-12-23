@@ -515,6 +515,7 @@ def _warnings(model: PdfModel, counts: _Counts) -> None:
         add(
             ProcessingWarning(
                 code="pdf_scanned_pages",
+                pages=tuple(counts.scanned),
                 message=f"Page(s) {_pages(counts.scanned)} are scanned images without a text "
                 "layer. Their text cannot be detected or removed (OCR is not available "
                 "yet). Export is refused unless unsupported content is explicitly allowed; "
@@ -526,6 +527,7 @@ def _warnings(model: PdfModel, counts: _Counts) -> None:
         add(
             ProcessingWarning(
                 code="pdf_unreadable_text",
+                pages=tuple(counts.unreadable),
                 message=f"Text on page(s) {_pages(counts.unreadable)} uses fonts without a "
                 "character mapping and cannot be read, so personal data in it cannot be "
                 "found. Export is refused unless unsupported content is explicitly allowed.",
@@ -536,6 +538,7 @@ def _warnings(model: PdfModel, counts: _Counts) -> None:
         add(
             ProcessingWarning(
                 code="embedded_content",
+                count=counts.embedded,
                 message=f"{counts.embedded} embedded file(s) or media cannot be inspected. "
                 "Export is refused unless unsupported content is explicitly allowed; they "
                 "are then kept unchanged.",
@@ -556,6 +559,7 @@ def _warnings(model: PdfModel, counts: _Counts) -> None:
         add(
             ProcessingWarning(
                 code="images_not_inspected",
+                count=counts.images,
                 message=f"{counts.images} image(s) were not inspected: text in images is "
                 "not detected (OCR is not available yet). Check them yourself.",
             )
@@ -572,6 +576,7 @@ def _warnings(model: PdfModel, counts: _Counts) -> None:
         add(
             ProcessingWarning(
                 code="pdf_annotations",
+                count=counts.annotations,
                 message=f"{counts.annotations} annotation(s) are analyzed and anonymized; "
                 "their authors are replaced by 'Author'.",
             )
@@ -580,6 +585,7 @@ def _warnings(model: PdfModel, counts: _Counts) -> None:
         add(
             ProcessingWarning(
                 code="pdf_pending_redactions",
+                count=counts.redactions,
                 message=f"The PDF has {counts.redactions} redaction mark(s) that were never "
                 "applied: the text under them is still in the file. They are applied on "
                 "export.",

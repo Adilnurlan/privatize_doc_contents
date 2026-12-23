@@ -363,6 +363,7 @@ def _warnings(small: int, undrawable: int, changed_pages: list[int]) -> list[Pro
         warnings.append(
             ProcessingWarning(
                 code="pdf_placeholder_small",
+                count=small,
                 message=f"{small} placeholder(s) had to be drawn smaller than "
                 f"{MIN_FONT_SIZE:g} pt to fit the space of the removed text.",
             )
@@ -371,6 +372,7 @@ def _warnings(small: int, undrawable: int, changed_pages: list[int]) -> list[Pro
         warnings.append(
             ProcessingWarning(
                 code="pdf_replacement_not_drawn",
+                count=undrawable,
                 message=f"{undrawable} replacement text(s) could not be drawn (characters "
                 "outside the built-in PDF font, or text that is neither horizontal nor "
                 "vertical); the text was removed and the area left blank.",
@@ -381,6 +383,7 @@ def _warnings(small: int, undrawable: int, changed_pages: list[int]) -> list[Pro
         warnings.append(
             ProcessingWarning(
                 code="pdf_layout_changed",
+                pages=tuple(changed_pages),
                 message=f"On page(s) {pages}, text next to removed values was removed or "
                 "moved by the redaction. Check those pages.",
             )

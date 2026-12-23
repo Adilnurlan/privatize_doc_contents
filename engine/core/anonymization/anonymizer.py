@@ -237,6 +237,7 @@ def build_report(
             *warnings,
             ProcessingWarning(
                 code="suggestions_kept",
+                count=plan.suggestions_kept,
                 message=f"{plan.suggestions_kept} {ORGANIZATION} suggestion(s) found only by "
                 "a language model were kept: approve them in review to replace them.",
             ),

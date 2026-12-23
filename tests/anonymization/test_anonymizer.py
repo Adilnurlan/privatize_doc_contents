@@ -268,6 +268,7 @@ def test_dates_of_birth_are_replaced_and_other_dates_kept(deterministic: Analyze
     )
     (warning,) = [w for w in analysis.warnings if w.code == "dates_without_birth_label"]
     assert warning.message.startswith("1 date(s)")
+    assert warning.count == 1
 
 
 def test_verification_catches_a_date_of_birth_written_another_way(
@@ -670,6 +671,7 @@ def test_pending_suggestions_are_kept_and_reported(deterministic: Analyzer) -> N
     assert result.report.suggestions_kept == 1
     assert result.report.pending_redacted == 1
     assert [w.code for w in result.report.warnings] == ["suggestions_kept"]
+    assert result.report.warnings[0].count == 1
     assert "Kbeta" not in result.report.model_dump_json()
     assert result.report.verification.passed  # kept on purpose, not a leak
 

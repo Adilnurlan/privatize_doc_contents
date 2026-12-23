@@ -42,6 +42,10 @@ class ProcessingWarning(BaseModel):
 
     code: str
     message: str
+    # What the message counts and the pages it names, for a client that words the
+    # warning in its own language (the message is English).
+    count: int | None = Field(default=None, ge=0)
+    pages: tuple[int, ...] | None = None
     block_id: str | None = None
     # Export is refused while a blocking warning stands, unless explicitly allowed
     # (content that cannot be inspected: embedded objects, macros).

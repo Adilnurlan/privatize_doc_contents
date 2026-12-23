@@ -101,6 +101,7 @@ class XlsxExporter:
             warnings.append(
                 ProcessingWarning(
                     code="xlsx_numbers_to_text",
+                    count=converted,
                     message=f"{converted} number or date cell(s) were anonymized and now "
                     "hold text; formulas that calculate with them see text.",
                 )
@@ -109,6 +110,7 @@ class XlsxExporter:
             warnings.append(
                 ProcessingWarning(
                     code="xlsx_formula_text_changed",
+                    count=formulas,
                     message=f"Text literals in {formulas} formula(s) were anonymized; "
                     "references and functions are unchanged.",
                 )

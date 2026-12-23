@@ -215,6 +215,7 @@ def unlabelled_dates_warning(
         return None
     return ProcessingWarning(
         code="dates_without_birth_label",
+        count=count,
         message=f"{count} date(s) have no birth label next to them and were not marked as "
         "dates of birth. If the document lists birth dates without a label (a column with "
         "no header, a date after a name), check those dates and mark them by hand.",

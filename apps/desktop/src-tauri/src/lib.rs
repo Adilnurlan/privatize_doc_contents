@@ -4,9 +4,10 @@
 //! address and token with `engine_connection` and talks to the API directly; the
 //! content security policy lets it reach only 127.0.0.1 on the engine's port.
 //!
-//! The only plugin is the native file dialog, for choosing documents; the window may
-//! open it and nothing else (capabilities/default.json). The chosen paths go to the
-//! engine, whose own path policy decides what it may read.
+//! The only plugin is the native file dialog, for choosing documents and where to save
+//! the anonymized copy; the window may open those two dialogs and nothing else
+//! (capabilities/default.json). The chosen paths go to the engine, whose own path
+//! policy decides what it may read and write.
 
 mod engine;
 

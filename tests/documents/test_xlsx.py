@@ -161,6 +161,10 @@ def test_warnings_describe_what_was_found(loaded: LoadedDocument) -> None:
         "xlsx_identity_removed",
     } <= codes
     assert not any(w.blocking for w in loaded.warnings)
+    counted = {w.code: w.count for w in loaded.warnings}
+    assert counted["xlsx_hidden_sheets"] is not None
+    assert counted["xlsx_hidden_sheets"] >= 1
+    assert counted["xlsx_pivot_caches"] is None  # nothing counted in its message
 
 
 def test_parsing_is_deterministic(source: SourceFile) -> None:

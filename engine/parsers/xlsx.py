@@ -849,6 +849,7 @@ def _warnings(model: XlsxModel, counts: _Counts) -> None:
         add(
             ProcessingWarning(
                 code="xlsx_hidden_sheets",
+                count=counts.hidden_sheets,
                 message=f"{counts.hidden_sheets} hidden sheet(s) are analyzed and anonymized "
                 "like visible ones; they stay hidden.",
             )
@@ -865,6 +866,7 @@ def _warnings(model: XlsxModel, counts: _Counts) -> None:
         add(
             ProcessingWarning(
                 code="xlsx_comments",
+                count=counts.comments,
                 message=f"{counts.comments} comment(s) are analyzed and anonymized; their "
                 "authors are replaced by 'Author'.",
             )
@@ -883,6 +885,7 @@ def _warnings(model: XlsxModel, counts: _Counts) -> None:
         add(
             ProcessingWarning(
                 code="xlsx_formulas_without_values",
+                count=model.uncalculated,
                 message=f"{model.uncalculated} formula cell(s) were saved without their "
                 "calculated value (the file was written by a program, not by Excel), so "
                 "their results are not analyzed. Open the file in Excel, save it, and "
@@ -893,6 +896,7 @@ def _warnings(model: XlsxModel, counts: _Counts) -> None:
         add(
             ProcessingWarning(
                 code="xlsx_external_links",
+                count=counts.external_links,
                 message=f"{counts.external_links} link(s) to other workbooks: the values "
                 "cached from them are analyzed, the linked files themselves are not.",
             )
