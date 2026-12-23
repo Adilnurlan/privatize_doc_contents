@@ -34,10 +34,16 @@ class LocalSpacyNlpEngine(SpacyNlpEngine):
         """``languages`` maps a language to a spaCy package name, or ``None`` for blank."""
         self.languages = dict(languages)
         labels: dict[str, str] = {}
-        for package in self.languages.values():
-            for spec in SPACY_MODELS.values():
-                if spec.package == package:
-                    labels.update(dict(spec.labels))
+        for language, package in self.languages.items():
+            if package is None:
+                continue
+            # A package of the registry has its labels; another pipeline of the language
+            # ("ru_core_news_lg" for "ru_core_news_md") is taken to share its scheme. Without
+            # this, every label of an unlisted package was ignored and it found nothing.
+            spec = next((s for s in SPACY_MODELS.values() if s.package == package), None)
+            spec = spec or SPACY_MODELS.get(language)
+            if spec is not None:
+                labels.update(dict(spec.labels))
         super().__init__(
             models=[
                 {"lang_code": lang.value, "model_name": package or f"blank:{lang.value}"}

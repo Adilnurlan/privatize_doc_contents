@@ -1,6 +1,6 @@
 # 0014. Russian names: the XLM-R KazNERD model, spaCy as the fallback
 
-Status: accepted, 2026-12-23 (Phase 4, step 2; spaCy lg still to be measured). Extends
+Status: accepted, 2026-12-23 (Phase 4, step 2; spaCy lg measured the same day). Extends
 0003.
 
 ## Context
@@ -64,11 +64,20 @@ and `allow_degraded` is set, Russian falls back to `ru_core_news_md` with the wa
 
 ## Rejected
 
-* **spaCy `ru_core_news_lg`**: not measured yet; its 513 MB download over a slow link
-  is still running, and the row is added when it is measured. spaCy's own figures give
-  lg no better PER score than md (95.8 % against 96.0 % F1 on its evaluation set); lg is
-  larger mainly because of its word vectors. If it changes the order, this record is
-  superseded.
+* **spaCy `ru_core_news_lg`**: no better than md, and below XLM-R everywhere. It was
+  measured later, on the code after step 3 and the generator changed there, so the other
+  rows of the table above are not comparable with it; md and XLM-R were measured again
+  with it:
+
+  | Candidate | FactRuEval test | Generated ru, held-out | Generated mixed, held-out | ms / FactRuEval doc | Peak memory |
+  | --- | --- | --- | --- | --- | --- |
+  | spaCy `ru_core_news_lg` | 89.4 / 89.8, cover 94.6 % | 92.7 / 96.4, cover 96.9 % | 96.8 / 85.9, cover 86.6 % | 63 | 2.7 GB |
+  | spaCy `ru_core_news_md` | 90.8 / 90.2, cover 95.0 % | 97.5 / 95.3, cover 96.5 % | 96.5 / 85.2, cover 85.7 % | 56 | 2.1 GB |
+  | XLM-R KazNERD | 94.2 / 92.0, cover 97.0 % | 100 / 100, cover 100 % | 98.5 / 90.4, cover 90.1 % | 494 | 1.7 GB |
+
+  Its first run found nothing: the engine mapped the labels only of the pipelines in its
+  registry, so every PER of an unlisted pipeline was dropped without a word. A pipeline
+  missing from the registry now takes the labels of its language's pipeline.
 * **Slovnet**: the fastest and more precise than md on news, but its recall and coverage
   are below XLM-R everywhere and below md on mixed documents. It would add two packages
   (MIT) and two model files.

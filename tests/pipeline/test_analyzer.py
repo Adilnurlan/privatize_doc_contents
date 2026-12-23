@@ -144,3 +144,14 @@ def test_missing_spacy_model_is_an_error() -> None:
     settings = EngineSettings(spacy_models={Language.EN: "en_core_web_does_not_exist"})
     with pytest.raises(ModelNotInstalledError):
         Analyzer(settings, kazakh_ner_factory=None)
+
+
+def test_another_pipeline_of_a_language_keeps_its_labels() -> None:
+    # A pipeline missing from the registry ("ru_core_news_lg" for the listed md) shares
+    # the language's label scheme; before, all its labels were ignored and it found nothing.
+    from engine.core.detection.nlp_engine import LocalSpacyNlpEngine
+
+    engine = LocalSpacyNlpEngine({Language.RU: "ru_core_news_lg", Language.KK: None})
+    mapping = engine.ner_model_configuration.model_to_presidio_entity_mapping
+    assert mapping is not None
+    assert mapping["PER"] == "PERSON"
