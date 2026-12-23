@@ -36,6 +36,9 @@ class Sample:
     kind: str
     text: str
     gold: tuple[Span, ...]
+    # (start, end, person number) of each name whose person is known (generated samples):
+    # the names of one person should share a placeholder.
+    people: tuple[tuple[int, int, int], ...] = ()
 
 
 def load_corpus(paths: Iterable[Path]) -> list[Sample]:

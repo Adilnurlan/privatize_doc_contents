@@ -16,6 +16,11 @@ or more and not a city or a country (an organization «Казахстан» does
 country). Full values are placed first, so a part never claims an occurrence of the full
 value.
 
+A person's name is also searched for in its other forms, by the rules of
+:mod:`engine.core.detection.person_names`: "Сапарову Ержану", "Сапаров Е.Б." and
+"Ержан Сапаровтың" after "Сапаров Ержан" (at the full score), and its surname alone in
+its cases, "Сапаровым" (at the lower score, as a part).
+
 Values found by a rule or a person are placed before a model's suggestions, so a rule's
 name of an organization claims the text a suggestion of the same name would. A
 non-suggestion name of an organization also takes over what a model alone tagged inside
@@ -41,6 +46,7 @@ from engine.core.detection.entity_types import (
     PERSON,
 )
 from engine.core.detection.models import DetectedEntity, DetectionMethod
+from engine.core.detection.person_names import other_forms, surname_forms
 from engine.core.document_ir.models import DocumentIR, Language
 from engine.core.text_search import BlockIndex
 from engine.recognizers.common.address import COUNTRIES, KNOWN_CITIES
@@ -94,6 +100,7 @@ def propagate(
     firm = {key: source for key, source in sources.items() if not source.suggestion}
     suggested = {key: source for key, source in sources.items() if source.suggestion}
     parts: dict[tuple[str, str], DetectedEntity] = {}
+    forms: dict[tuple[str, str], DetectedEntity] = {}
     for (entity_type, value), source in firm.items():
         if entity_type == ORGANIZATION:
             name = organization_name(value)
@@ -108,6 +115,12 @@ def propagate(
         for word in words:
             if _NAME_PART.fullmatch(word) and (PERSON, word) not in firm:
                 parts.setdefault((PERSON, word), source)
+        for form in other_forms(value):
+            if (PERSON, form) not in firm:
+                forms.setdefault((PERSON, form), source)
+        for form in surname_forms(value):
+            if _NAME_PART.fullmatch(form) and (PERSON, form) not in firm:
+                parts.setdefault((PERSON, form), source)
 
     added: list[DetectedEntity] = []
     taken_over: set[int] = set()  # ids of the entities a firm organization name replaced
@@ -115,6 +128,7 @@ def propagate(
     index = BlockIndex([block.text for block in blocks])
     passes = (
         (firm, SCORE_FACTOR, "propagated"),
+        (forms, SCORE_FACTOR, "propagated-form"),
         (parts, PART_SCORE_FACTOR, "propagated-part"),
         (suggested, SCORE_FACTOR, "propagated"),
     )

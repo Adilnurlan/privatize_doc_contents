@@ -487,6 +487,7 @@ def translit(text: str) -> str:
 class Value(NamedTuple):
     text: str
     type: str
+    who: object = None  # the person a name belongs to
 
 
 class _Writer:
@@ -494,11 +495,18 @@ class _Writer:
         self._parts: list[str] = []
         self._size = 0
         self.gold: list[Span] = []
+        # (start, end, person number): who each name belongs to, numbered in order.
+        self.people: list[tuple[int, int, int]] = []
+        self._numbers: dict[int, int] = {}
 
     def __call__(self, *pieces: str | Value) -> None:
         for piece in pieces:
             if isinstance(piece, Value):
-                self.gold.append((self._size, self._size + len(piece.text), piece.type))
+                span = (self._size, self._size + len(piece.text))
+                self.gold.append((*span, piece.type))
+                if piece.who is not None:
+                    number = self._numbers.setdefault(id(piece.who), len(self._numbers))
+                    self.people.append((*span, number))
                 text = piece.text
             else:
                 text = piece
@@ -515,8 +523,8 @@ class _Writer:
         return "".join(self._parts)
 
 
-def P(text: str) -> Value:  # a short marker keeps the templates readable
-    return Value(text, PERSON)
+def P(text: str, who: Person | EnPerson) -> Value:  # a short marker keeps templates readable
+    return Value(text, PERSON, who)
 
 
 # --- Values ------------------------------------------------------------------------------
@@ -528,6 +536,18 @@ class _Gen:
     def __init__(self, rng: random.Random, split: Split) -> None:
         self.rng = rng
         self.split = split
+        # The people of one sample differ in first name and in surname: "Emily" next to
+        # "Emily Morgan" and another Emily is a riddle no reader solves, so it is no test
+        # of whose name is whose.
+        self._names: set[str] = set()
+        self._surnames: set[str] = set()
+
+    def _new(self, name: str, surname: str) -> bool:
+        if name in self._names or surname in self._surnames:
+            return False
+        self._names.add(name)
+        self._surnames.add(surname)
+        return True
 
     def pick(self, name: str) -> Any:
         return self.rng.choice(pool(name, self.split))
@@ -537,6 +557,13 @@ class _Gen:
         return dt.date.fromordinal(self.rng.randint(start, dt.date(2004, 12, 31).toordinal()))
 
     def person(self, kazakh: bool | None = None, female: bool | None = None) -> Person:
+        for _ in range(100):
+            person = self._person(kazakh, female)
+            if self._new(person.name, person.surname):
+                return person
+        raise RuntimeError("the name pools are too small for distinct people")
+
+    def _person(self, kazakh: bool | None, female: bool | None) -> Person:
         rng = self.rng
         female = rng.random() < 0.5 if female is None else female
         kazakh = rng.random() < 0.6 if kazakh is None else kazakh
@@ -554,11 +581,14 @@ class _Gen:
         return Person(surname, name, patronymic, female, self.birth())
 
     def en_person(self) -> EnPerson:
-        female = self.rng.random() < 0.5
-        first = self.pick("en_female" if female else "en_male")
-        last = self.pick("en_surnames")
-        middle = self.rng.choice("ABCDEFGHJKLMNPRSTW")
-        return EnPerson(first, last, middle, female, self.birth())
+        for _ in range(100):
+            female = self.rng.random() < 0.5
+            first = self.pick("en_female" if female else "en_male")
+            last = self.pick("en_surnames")
+            middle = self.rng.choice("ABCDEFGHJKLMNPRSTW")
+            if self._new(first, last):
+                return EnPerson(first, last, middle, female, self.birth())
+        raise RuntimeError("the name pools are too small for distinct people")
 
     def digits(self, count: int) -> str:
         return "".join(self.rng.choice("0123456789") for _ in range(count))
@@ -811,9 +841,9 @@ def _ru_contract(w: _Writer, g: _Gen) -> None:
     living = "проживающая" if contractor.female else "проживающий"
     named = "именуемая" if contractor.female else "именуемый"
     w.line(
-        org, ", БИН ", g.bin(), f", в лице {position} ", P(director.ru("gen")),
+        org, ", БИН ", g.bin(), f", в лице {position} ", P(director.ru("gen"), director),
         f", {acting} на основании Устава, именуемое в дальнейшем «Заказчик», и {citizen} ",
-        P(contractor.ru()), ", ИИН ", g.iin(contractor), f", {living} по адресу: ",
+        P(contractor.ru(), contractor), ", ИИН ", g.iin(contractor), f", {living} по адресу: ",
         g.ru_address(), f", {named} в дальнейшем «Исполнитель», заключили настоящий договор.",
     )  # fmt: skip
     w.line()
@@ -827,20 +857,23 @@ def _ru_contract(w: _Writer, g: _Gen) -> None:
     w.line("2. Реквизиты сторон")
     w.line("Заказчик: ", org, ", адрес: ", g.ru_address(), ", ИИК ", g.iban(), " в ", bank, ".")
     w.line(
-        "Исполнитель: ", P(contractor.ru()), ", тел. ", g.kz_phone(), ", e-mail: ",
+        "Исполнитель: ", P(contractor.ru(), contractor), ", тел. ", g.kz_phone(), ", e-mail: ",
         g.email(contractor.name, contractor.family), ", ИИК ", g.iban(), ".",
     )  # fmt: skip
     w.line()
-    w.line("Заказчик ____________ ", P(director.ru_initials()))
-    w.line("Исполнитель ____________ ", P(contractor.ru_initials(before=rng.random() < 0.5)))
+    w.line("Заказчик ____________ ", P(director.ru_initials(), director))
+    w.line(
+        "Исполнитель ____________ ",
+        P(contractor.ru_initials(before=rng.random() < 0.5), contractor),
+    )
 
 
 def _ru_form(w: _Writer, g: _Gen) -> None:
     rng = g.rng
     org, director, applicant = g.ru_org(), g.person(), g.person()
     w.line("Директору ", org)
-    w.line(P(director.ru_initials("dat", before=rng.random() < 0.5)))
-    w.line("от ", P(applicant.ru("gen")))
+    w.line(P(director.ru_initials("dat", before=rng.random() < 0.5), director))
+    w.line("от ", P(applicant.ru("gen"), applicant))
     w.line()
     w.line("ЗАЯВЛЕНИЕ")
     action = rng.choice(("предоставить мне ежегодный оплачиваемый отпуск",
@@ -850,7 +883,7 @@ def _ru_form(w: _Writer, g: _Gen) -> None:
     w.line(f"Прошу {action} с ", _ru_date(start, rng), ".")
     w.line()
     w.line("Сведения о заявителе:")
-    w.line("ФИО: ", P(applicant.ru()))
+    w.line("ФИО: ", P(applicant.ru(), applicant))
     w.line("Дата рождения: ", *_ru_dob(applicant.birth, rng))
     w.line("ИИН: ", g.iin(applicant))
     w.line("Адрес регистрации: ", g.ru_address())
@@ -859,14 +892,14 @@ def _ru_form(w: _Writer, g: _Gen) -> None:
     if rng.random() < 0.5:
         w.line("Номер карты: ", g.card())
     w.line()
-    w.line(f"{_ru_date(start, rng)}  ____________ / ", P(applicant.ru_initials()), " /")
+    w.line(f"{_ru_date(start, rng)}  ____________ / ", P(applicant.ru_initials(), applicant), " /")
 
 
 def _ru_cv(w: _Writer, g: _Gen) -> None:
     rng = g.rng
     person, referee = g.person(), g.person()
     w.line("РЕЗЮМЕ")
-    w.line(P(person.ru() if rng.random() < 0.5 else person.ru_ns()))
+    w.line(P(person.ru() if rng.random() < 0.5 else person.ru_ns(), person))
     w.line("Дата рождения: ", *_ru_dob(person.birth, rng))
     w.line("Телефон: ", g.kz_phone(), " · E-mail: ", g.email(person.name, person.family))
     w.line("Адрес: ", g.ru_address())
@@ -877,7 +910,7 @@ def _ru_cv(w: _Writer, g: _Gen) -> None:
     w.line(f"{year + 3}–н.в.  ", g.ru_org(), ", главный бухгалтер")
     w.line()
     w.line("Рекомендации")
-    w.line(P(referee.ru_ns()), ", руководитель отдела, тел. ", g.kz_phone())
+    w.line(P(referee.ru_ns(), referee), ", руководитель отдела, тел. ", g.kz_phone())
 
 
 def _ru_letter(w: _Writer, g: _Gen) -> None:
@@ -885,22 +918,23 @@ def _ru_letter(w: _Writer, g: _Gen) -> None:
     boss, sender, employee, admin = g.person(), g.person(), g.person(), g.person()
     w.line("Служебная записка")
     w.line()
-    w.line("Кому: начальнику отдела ИТ ", P(boss.ru_initials("dat")))
-    w.line("От: ", P(sender.ru_initials("gen", before=True, spaced=rng.random() < 0.5)))
+    w.line("Кому: начальнику отдела ИТ ", P(boss.ru_initials("dat"), boss))
+    w.line("От: ", P(sender.ru_initials("gen", before=True, spaced=rng.random() < 0.5), sender))
     w.line()
     dear = "Уважаемая" if boss.female else "Уважаемый"
-    w.line(f"{dear} ", P(boss.ru_np()), "!")
+    w.line(f"{dear} ", P(boss.ru_np(), boss), "!")
     when = g.contract_date()
     w.line(
         f"{_ru_date(when, rng)} с IP-адреса ", g.ip(), " выполнен вход в учётную запись "
-        "сотрудника ", P(employee.ru_ns("gen")), ". Прошу заблокировать доступ и связаться с ",
-        P(admin.ru_ns("ins")), " по телефону ", g.kz_phone(), " или по почте ",
+        "сотрудника ", P(employee.ru_ns("gen"), employee),
+        ". Прошу заблокировать доступ и связаться с ",
+        P(admin.ru_ns("ins"), admin), " по телефону ", g.kz_phone(), " или по почте ",
         g.email(admin.name, admin.family), ". Копию направить ",
-        P(employee.ru_initials("dat")), ".",
+        P(employee.ru_initials("dat"), employee), ".",
     )  # fmt: skip
     w.line()
     w.line("С уважением,")
-    w.line(P(sender.ru_ns()))
+    w.line(P(sender.ru_ns(), sender))
 
 
 def _kk_contract(w: _Writer, g: _Gen) -> None:
@@ -913,8 +947,9 @@ def _kk_contract(w: _Writer, g: _Gen) -> None:
     w.line(f"{city} қ., {_kk_date(signed, rng)}")
     w.line()
     w.line(
-        org, ", БСН ", g.bin(), ", Жарғы негізінде әрекет ететін директор ", P(director.kk()),
-        " атынан, бұдан әрі «Тапсырыс беруші», және ", P(contractor.kk()), ", ЖСН ",
+        org, ", БСН ", g.bin(), ", Жарғы негізінде әрекет ететін директор ",
+        P(director.kk(), director),
+        " атынан, бұдан әрі «Тапсырыс беруші», және ", P(contractor.kk(), contractor), ", ЖСН ",
         g.iin(contractor), ", мекенжайы: ", g.kk_address(),
         ", бұдан әрі «Орындаушы», осы шартты жасасты.",
     )  # fmt: skip
@@ -924,44 +959,44 @@ def _kk_contract(w: _Writer, g: _Gen) -> None:
     w.line("1. Шарттың мәні")
     w.line(f"1.1. Орындаушы {service} бойынша қызмет көрсетуге міндеттенеді.")
     w.line(f"1.2. Қызмет құны {rng.randint(50, 900)} 000 теңге.")
-    w.line("1.3. Төлем ", P(contractor.kk_ns("gen")), " шотына аударылады.")
+    w.line("1.3. Төлем ", P(contractor.kk_ns("gen"), contractor), " шотына аударылады.")
     w.line()
     w.line("2. Тараптардың деректемелері")
     w.line("Тапсырыс беруші: ", org, ", мекенжайы: ", g.kk_address(), ", ЖСК ", g.iban(),
            ", ", bank, ".")  # fmt: skip
-    w.line("Орындаушы: ", P(contractor.kk()), ", тел.: ", g.kz_phone(), ", эл. пошта: ",
+    w.line("Орындаушы: ", P(contractor.kk(), contractor), ", тел.: ", g.kz_phone(), ", эл. пошта: ",
            g.email(*contractor.kk_email_parts()), ", ЖСК ", g.iban(), ".")  # fmt: skip
     w.line()
-    w.line(P(director.kk_initials()), " ____________      ", P(contractor.kk_initials()),
-           " ____________")  # fmt: skip
+    w.line(P(director.kk_initials(), director), " ____________      ",
+           P(contractor.kk_initials(), contractor), " ____________")  # fmt: skip
 
 
 def _kk_form(w: _Writer, g: _Gen) -> None:
     rng = g.rng
     org, director, applicant = g.kk_org(), g.person(kazakh=True), g.person(kazakh=True)
     w.line(org, " директоры")
-    w.line(P(director.kk_ns("dat")))
+    w.line(P(director.kk_ns("dat"), director))
     w.line()
     w.line("ӨТІНІШ")
     start = g.contract_date()
     w.line(f"{start:%d.%m.%Y} бастап маған кезекті еңбек демалысын беруіңізді сұраймын.")
     w.line()
     w.line("Өтініш беруші туралы мәліметтер:")
-    w.line("Тегі, аты, әкесінің аты: ", P(applicant.kk()))
+    w.line("Тегі, аты, әкесінің аты: ", P(applicant.kk(), applicant))
     w.line("Туған күні: ", _dob(_kk_date(applicant.birth, rng)))
     w.line("ЖСН: ", g.iin(applicant))
     w.line("Тіркелген мекенжайы: ", g.kk_address())
     w.line("Байланыс телефоны: ", g.kz_phone())
     w.line("Электрондық пошта: ", g.email(*applicant.kk_email_parts()))
     w.line()
-    w.line(f"{_kk_date(start, rng)}  ____________ ", P(applicant.kk_initials()))
+    w.line(f"{_kk_date(start, rng)}  ____________ ", P(applicant.kk_initials(), applicant))
 
 
 def _kk_cv(w: _Writer, g: _Gen) -> None:
     rng = g.rng
     person, referee = g.person(kazakh=True), g.person(kazakh=rng.random() < 0.7)
     w.line("ТҮЙІНДЕМЕ")
-    w.line("Аты-жөні: ", P(person.kk()))
+    w.line("Аты-жөні: ", P(person.kk(), person))
     w.line("Туған күні: ", _dob(_kk_date(person.birth, rng)))
     w.line("Мекенжайы: ", g.kk_address())
     w.line("Телефон: ", g.kz_phone(), ", эл. пошта: ",
@@ -973,7 +1008,7 @@ def _kk_cv(w: _Writer, g: _Gen) -> None:
     w.line(f"{year + 3}–қазір — ", g.kk_org(), ", бас есепші")
     w.line()
     w.line("Ұсынымдар")
-    w.line(P(referee.kk_ns()), ", бөлім басшысы, тел. ", g.kz_phone())
+    w.line(P(referee.kk_ns(), referee), ", бөлім басшысы, тел. ", g.kz_phone())
 
 
 def _kk_letter(w: _Writer, g: _Gen) -> None:
@@ -981,17 +1016,18 @@ def _kk_letter(w: _Writer, g: _Gen) -> None:
     boss, employee, admin, sender = (g.person(kazakh=True) for _ in range(4))
     w.line("Қызметтік хат")
     w.line()
-    w.line("Құрметті ", P(boss.kk_np()), "!")
+    w.line("Құрметті ", P(boss.kk_np(), boss), "!")
     when = g.contract_date()
     w.line(
-        f"{_kk_date(when, rng)} күні ", g.ip(), " IP-мекенжайынан ", P(employee.kk_ns("gen")),
+        f"{_kk_date(when, rng)} күні ", g.ip(), " IP-мекенжайынан ",
+        P(employee.kk_ns("gen"), employee),
         " есептік жазбасына кіру тіркелді. Қолжетімділікті бұғаттап, ақпаратты ",
-        P(admin.kk_sn("dat")), " жіберуіңізді сұраймын. Байланыс: ", g.kz_phone(), ", ",
+        P(admin.kk_sn("dat"), admin), " жіберуіңізді сұраймын. Байланыс: ", g.kz_phone(), ", ",
         g.email(*admin.kk_email_parts()), ".",
     )  # fmt: skip
     w.line()
     w.line("Құрметпен,")
-    w.line(P(sender.kk_ns()))
+    w.line(P(sender.kk_ns(), sender))
 
 
 def _en_contract(w: _Writer, g: _Gen) -> None:
@@ -1004,7 +1040,7 @@ def _en_contract(w: _Writer, g: _Gen) -> None:
     w.line()
     w.line(
         "This Agreement is made between ", org, ", represented by its Director ",
-        P(director.full()), " (the \"Client\"), and ", P(contractor.full()),
+        P(director.full(), director), " (the \"Client\"), and ", P(contractor.full(), contractor),
         ", residing at ", g.en_address(), " (the \"Contractor\").",
     )  # fmt: skip
     service = rng.choice(("software development", "translation", "bookkeeping", "design"))
@@ -1016,20 +1052,25 @@ def _en_contract(w: _Writer, g: _Gen) -> None:
     )  # fmt: skip
     w.line("4. Payment details of the Contractor: IBAN ", g.iban(), ", ", bank, ".")
     w.line()
-    w.line("Signed: ", P(director.full()), ", Director        ", P(contractor.initial()))
+    w.line(
+        "Signed: ",
+        P(director.full(), director),
+        ", Director        ",
+        P(contractor.initial(), contractor),
+    )
 
 
 def _en_form(w: _Writer, g: _Gen) -> None:
     rng = g.rng
     person, contact = g.en_person(), g.en_person()
     w.line("Employee Information Form")
-    w.line("Full name: ", P(person.with_middle() if rng.random() < 0.5 else person.full()))
+    w.line("Full name: ", P(person.with_middle() if rng.random() < 0.5 else person.full(), person))
     w.line("Date of birth: ", _dob(_en_date(person.birth, rng)))
     w.line("Home address: ", g.en_address())
     w.line("Mobile: ", g.en_phone())
     w.line("Personal email: ", g.email(person.first, person.last))
     relation = rng.choice(("spouse", "sister", "brother", "parent", "friend"))
-    w.line("Emergency contact: ", P(contact.full()), f", {relation}, ", g.en_phone())
+    w.line("Emergency contact: ", P(contact.full(), contact), f", {relation}, ", g.en_phone())
     if rng.random() < 0.5:
         w.line("Payroll card: ", g.card())
     w.line(f"Start date: {_en_date(g.contract_date(), rng)}")
@@ -1038,7 +1079,7 @@ def _en_form(w: _Writer, g: _Gen) -> None:
 def _en_cv(w: _Writer, g: _Gen) -> None:
     rng = g.rng
     person, referee = g.en_person(), g.en_person()
-    w.line(P(person.full()))
+    w.line(P(person.full(), person))
     w.line(g.en_address(), " · ", g.en_phone(), " · ", g.email(person.first, person.last))
     if rng.random() < 0.5:
         w.line("Date of birth: ", _dob(_en_date(person.birth, rng)))
@@ -1049,25 +1090,28 @@ def _en_cv(w: _Writer, g: _Gen) -> None:
     w.line(f"{year + 4}–present  Senior Analyst, ", g.en_org())
     w.line()
     w.line("References")
-    w.line(P(referee.reversed()), ", Head of Finance, ", g.email(referee.first, referee.last))
+    w.line(
+        P(referee.reversed(), referee), ", Head of Finance, ", g.email(referee.first, referee.last)
+    )
 
 
 def _en_letter(w: _Writer, g: _Gen) -> None:
     rng = g.rng
     reader, employee, admin, sender = (g.en_person() for _ in range(4))
-    w.line("Subject: Suspicious sign-in to the account of ", P(employee.full()))
+    w.line("Subject: Suspicious sign-in to the account of ", P(employee.full(), employee))
     w.line()
-    w.line("Hi ", P(reader.first), ",")
+    w.line("Hi ", P(reader.first, reader), ",")
     w.line()
     w.line(
         f"On {_en_date(g.contract_date(), rng)} our VPN logged a sign-in to ",
-        P(employee.full()), "'s account from ", g.ip(), ", followed by a second attempt from ",
-        g.ip(), ". Please reset the password and call ", P(admin.initial()), " at ",
+        P(employee.full(), employee), "'s account from ", g.ip(),
+        ", followed by a second attempt from ",
+        g.ip(), ". Please reset the password and call ", P(admin.initial(), admin), " at ",
         g.en_phone(), " today.",
     )  # fmt: skip
     w.line()
     w.line("Best regards,")
-    w.line(P(sender.full()))
+    w.line(P(sender.full(), sender))
     w.line("IT Security, ", g.en_org())
 
 
@@ -1082,20 +1126,20 @@ def _mixed_contract(w: _Writer, g: _Gen) -> None:
     w.line(f"ҚЫЗМЕТ КӨРСЕТУ ШАРТЫ / ДОГОВОР ОКАЗАНИЯ УСЛУГ № {rng.randint(1, 300)}")
     w.line()
     w.line(
-        kk_org, ", БСН ", bin_, ", директор ", P(director.kk()), " атынан, және ",
-        P(contractor.kk()), ", ЖСН ", iin, ", осы шартты жасасты.",
+        kk_org, ", БСН ", bin_, ", директор ", P(director.kk(), director), " атынан, және ",
+        P(contractor.kk(), contractor), ", ЖСН ", iin, ", осы шартты жасасты.",
     )  # fmt: skip
     w.line(
-        ru_org, ", БИН ", bin_, ", в лице директора ", P(director.ru("gen")), ", и ",
-        P(contractor.ru()), ", ИИН ", iin, ", заключили настоящий договор.",
+        ru_org, ", БИН ", bin_, ", в лице директора ", P(director.ru("gen"), director), ", и ",
+        P(contractor.ru(), contractor), ", ИИН ", iin, ", заключили настоящий договор.",
     )  # fmt: skip
     w.line()
     w.line("Мекенжайы / Адрес: ", g.kk_address() if rng.random() < 0.5 else g.ru_address())
     w.line("Тел.: ", g.kz_phone(), ", e-mail: ", g.email(contractor.name, contractor.family))
     w.line("ЖСК / ИИК: ", g.iban())
     w.line()
-    w.line(P(director.kk_initials()), " ____________   ", P(contractor.ru_initials()),
-           " ____________")  # fmt: skip
+    w.line(P(director.kk_initials(), director), " ____________   ",
+           P(contractor.ru_initials(), contractor), " ____________")  # fmt: skip
 
 
 def _mixed_form(w: _Writer, g: _Gen) -> None:
@@ -1103,8 +1147,8 @@ def _mixed_form(w: _Writer, g: _Gen) -> None:
     rng = g.rng
     person = g.person(kazakh=rng.random() < 0.7)
     w.line("АНКЕТА / APPLICATION FORM")
-    w.line("ФИО: ", P(person.ru()))
-    w.line("Full name (as in passport): ", P(person.latin()))
+    w.line("ФИО: ", P(person.ru(), person))
+    w.line("Full name (as in passport): ", P(person.latin(), person))
     birth = person.birth.strftime("%d.%m.%Y")
     w.line("Дата рождения / Date of birth: ", _dob(birth))
     w.line("ИИН / IIN: ", g.iin(person))
@@ -1118,8 +1162,8 @@ def _mixed_cv(w: _Writer, g: _Gen) -> None:
     rng = g.rng
     person, referee = g.person(kazakh=True), g.en_person()
     w.line("ТҮЙІНДЕМЕ / РЕЗЮМЕ / CV")
-    w.line("Аты-жөні: ", P(person.kk()))
-    w.line("Name: ", P(person.latin()))
+    w.line("Аты-жөні: ", P(person.kk(), person))
+    w.line("Name: ", P(person.latin(), person))
     w.line("Туған күні: ", _dob(_kk_date(person.birth, rng)))
     w.line("Телефон: ", g.kz_phone(), ", e-mail: ", g.email(person.name, person.family))
     w.line()
@@ -1128,7 +1172,7 @@ def _mixed_cv(w: _Writer, g: _Gen) -> None:
     w.line(f"{year}–{year + 3}: ", g.ru_org(), ", аналитик")
     w.line(f"{year + 3}–present: ", g.en_org(), ", Senior Analyst")
     w.line()
-    w.line("References: ", P(referee.full()), ", ", g.email(referee.first, referee.last))
+    w.line("References: ", P(referee.full(), referee), ", ", g.email(referee.first, referee.last))
 
 
 def _mixed_letter(w: _Writer, g: _Gen) -> None:
@@ -1138,18 +1182,18 @@ def _mixed_letter(w: _Writer, g: _Gen) -> None:
     client, manager = g.person(), g.person(kazakh=True)
     w.line("Subject: Contract with ", g.ru_org())
     w.line()
-    w.line("Dear ", P(reader.full()), ",")
+    w.line("Dear ", P(reader.full(), reader), ",")
     w.line()
-    w.line("Please find attached the contract signed by ", P(client.latin()), " (",
-           P(client.ru()), "), IIN ", g.iin(client), ".")  # fmt: skip
+    w.line("Please find attached the contract signed by ", P(client.latin(), client), " (",
+           P(client.ru(), client), "), IIN ", g.iin(client), ".")  # fmt: skip
     w.line("The client wrote:")
     w.line(
-        "«Сәлеметсіз бе! Прошу связаться с ", P(manager.ru_ns("ins")), " по телефону ",
-        g.kz_phone(), ", ал құжаттарды ", P(manager.kk_sn("dat")), " жіберіңіз.»",
+        "«Сәлеметсіз бе! Прошу связаться с ", P(manager.ru_ns("ins"), manager), " по телефону ",
+        g.kz_phone(), ", ал құжаттарды ", P(manager.kk_sn("dat"), manager), " жіберіңіз.»",
     )  # fmt: skip
     w.line()
     w.line("Kind regards,")
-    w.line(P(sender.full()), ", ", g.en_phone() if rng.random() < 0.5 else g.kz_phone())
+    w.line(P(sender.full(), sender), ", ", g.en_phone() if rng.random() < 0.5 else g.kz_phone())
 
 
 TEMPLATES: dict[tuple[str, str], Template] = {
@@ -1192,7 +1236,6 @@ def generate(
                 writer = _Writer()
                 template(writer, _Gen(rng, split))
                 sample_id = f"{split}-{lang}-{kind}-{index:03d}"
-                samples.append(
-                    Sample(sample_id, lang, kind, writer.text, tuple(sorted(writer.gold)))
-                )
+                gold, people = tuple(sorted(writer.gold)), tuple(sorted(writer.people))
+                samples.append(Sample(sample_id, lang, kind, writer.text, gold, people))
     return samples

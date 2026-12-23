@@ -84,7 +84,8 @@ def test_numbering_is_consistent_and_by_first_appearance() -> None:
     got = {(e.original_text, e.block_id): e.suggested_replacement for e in entities}
     assert got[("Пётр", "b1")] == got[("Пётр", "b2")] == "[PERSON_001]"
     assert got[("Анне", "b1")] == "[PERSON_002]"
-    assert got[("Анна", "b2")] == "[PERSON_003]"  # inflected form: known limitation
+    # A first name alone, with no full name to join, is its own placeholder in each form.
+    assert got[("Анна", "b2")] == "[PERSON_003]"
     assert got[("8 701 123 45 67", "b2")] == got[("+77011234567", "b2")] == "[PHONE_NUMBER_001]"
 
 

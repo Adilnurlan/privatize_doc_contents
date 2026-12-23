@@ -107,7 +107,7 @@ Encrypted local mapping storage is Phase 5; a temporary unencrypted one was not 
 
 * Inflected and partial forms get different placeholders: "Иванов" / "Иванову",
   "Сәрсенбаев" / "Сәрсенбаевтың", "Ким Александр Викторович" / "Ким А.В.".
-  Lemmatization is Phase 4.
+  Lemmatization is Phase 4. (Done in Phase 4, step 3: [ADR 0015](../adr/0015-name-forms-by-rules.md).)
 * Kazakh in Latin script is detected as English.
 * IINs written with spaces inside ("900101 300126") are not detected.
 * Obfuscated e-mail addresses ("ivan [at] mail.kz") are not detected.

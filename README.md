@@ -91,7 +91,10 @@ privacy-engine process contract.txt                 # analyze + anonymize, no re
   model's organization suggestion: it is kept until approved, and does not block
   `--pending fail`; the report counts the suggestions kept.
 * `--mode placeholder` (default): `[PERSON_001]`, the same value always gets the
-  same placeholder. `--mode blackout`: fixed-width `█████`.
+  same placeholder. A person keeps one placeholder across the forms of their name
+  ("Сапаров Ержан", "Сапарову Е.Б.", "Ержан Сапаровтың"); two people never share one,
+  and a name that could be either of two people gets its own. `--mode blackout`:
+  fixed-width `█████`.
 * Before writing, the output is verified: no replaced value may remain, and a fresh
   scan must find no unreviewed identifiers. If verification fails, nothing is written
   (exit code 2).

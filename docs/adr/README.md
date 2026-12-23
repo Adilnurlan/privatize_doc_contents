@@ -20,3 +20,4 @@ not by editing it. Phase write-ups (`docs/architecture/`) describe what was buil
 | [0012](0012-scope-of-new-categories.md) | Scope of the new categories: rules first, street-level addresses | Accepted |
 | [0013](0013-fastapi-telemetry-off.md) | FastAPI and uvicorn for the local API, with FastAPI's telemetry off | Accepted |
 | [0014](0014-russian-names-xlmr.md) | Russian names: the XLM-R KazNERD model, spaCy as the fallback | Accepted |
+| [0015](0015-name-forms-by-rules.md) | Forms of names by rules, not pymorphy3; one placeholder per person | Accepted |

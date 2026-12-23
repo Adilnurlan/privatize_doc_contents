@@ -21,6 +21,7 @@ written alongside the rules, so its score says the corpus passes, not what quali
 3. **Inflected forms and initials.** "Иванов" / "Иванову", "Сәрсенбаев" /
    "Сәрсенбаевтың", "Ким Александр Викторович" / "Ким А.В." get one placeholder and are
    found by propagation: Russian lemmas (pymorphy3), Kazakh case endings by rules.
+   (The owner chose own rules over pymorphy3: [ADR 0015](../adr/0015-name-forms-by-rules.md).)
 4. **Kazakh.** XLM-R measured on Kazakh contracts and forms, not news. Kazakh in the Latin
    alphabet (2021) is detected, transliterated to Cyrillic for NER and addresses, and the
    spans mapped back.
@@ -49,7 +50,7 @@ written alongside the rules, so its score says the corpus passes, not what quali
 * Russian evaluation data: a public dataset whose license allows evaluation, named with
   its license in step 1, downloaded only with the owner's approval and never committed.
 * Order: 1 to 8 as above.
-* Downloads happen once, at installation (pymorphy3 dictionaries, a Russian model, the OCR
+* Downloads happen once, at installation (a Russian model, the OCR
   engine and its language data); processing stays offline. Every license is checked
   before a dependency is added.
 
@@ -189,3 +190,29 @@ The end-to-end tests found a race in the desktop application: React mounts compo
 twice in development, and a drop that arrived while the first drag-and-drop listener was
 still being removed was handled twice (two cards for one file). A cleaned-up listener now
 ignores events; without the fix the test failed 4 runs of 4, with it 3 full runs passed.
+
+## Step 3: inflected forms and initials
+
+Decision and its reasons: [ADR 0015](../adr/0015-name-forms-by-rules.md). The forms of
+names come from rules, not pymorphy3. A person keeps one placeholder across the forms of
+their name, and two people never share one.
+
+| Module | Change |
+| --- | --- |
+| `engine/core/detection/person_names.py` | new: readings of a name (surname, first name, patronymic, initials, sex, case), `same_person`, `other_forms`, `surname_forms`, `kazakh_forms` |
+| `engine/core/detection/propagation.py` | the other forms of a found name are searched for (`propagated-form`); the surname alone in its cases as a part |
+| `engine/core/anonymization/placeholders.py` | names grouped into people (`_person_keys`) before numbering |
+| `engine/evaluation/consistency.py` | new: splits (one person, several placeholders) and merges (one placeholder, several people) |
+| `engine/evaluation/generator.py` | every name knows its person (`Sample.people`); the people of a sample differ in first name and surname |
+| `scripts/benchmark.py` | `--placeholders` |
+
+Measured with the same generator before and after (`--count 25`):
+
+| | split before | split after | merged |
+| --- | --- | --- | --- |
+| held-out | 93.8 % | 12.3 % | 0 % both |
+| dev | 94.1 % | 18.8 % | 0 % both |
+
+Russian, Kazakh and English documents are at 0 % splits on both splits. What is left is
+in mixed documents: one person written in two spellings (step 4). PERSON detection and
+analysis time are unchanged within noise.

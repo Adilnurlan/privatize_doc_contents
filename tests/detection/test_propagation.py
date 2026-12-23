@@ -1,6 +1,6 @@
 from engine.core.detection.models import DetectedEntity, DetectionMethod
 from engine.core.detection.propagation import propagate
-from engine.core.document_ir.models import Language
+from engine.core.document_ir.models import DocumentIR, Language
 from engine.core.document_ir.text_builder import build_text_document
 
 TEXT = (
@@ -107,3 +107,52 @@ def test_an_address_is_spread_only_with_a_number() -> None:
     result = propagate(entities, document, lambda _block, _offset: Language.RU)
     # A street's name alone (a "Улица" cell) is no address elsewhere: "Абая сказал".
     assert [(e.block_id, e.original_text) for e in result[2:]] == [("b3", "ул. Абая, 10")]
+
+
+def _person(document: DocumentIR, value: str) -> DetectedEntity:
+    block = next(b for b in document.blocks if value in b.text)
+    start = block.text.index(value)
+    return DetectedEntity(
+        entity_type="PERSON",
+        original_text=value,
+        block_id=block.id,
+        start=start,
+        end=start + len(value),
+        score=0.8,
+        language=Language.RU,
+        location=document.location(block.id, start),
+        detection_method=DetectionMethod.NER,
+        recognizer="xlmr:test",
+    )
+
+
+def test_other_forms_of_a_name_are_found() -> None:
+    text = (
+        "Договор с Сапаровым Ержаном Болатовичем.\n\n"
+        "Подпись: Сапаров Е.Б. Акт передан Е. Б. Сапарову.\n\n"
+        "Сапаровтың өтініші. Сапаровқа жауап. Ержан Болатович Сапаровтың қолы."
+    )
+    document = build_text_document(text)
+    result = propagate(
+        [_person(document, "Сапаровым Ержаном Болатовичем")],
+        document,
+        lambda _b, _o: Language.RU,
+    )
+    added = {(e.original_text, e.recognizer.split(":")[0]) for e in result[1:]}
+    assert added == {
+        ("Ержан Болатович Сапаровтың", "propagated-form"),
+        ("Е. Б. Сапарову", "propagated-form"),
+        ("Сапаров Е.Б.", "propagated-form"),
+        ("Сапаровтың", "propagated-part"),
+        ("Сапаровқа", "propagated-part"),
+    }
+    forms = [e for e in result[1:] if e.recognizer.startswith("propagated-form")]
+    assert {e.score for e in forms} == {0.76}
+
+
+def test_surname_forms_are_only_regular_surnames() -> None:
+    # "Ким" declines like a noun; its forms alone are not spread.
+    text = "Ким Олег подписал. Киму передали. Киму Олегу ответили."
+    document = build_text_document(text)
+    result = propagate([_person(document, "Ким Олег")], document, lambda _b, _o: Language.RU)
+    assert sorted(e.original_text for e in result[1:]) == ["Киму Олегу"]

@@ -8,8 +8,9 @@ Runs with networking blocked. ``--errors`` also prints missed and extra detectio
 their text: the corpus is synthetic, so that is safe here. Never use it on real data.
 
 ``--generated`` scores documents from :mod:`engine.evaluation.generator` instead of the
-corpus files. The held-out split is only scored: its errors are not printed, so that
-rules are not tuned to it.
+corpus files; with ``--placeholders`` it also scores whether the names of one person share
+a placeholder (:mod:`engine.evaluation.consistency`). The held-out split is only scored:
+its errors are not printed, so that rules are not tuned to it.
 """
 
 from __future__ import annotations
@@ -33,11 +34,14 @@ def main() -> None:
     parser.add_argument("--generated", choices=("dev", "held-out"), default=None)
     parser.add_argument("--count", type=int, default=10, help="samples per language and kind")
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--placeholders", action="store_true", help="placeholder consistency")
     args = parser.parse_args()
     if args.generated == "held-out" and args.errors:
         parser.error("the held-out split is only scored: --errors is for dev")
     if args.generated and args.files:
         parser.error("--generated and corpus files are exclusive")
+    if args.placeholders and not args.generated:
+        parser.error("--placeholders needs --generated: only generated names know their person")
 
     block_network()
     from engine.config import EngineSettings
@@ -63,6 +67,15 @@ def main() -> None:
         print("\nerrors:")
         for sample_id, kind, entity_type, value in sorted(result.errors):
             print(f"  {sample_id:22} {kind:7} {entity_type:14} {value!r}")
+    if args.placeholders:
+        from engine.evaluation.consistency import evaluate_consistency, format_consistency
+
+        consistency = evaluate_consistency(analyzer, samples)
+        print("\nplaceholders:")
+        print(format_consistency(consistency))
+        if args.errors:
+            for sample_id, kind, names in sorted(consistency["all"].errors):
+                print(f"  {sample_id:22} {kind:6} {names}")
 
 
 if __name__ == "__main__":
