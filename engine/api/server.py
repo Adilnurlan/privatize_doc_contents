@@ -9,6 +9,7 @@ and its own logging setup are off: the engine's scrubbing log handler is the onl
 from __future__ import annotations
 
 import socket
+import sys
 import threading
 from collections.abc import Iterable
 from pathlib import Path
@@ -42,6 +43,14 @@ def server_config(app: FastAPI) -> uvicorn.Config:
 
 def bind(port: int) -> socket.socket:
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    if sys.platform == "win32":
+        # There, SO_REUSEADDR would let another program take the port from us.
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)  # type: ignore[attr-defined]
+    else:
+        # A restart must not wait for the last connections' TIME_WAIT (the application
+        # closed and opened again). A second server on the port is still refused: this
+        # is not SO_REUSEPORT.
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
         sock.bind((HOST, port))
         sock.listen(64)

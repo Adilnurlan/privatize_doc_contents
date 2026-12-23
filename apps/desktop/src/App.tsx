@@ -81,7 +81,7 @@ export default function App() {
     <Box sx={{ display: "grid", gridTemplateColumns: "220px 1fr", height: "100vh" }}>
       <Sheet variant="soft" sx={{ p: 2, borderRight: "1px solid", borderColor: "divider" }}>
         <Typography level="title-lg" sx={{ mb: 2 }}>{t.appName}</Typography>
-        <List size="sm">
+        <List size="sm" component="nav" aria-label={t.nav.label}>
           {SCREENS.map((item) => (
             <ListItem key={item.key}>
               <ListItemButton selected={item.key === screen} onClick={() => setScreen(item.key)}>

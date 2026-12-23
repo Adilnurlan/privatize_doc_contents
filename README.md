@@ -118,7 +118,7 @@ folders (default: your home folder, without hidden folders) are read or written;
 documents and analyses stay in the server's memory. Endpoints and security:
 `docs/architecture/phase-3.md`.
 
-## Desktop application (in progress)
+## Desktop application
 
 ```bash
 uv sync                                   # the engine the application starts
@@ -132,7 +132,9 @@ detections: confirm, reject, change replacements, mark what was missed; then exp
 verified copy and read its report. Settings choose the categories, the replacement mode
 and what happens to unreviewed detections. Files are read and written only in the home
 folder, and no document is kept after the application closes.
-`npm test` runs the interface's unit tests. Status and
+`npm test` runs the interface's unit tests; `npm run e2e` runs the end-to-end tests
+(Playwright, in the installed Chrome, against a real engine of their own; the models
+must be installed). Status and
 design: `docs/architecture/phase-3.md`.
 
 ## Development

@@ -3,6 +3,7 @@
 export const t = {
   appName: "Privacy Engine",
   nav: {
+    label: "Разделы",
     dashboard: "Главная",
     review: "Проверка",
     export: "Экспорт",

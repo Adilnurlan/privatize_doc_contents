@@ -319,6 +319,38 @@ def test_the_server_listens_on_loopback_only(tmp_path: Path) -> None:
 
 
 @pytest.mark.enable_socket
+def test_a_restarted_server_gets_its_port_back() -> None:
+    """Connections the server closed linger in TIME_WAIT; they must not keep a restarted
+    engine (the application opened again) from its port."""
+    import socket
+
+    first = bind(0)
+    port = first.getsockname()[1]
+    client = socket.create_connection(("127.0.0.1", port), timeout=5)
+    accepted, _ = first.accept()
+    accepted.close()  # the server side closes first: its end goes to TIME_WAIT
+    client.recv(1)
+    client.close()
+    first.close()
+    again = bind(port)
+    assert again.getsockname() == ("127.0.0.1", port)
+    again.close()
+
+
+@pytest.mark.enable_socket
+def test_a_second_server_on_the_port_is_refused() -> None:
+    import errno
+
+    first = bind(0)
+    try:
+        with pytest.raises(OSError, match="in use") as refused:
+            bind(first.getsockname()[1]).close()
+        assert refused.value.errno == errno.EADDRINUSE
+    finally:
+        first.close()
+
+
+@pytest.mark.enable_socket
 def test_the_server_stops_when_its_parent_closes_stdin(tmp_path: Path) -> None:
     import socket
     import subprocess

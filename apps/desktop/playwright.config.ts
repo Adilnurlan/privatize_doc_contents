@@ -1,0 +1,99 @@
+// End-to-end tests of the window against the real local API. Playwright cannot drive
+// the Tauri window on macOS, so the tests open the same interface from the Vite server
+// in Chrome, with a stand-in for the Tauri bridge (e2e/fixtures.ts), and the engine runs
+// as it does for the application: on 127.0.0.1, with its token, offline.
+import { execFileSync } from "node:child_process";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { defineConfig } from "@playwright/test";
+
+import {
+  CONTRACT,
+  DOCUMENTS,
+  ENGINE_PORT,
+  HOME,
+  OUTPUT,
+  OUTSIDE,
+  REPOSITORY,
+  WEB_ORIGIN,
+  WEB_PORT,
+} from "./e2e/environment";
+
+const PYTHON = join(REPOSITORY, ".venv", "bin", "python");
+const ENGINE = join(REPOSITORY, ".venv", "bin", "privacy-engine");
+
+/** The installed models, wherever the engine finds them for this user. */
+function modelsDir(): string {
+  const env = { ...process.env };
+  delete env.PRIVACY_ENGINE_HOME;
+  return execFileSync(
+    PYTHON,
+    ["-I", "-c", "from engine.models.registry import models_dir; print(models_dir())"],
+    { cwd: REPOSITORY, env, encoding: "utf-8" },
+  ).trim();
+}
+
+/** A fresh folder of invented documents. Once, in the runner (workers load this too). */
+function prepare(): string {
+  rmSync(join(HOME, ".."), { recursive: true, force: true });
+  for (const dir of [HOME, DOCUMENTS, OUTPUT, OUTSIDE]) mkdirSync(dir, { recursive: true });
+  writeFileSync(join(DOCUMENTS, "contract.txt"), CONTRACT);
+  writeFileSync(join(DOCUMENTS, "broken.pdf"), "not a pdf");
+  writeFileSync(join(OUTSIDE, "outside.txt"), CONTRACT);
+  mkdirSync(join(DOCUMENTS, "folder.txt"));
+  // A PDF with a scanned page, from the engine's own test builder.
+  execFileSync(
+    PYTHON,
+    [
+      "-c",
+      "import sys; from tests.documents.pdf_builder import build_pdf; " +
+        "open(sys.argv[1], 'wb').write(build_pdf(scanned_page=True))",
+      join(DOCUMENTS, "scan.pdf"),
+    ],
+    { cwd: REPOSITORY },
+  );
+  return modelsDir();
+}
+
+const models = process.env.TEST_WORKER_INDEX === undefined ? prepare() : "";
+
+export default defineConfig({
+  testDir: "e2e",
+  // One engine for every test; each test opens its own documents.
+  workers: 1,
+  fullyParallel: false,
+  timeout: 120_000,
+  expect: { timeout: 60_000 }, // the first analysis loads the language models
+  forbidOnly: true,
+  reporter: [["list"]],
+  use: {
+    baseURL: WEB_ORIGIN,
+    // The installed Chrome: no browser is downloaded.
+    channel: process.env.E2E_BROWSER_CHANNEL ?? "chrome",
+    viewport: { width: 1200, height: 800 },
+    trace: "off",
+    screenshot: "off",
+  },
+  webServer: [
+    {
+      command:
+        `"${ENGINE}" serve --port ${ENGINE_PORT} --allow-dir "${DOCUMENTS}" ` +
+        `--allow-dir "${OUTPUT}" --allow-origin ${WEB_ORIGIN}`,
+      // Ready when it answers: 401 without the token.
+      url: `http://127.0.0.1:${ENGINE_PORT}/api/v1/health`,
+      env: { PRIVACY_ENGINE_HOME: HOME, PRIVACY_ENGINE_MODELS_DIR: models },
+      reuseExistingServer: false,
+      timeout: 120_000,
+      stdout: "ignore",
+      stderr: "pipe",
+    },
+    {
+      command: `npx vite --port ${WEB_PORT} --strictPort`,
+      url: WEB_ORIGIN,
+      reuseExistingServer: false,
+      timeout: 60_000,
+      stdout: "ignore",
+    },
+  ],
+});

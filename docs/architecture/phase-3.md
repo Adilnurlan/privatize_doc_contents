@@ -1,7 +1,7 @@
 # Phase 3: desktop application
 
-Status: steps 1 to 5 built, 2026-12-23 (the local API, the Tauri scaffold, upload,
-review, settings and export). Step 6 (Playwright tests) to do.
+Status: built, 2026-12-23: the local API, the Tauri scaffold, upload, review, settings,
+export and the report, with end-to-end tests (steps 1 to 6).
 
 Plan approved by the project owner on 2026-12-23:
 
@@ -314,3 +314,47 @@ errors; the engine's log holds only its start line.
   line's `--report` can).
 * No "show in Finder" (the opener plugin was left out on purpose).
 * Reversible mappings and their encrypted storage are Phase 5.
+
+## Step 6: end-to-end tests (as built)
+
+`npm run e2e` in `apps/desktop` (Playwright, `@playwright/test`).
+
+* **What runs.** Playwright cannot drive the Tauri window on macOS, so the tests open
+  the same interface from the Vite server in the installed Chrome (no browser is
+  downloaded; `E2E_BROWSER_CHANNEL` picks another). The engine is the real one, started
+  as the application starts it, but on port 8799 with its own data folder and with
+  `--allow-dir` for the test folders only, so a running application and the user's
+  token are left alone; Vite runs on 1421. The installed models are used (the engine's
+  own `models_dir()`); the tests need them, like the application.
+* **The bridge.** `e2e/fixtures.ts` stands in for the Rust side: the engine's address
+  and token, its exit code, the event plugin (file drops are sent as Tauri sends them)
+  and the open and save dialogs. Any other command fails the test, so a new one the
+  window starts using cannot go unnoticed.
+* **Documents** are invented, written before the run into a fixed folder under the
+  system's temporary folder: a contract in text, a damaged PDF, a folder named like a
+  file, a file outside the allowed folders, and a PDF with a scanned page from the
+  engine's own test builder.
+* **Every test** also checks that the window made no request outside this computer
+  (only its own server and the engine) and that no error reached the page.
+* **Covered.** Offline status; choosing and dropping files; errors in Russian (damaged,
+  folder, missing, outside the allowed folders); removal from the list and the engine;
+  marks in the text (also after an emoji); approve for every occurrence and the next
+  one selected; reject and undo; a leaking replacement refused and a new one given to
+  every occurrence; text selected in the document marked by hand, and a value not in
+  the text; the suggestions tab; export with the written file read back (no value
+  left, a suggestion kept); blackout; the source never overwritten; the export refused
+  while detections are unreviewed; a stale report hidden; the scanned PDF exported only
+  with the allowance, its report listing the page as not inspected; a category turned
+  off not looked for; settings kept across a reload and reset; the export starting from
+  the settings. 20 tests, about 30 seconds.
+* **Checked that they can fail:** with the export no longer blocked by content that
+  cannot be inspected, the scanned-PDF test failed; with a request to an outside
+  address added to the window, the network check failed.
+
+**A fix found by running them twice.** The engine's listening socket had no
+`SO_REUSEADDR`, so the connections it had closed, lingering in TIME_WAIT, kept a
+restarted engine from its port for about half a minute: running the tests again, and
+equally closing and opening the application, failed with "address already in use".
+`bind()` now sets `SO_REUSEADDR` (on Windows `SO_EXCLUSIVEADDRUSE` instead, where
+`SO_REUSEADDR` would let another program take the port). A second server on the port
+is still refused; both are tested.
