@@ -143,11 +143,15 @@ design: `docs/architecture/phase-3.md`.
 uv run pytest                # tests run with networking disabled
 uv run ruff check . && uv run mypy
 uv run python scripts/benchmark.py             # detection quality on the text corpus
+uv run python scripts/benchmark.py --generated dev        # on generated documents
+uv run python scripts/benchmark.py --generated held-out   # scored only, errors not shown
 uv run python scripts/benchmark_documents.py   # the whole pipeline on synthetic documents
 ```
 
 Design decisions are recorded in `docs/adr`; what each phase built is in
 `docs/architecture`.
 
-The benchmarks use synthetic data only (`tests/fixtures/corpus`); their scores describe
-that corpus, not real documents.
+The benchmarks use synthetic data only (`tests/fixtures/corpus` and documents generated
+by `engine/evaluation/generator.py`); their scores describe that data, not real
+documents. Public datasets (KazNERD, FactRuEval-2016) are evaluated by
+`scripts/eval_kazakh_ner.py` and `scripts/eval_russian_ner.py` and are not stored here.

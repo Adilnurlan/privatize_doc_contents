@@ -1,0 +1,136 @@
+# Phase 4: multilingual support
+
+Status: plan approved by the project owner on 2026-12-23; step 1 in progress (the
+generator and baselines are done; the Russian dataset waits for the owner's consent).
+
+The order is measurement first, improvements after: every change is backed by numbers
+per language and per entity type. The existing text corpus (216 annotations, 100 %) was
+written alongside the rules, so its score says the corpus passes, not what quality is.
+
+## Plan
+
+1. **Measurement before changes.** An evaluation of Russian name recognition on a public
+   dataset (downloaded with the owner's consent, not stored in the repository), like the
+   KazNERD one for Kazakh. A generator of synthetic documents (contracts, forms, CVs in
+   Russian, Kazakh, English and mixed) with invented, randomized values and a held-out
+   part that is not looked at while rules are tuned. Baseline numbers per language and
+   entity type.
+2. **Russian NER.** Candidates compared on the public dataset and the generated
+   documents: spaCy `ru_core_news_md` (current), `ru_core_news_lg`, Slovnet (Natasha),
+   and the installed XLM-R tried on Russian. Chosen by recall on names; an ADR.
+3. **Inflected forms and initials.** "Иванов" / "Иванову", "Сәрсенбаев" /
+   "Сәрсенбаевтың", "Ким Александр Викторович" / "Ким А.В." get one placeholder and are
+   found by propagation: Russian lemmas (pymorphy3), Kazakh case endings by rules.
+4. **Kazakh.** XLM-R measured on Kazakh contracts and forms, not news. Kazakh in the Latin
+   alphabet (2021) is detected, transliterated to Cyrillic for NER and addresses, and the
+   spans mapped back.
+5. **Country-specific identifiers**, with checksums where they exist. Russia: passport,
+   SNILS, INN (10 and 12 digits), OGRN / OGRNIP, 20-digit accounts and 9-digit BIKs.
+   Kazakhstan: ID card and passport numbers, IINs written with spaces.
+6. **OCR of scanned PDF pages.** The engine is chosen on a synthetic benchmark (rendered
+   pages in the three languages, with noise and skew; character error rate per language
+   and completeness of removal): Tesseract (official Kazakh data, a system program) or
+   PaddleOCR models on ONNX Runtime (RapidOCR; Kazakh letters to be checked). Text with
+   boxes enters the IR, values are cut out of the image (pixels removed, not covered),
+   the output is checked by OCR again. Low OCR confidence gives a warning and requires
+   manual review; the desktop application shows it. Processed scans no longer block the
+   export.
+7. **OCR of images inside documents and of image files** (PDF, DOCX, XLSX images; PNG and
+   JPEG as a new format): detection and blanking of the found areas in the image. Last.
+8. **Mixed documents and closing.** Languages mixed within a paragraph; the final
+   benchmark per language and entity type; documentation.
+
+## Decisions of the plan
+
+* OCR engine: chosen after the comparison in step 6, not before.
+* OCR scope: scanned PDF pages first (step 6); images in documents and image files last
+  (step 7).
+* Countries for identifiers: Kazakhstan and Russia.
+* Russian evaluation data: a public dataset whose license allows evaluation, named with
+  its license in step 1, downloaded only with the owner's approval and never committed.
+* Order: 1 to 8 as above.
+* Downloads happen once, at installation (pymorphy3 dictionaries, a Russian model, the OCR
+  engine and its language data); processing stays offline. Every license is checked
+  before a dependency is added.
+
+## Step 1: measurement
+
+| Module | Role |
+| --- | --- |
+| `engine/evaluation/generator.py` | synthetic contracts, applications, CVs, letters; exact gold |
+| `scripts/benchmark.py --generated dev\|held-out` | the corpus table on generated samples |
+| `scripts/eval_russian_ner.py` | PERSON on FactRuEval-2016 (exact, overlap, coverage) |
+| `tests/multilingual/test_generator.py` | the gold is checked, not trusted |
+
+### The generator
+
+Sixteen templates: four kinds (contract, application form, CV, letter) in Russian,
+Kazakh, English and mixed (a bilingual Kazakh / Russian contract, a Russian form with
+English fields, a Kazakh CV with Russian and English parts, an English e-mail quoting a
+Russian message with a Kazakh greeting). Values are drawn from pools of names, cities,
+streets and organizations; names appear in the cases documents use them in
+(`ru_case`: "в лице директора Сапарова Ержана Болатовича", "Копию направить Степанову
+Р.А."; `kk_case`: "Асқар Сәрсенбаевтың", "Нұрланова Балжанға"), with initials, in Latin
+letters ("Gulnara Iskakova"), as "Last, First". Kazakh people have both spellings
+("Сәрсенбаев Асқар Нұрланұлы" / "Сарсенбаев Аскар Нурланович"), so the bilingual contract
+names the same person twice.
+
+Gold follows the corpus conventions (`tests/fixtures/corpus/README.md`). The tests check
+what a wrong gold would break: identifiers pass the recognizers' validators (IIN, BIN,
+IBAN, Luhn), phone numbers are allocated numbers in libphonenumber, every occurrence of a
+gold string is gold, spans are clean and do not overlap, the declension and the Kazakh
+endings against known forms.
+
+**Dev and held-out.** Every pool is split in two by position; `dev` draws from one half,
+`held-out` from the other, with a different random stream. A test checks that no name
+word of the held-out split appears in dev (it found "Thomas", a first name in one half and
+a surname in the other). `--errors` is refused for held-out: its errors are not looked
+at, so rules are not tuned to it. The templates are shared, so held-out measures new
+values in known phrasing, not new phrasing.
+
+### Baseline (2026-12-23, 25 samples per language and kind, 400 per split)
+
+Exact-match F1 / character coverage, from `scripts/benchmark.py --generated … --count 25`.
+
+| | dev PERSON | held-out PERSON | held-out, all types |
+| --- | --- | --- | --- |
+| ru | 95.7 % / 95.9 % | 95.9 % / 95.3 % | |
+| kk | 99.3 % / 99.0 % | 100 % / 100 % | |
+| en | 79.3 % / 85.9 % | 76.9 % / 86.7 % | |
+| mixed | 91.0 % / 87.6 % | 90.5 % / 85.7 % | |
+| all | 92.0 % / 92.8 % | 91.6 % / 92.4 % | 96.3 % / 97.5 % |
+
+IINs, BINs, IBANs, cards, e-mails, IP addresses and dates of birth: 100 % on both splits.
+Addresses: 100 % dev, 99.7 % held-out (one of 325). Phones: 100 % recall. Organizations:
+100 % overlap, 96 % exact (below).
+
+Where names are missed (dev; held-out is scored only):
+
+* **English** (en, mixed): "Last, First" ("Roberts, Mark": only "Mark" found), a middle
+  initial ("Sophie B. Martin" missed), the possessive ("Jessica Turner's" includes "'s":
+  removed, but the exact span differs), a first name alone in a greeting ("Hi Andrew,").
+* **Names in Latin letters** of Kazakh and Russian people ("Gulnara Iskakova",
+  "Sergey Novikov") next to Cyrillic text: mostly missed.
+* **Russian names in an English or mixed line** ("Степанова Галина Александровна" in an
+  English e-mail, "ФИО:" in a bilingual form): often only "Имя Отчество" is found.
+* **Russian, inflected**: Kazakh women's names in the genitive ("Рахимовой Айгерим
+  Бауржановны", 7 of 25 forms), -ская / -ский surnames ("Покровской Галины Максимовны"),
+  initials before an inflected surname ("К. А. Морозовой"), a full name alone on the
+  first line of a CV.
+* **Kazakh**: a front-vowel surname in the dative ("Данияр Әлиевке", 5 of 25 forms).
+* **Other**: a Kazakh date of birth ("Туған күні: 13.10.1964") also detected as a phone
+  number (one extra); "Inc." found without its full stop (exact 83 % for English
+  organizations; nothing is left).
+
+Steps 2 to 4 work on these. The numbers describe the generated documents, not real ones.
+
+### Russian public dataset
+
+**FactRuEval-2016** (Dialogue Evaluation, MIT license,
+https://github.com/dialogue-evaluation/factRuEval-2016): news and analytical texts with
+Person, Org and Location mentions; `devset` for tuning, `testset` only scored. NEREL was
+excluded (no license in its repository), Collection5 too (license not found).
+`scripts/eval_russian_ner.py` reads the documents, the spans and the Person mentions; it
+checks every span against the token texts the files list, so a misread format stops the
+script instead of giving wrong numbers. Not downloaded yet: it waits for the owner's
+consent.
