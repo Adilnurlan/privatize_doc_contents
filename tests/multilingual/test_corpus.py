@@ -27,6 +27,7 @@ DETERMINISTIC = (
     "EMAIL_ADDRESS",
     "IP_ADDRESS",
     "DATE_OF_BIRTH",
+    "ADDRESS",
 )
 SAMPLES = load_corpus(CORPUS.glob("*.yaml"))
 

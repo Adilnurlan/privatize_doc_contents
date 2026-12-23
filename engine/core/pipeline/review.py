@@ -13,6 +13,7 @@ import regex
 from engine.core.anonymization.placeholders import fill_missing_placeholders, normalization_key
 from engine.core.detection.conflicts import resolve_conflicts
 from engine.core.detection.entity_types import (
+    ADDRESS,
     BIC,
     DATE_OF_BIRTH,
     EMAIL_ADDRESS,
@@ -71,6 +72,7 @@ def same_value(a: str, b: str) -> bool:
 # "12.08.1992" and "12 августа 1992", "+7 701 123 4567" and "87011234567" are one value.
 _KEYED_TYPES = frozenset(
     {
+        ADDRESS,
         BIC,
         DATE_OF_BIRTH,
         EMAIL_ADDRESS,

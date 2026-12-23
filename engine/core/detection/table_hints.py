@@ -5,7 +5,9 @@ IIN with a typo gets no "ИИН" label next to it. The column header supplies th
 in a column titled "ФИО", every value is a candidate person name; in a column titled
 "ИИН", every value with enough digits is a candidate IIN, valid checksum or not; the same
 for BINs, IBANs ("ИИК"), card numbers, dates of birth ("Дата рождения": a date or a
-year) and, when asked for, BICs. A "ИИН/БИН" column types each value by its shape.
+year), addresses ("Адрес", "Мекенжайы": a street level, not a city alone; a "Улица"
+column: the street's name) and, when asked for, BICs. A "ИИН/БИН" column types each
+value by its shape.
 
 Hints are candidates for review (method ``context``, score 0.6), never silent decisions.
 A table is a sheet, a DOCX table or the whole CSV file; a cell is all its paragraphs.
@@ -41,6 +43,7 @@ from dataclasses import dataclass
 import regex
 
 from engine.core.detection.entity_types import (
+    ADDRESS,
     BIC,
     DATE_OF_BIRTH,
     EMAIL_ADDRESS,
@@ -54,6 +57,7 @@ from engine.core.detection.entity_types import (
 )
 from engine.core.detection.models import DetectedEntity, DetectionMethod
 from engine.core.document_ir.models import BlockKind, DocumentIR, Language, TextBlock
+from engine.recognizers.common.address import find_addresses
 from engine.recognizers.common.date_of_birth import NOUN_LABELS, PLURAL_LABELS
 from engine.recognizers.common.dates import find_dates, find_month_years
 from engine.recognizers.kazakh.bin import is_bin_shaped
@@ -187,6 +191,57 @@ HEADER_KEYWORDS: dict[str, frozenset[str]] = {
             "г/р",
         }
     ),
+    ADDRESS: frozenset(
+        {
+            # ru
+            "адрес",
+            "адрес проживания",
+            "адрес регистрации",
+            "адрес места жительства",
+            "домашний адрес",
+            "почтовый адрес",
+            "юридический адрес",
+            "фактический адрес",
+            "адрес места регистрации",
+            "адрес места проживания",
+            "адрес прописки",
+            "адрес доставки",
+            "прописка",
+            "место жительства",
+            "место проживания",
+            "место регистрации",
+            "место нахождения",
+            "местонахождение",
+            "местожительство",
+            # kk
+            "мекенжай",
+            "мекенжайы",
+            "мекен-жай",
+            "мекен-жайы",
+            "мекен жайы",
+            "адресі",
+            "пошталық мекенжайы",
+            "тұрғылықты жері",
+            "тіркелген жері",
+            "тұратын мекенжайы",
+            "тұрғылықты мекенжайы",
+            "тіркелген мекенжайы",
+            "заңды мекенжайы",
+            "нақты мекенжайы",
+            # en
+            "address",
+            "home address",
+            "residential address",
+            "registered address",
+            "mailing address",
+            "postal address",
+            "street address",
+            "registered office",
+            "billing address",
+            "shipping address",
+            "residence",
+        }
+    ),
 }
 
 # A column of both kinds of 12-digit identifiers ("ИИН/БИН" of counterparties): each
@@ -194,6 +249,13 @@ HEADER_KEYWORDS: dict[str, frozenset[str]] = {
 IIN_OR_BIN = "KZ_IIN|KZ_BIN"
 MIXED_ID_HEADERS = frozenset(
     {"иин/бин", "бин/иин", "иин бин", "бин иин", "iin/bin", "bin/iin", "жсн/бсн", "бсн/жсн"}
+)
+
+# A column of street names ("Улица" | "Абая", next to "Дом" | "10"): each value is an
+# address hint, a name without its house, as under an address label.
+STREET_COLUMN = "ADDRESS|street"
+STREET_HEADERS = frozenset(
+    {"улица", "ул", "көше", "көше атауы", "название улицы", "street", "street name"}
 )
 
 _SEPARATORS = regex.compile(r"[\s._:;,()\[\]/\\*№#]+")
@@ -215,6 +277,7 @@ _NORMALIZED_KEYWORDS = {
     for entity_type, keywords in HEADER_KEYWORDS.items()
 }
 _NORMALIZED_MIXED = frozenset(normalize_header(k) for k in MIXED_ID_HEADERS)
+_NORMALIZED_STREET = frozenset(normalize_header(k) for k in STREET_HEADERS)
 
 
 _ALL_TYPES = frozenset(HEADER_KEYWORDS)
@@ -252,6 +315,8 @@ def _header_variants(header: str) -> list[str]:
 def _match_keyword(normalized: str, wanted: frozenset[str]) -> str | None:
     if normalized in _NORMALIZED_MIXED and wanted & {KZ_IIN, KZ_BIN}:
         return IIN_OR_BIN
+    if normalized in _NORMALIZED_STREET and ADDRESS in wanted:
+        return STREET_COLUMN
     for entity_type, keywords in _NORMALIZED_KEYWORDS.items():
         if entity_type in wanted and normalized in keywords:
             return entity_type
@@ -289,14 +354,24 @@ _PLAUSIBLE: dict[str, Callable[[str], bool]] = {
     DATE_OF_BIRTH: lambda t: (
         bool(find_dates(t) or find_month_years(t)) or _YEAR.fullmatch(t.strip()) is not None
     ),
+    # A street level: an address the recognizer reads as one under its header, not a
+    # city alone ("г. Алматы") or a city and its postcode.
+    ADDRESS: lambda t: bool(find_addresses(t, labelled=True)),
+    STREET_COLUMN: lambda t: len(_LETTERS.findall(t)) >= 2,
 }
+# What a hint of a pseudo-type is detected as.
+_EMITTED = {STREET_COLUMN: ADDRESS}
 _NO_LETTERS = regex.compile(r"[^\p{L}]*")
 
 
 def _hint_spans(entity_type: str, text: str) -> list[tuple[int, int]]:
-    """Where a hint goes in a cell: the cell, or for dates of birth the dates in it."""
+    """Where a hint goes in a cell: the cell, for dates of birth the dates in it, for
+    addresses the addresses."""
     start = len(text) - len(text.lstrip())
     end = len(text.rstrip())
+    if entity_type == ADDRESS:
+        # The address, not a phone or a note in the same cell.
+        return [(a.start, a.end) for a in find_addresses(text, labelled=True)] or [(start, end)]
     if entity_type != DATE_OF_BIRTH:
         return [(start, end)]
     dates = find_dates(text)
@@ -443,7 +518,7 @@ def column_hints(
                 hinted.add((block.id, start, end))
                 hints.append(
                     DetectedEntity(
-                        entity_type=entity_type,
+                        entity_type=_EMITTED.get(entity_type, entity_type),
                         original_text=block.text[start:end],
                         block_id=block.id,
                         start=start,

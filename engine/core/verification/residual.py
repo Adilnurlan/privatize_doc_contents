@@ -53,6 +53,7 @@ from engine.core.detection.entity_types import (
 from engine.core.detection.models import DetectedEntity
 from engine.core.text_search import NOT_AFTER_WORD, NOT_BEFORE_WORD, WordIndex
 from engine.recognizers.base import DeterministicRecognizer
+from engine.recognizers.common.address import AddressRecognizer
 from engine.recognizers.common.bic import BicRecognizer
 from engine.recognizers.common.date_of_birth import DateOfBirthRecognizer
 from engine.recognizers.common.dates import (
@@ -90,6 +91,9 @@ def default_scanners(
         PaymentCardRecognizer("ru"),
         BicRecognizer("ru"),
         DateOfBirthRecognizer("ru"),
+        # The output joins text nodes and lines: only an address that needs no label,
+        # within one line, is an address there.
+        AddressRecognizer("ru", structured_only=True, within_lines=True),
     ]
     return [s for s in scanners if s.ENTITY in wanted]
 

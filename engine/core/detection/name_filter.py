@@ -64,9 +64,9 @@ NOT_PERSON_TERMS: frozenset[str] = frozenset(
         "TypeScript", "Ubuntu", "Vercel", "Vite", "Vue", "VueJS", "Webpack", "Zustand",
     )
 )  # fmt: skip
-# Labels of payment documents and minutes that models tag as people at the start of a
-# line ("Счёт на оплату", "Алушы: …", "Слушали: …"). None is a name. Compared like the
-# terms above, with "ё" read as "е".
+# Labels of payment documents, addresses and minutes that models tag as people at the
+# start of a line ("Счёт на оплату", "Алушы: …", "Слушали: …"). None is a name. Compared
+# like the terms above, with "ё" read as "е".
 DOCUMENT_LABELS: frozenset[str] = frozenset(
     {
         # ru
@@ -78,6 +78,12 @@ DOCUMENT_LABELS: frozenset[str] = frozenset(
         "отправитель",
         "контрагент",
         "реквизиты",
+        # address labels: "Фактический адрес: …", "Юридический адрес: …"
+        "адрес",
+        "фактический",
+        "юридический",
+        "почтовый",
+        "домашний",
         # headings of meeting minutes: "Слушали: …", "Постановили: …"
         "слушали",
         "постановили",
@@ -91,15 +97,21 @@ DOCUMENT_LABELS: frozenset[str] = frozenset(
         "жеткізуші",
         "жіберуші",
         "шот",
+        "мекенжай",
+        "мекенжайы",
         # en
         "invoice",
         "payee",
         "payer",
         "recipient",
         "supplier",
+        "address",
     }
 )
 _NOT_NAMES = NOT_PERSON_TERMS | DOCUMENT_LABELS
+# An invoice's field: "Bill to:", "Ship to:", "Sold to:". "Bill" is a name, "Bill to:"
+# is not.
+_FIELD_AFTER = regex.compile(r"\s+(?:to|from)\s*:", regex.IGNORECASE)
 _TERM_SEPARATORS = regex.compile(r"[\s,/]+")
 
 
@@ -110,6 +122,8 @@ def is_plausible_person(text: str, start: int, end: int) -> bool:
         return False
     words = [w for w in _TERM_SEPARATORS.split(span.strip()) if w]
     if not words:
+        return False
+    if len(words) == 1 and _FIELD_AFTER.match(text, end):
         return False
     if len(words) == 1 and _MONTH.fullmatch(words[0]):
         before, after = text[max(0, start - 4) : start], text[end : end + 8]

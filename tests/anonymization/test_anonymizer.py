@@ -585,3 +585,19 @@ def test_a_name_inside_another_name_than_the_kept_one_is_a_residual(guest: str) 
     assert verify_output(output, [replaced], [kept], []).residual_by_type == {"PERSON": 1}
     output = "Ответственный: [PERSON_001]. Докладчик: Ли Мин (министр)."
     assert verify_output(output, [replaced], [kept], []).passed
+
+
+def test_one_address_written_two_ways_gets_one_placeholder(deterministic: Analyzer) -> None:
+    text = (
+        "Адрес: г. Алматы, ул. Абая, д. 10, кв. 5.\n"
+        "Повторно: г. Алматы, улица Абая, 10, квартира 5. Соседи: г. Алматы, ул. Абая, д. 10, "
+        "кв. 6. Филиал: г. Астана, ул. Абая, д. 10, кв. 5."
+    )
+    document, analysis = analyze(deterministic, text)
+    result = anonymize(document, analysis)
+    # One home written two ways; the neighbours' flat and the same in another city differ.
+    assert result.text == (
+        "Адрес: [ADDRESS_001].\nПовторно: [ADDRESS_001]. Соседи: [ADDRESS_002]. "
+        "Филиал: [ADDRESS_003]."
+    )
+    assert result.report.verification.passed

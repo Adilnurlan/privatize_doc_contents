@@ -130,3 +130,18 @@
     - {type: DATE_OF_BIRTH, text: "09/17/1979"}
     - {type: PERSON, text: "Laura Whitfield"}
     - {type: DATE_OF_BIRTH, text: "1981"}
+
+- id: en-invoice-02
+  lang: en
+  kind: bank
+  text: |
+    INVOICE No. 2025-118
+    Bill to: Sarah Collins, 742 Evergreen Terrace, Springfield, IL 62704, USA
+    Ship to: Apt 5B, 1200 Lake Shore Drive, Chicago, IL 60610
+    Remit to: Flat 2, 14 Kings Road, London SW3 4UD, United Kingdom
+    Payment due within 30 days.
+  entities:
+    - {type: PERSON, text: "Sarah Collins"}
+    - {type: ADDRESS, text: "742 Evergreen Terrace, Springfield, IL 62704, USA"}
+    - {type: ADDRESS, text: "Apt 5B, 1200 Lake Shore Drive, Chicago, IL 60610"}
+    - {type: ADDRESS, text: "Flat 2, 14 Kings Road, London SW3 4UD, United Kingdom"}

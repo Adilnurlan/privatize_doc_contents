@@ -1,7 +1,7 @@
 # New categories: bank details, dates of birth, addresses, organizations
 
-Status: plan approved 2026-12-22. Steps 1 (bank details) and 2 (dates of birth) built;
-steps 3 to 5 to do.
+Status: plan approved 2026-12-22. Steps 1 (bank details), 2 (dates of birth) and 3
+(addresses) built; steps 4 and 5 to do.
 
 CLAUDE.md section 2 lists categories that Phase 1 and 2 did not detect: bank account
 information, dates of birth, physical addresses and company confidential information.
@@ -28,8 +28,8 @@ is at most a suggestion for review.
 1. **Bank details** (built): `KZ_IBAN`, `PAYMENT_CARD`, `KZ_BIN`, `BIC` (off by default).
 2. **Dates of birth** (built): a date (numeric, or with a month name in ru/kk/en, or a
    year alone in "1998 г.р.") with a birth label nearby. XLSX date cells read as dates.
-3. **Addresses**: street level only (street, house, flat; postcode next to them); a city
-   or country alone is not removed.
+3. **Addresses** (built): street level only (street, house, flat; the postcode, city and
+   region next to them are part of the value); a city or country alone is not removed.
 4. **Organizations**: a legal form (ТОО, АО, ИП, ЖШС, АҚ, LLP, LLC, Ltd, JSC, …) with a
    name; model-only organizations as suggestions; propagation by the name without the
    legal form.
@@ -428,3 +428,221 @@ tests).
 * A timestamp is compared by its UTC day: a revision made on 13 March at 01:00 in
   Almaty is `1998-03-12T19:00:00Z` and is not linked to "13.03.1998".
 
+
+## Step 3: addresses (as built)
+
+| Module | Responsibility |
+|---|---|
+| `engine/recognizers/common/address.py` | components, chains, the street-level rule, labels, the placeholder key |
+| `engine/core/detection/table_hints.py` | address column headers ("Адрес", "Мекенжайы", "Address", …) and street columns ("Улица", "Көше", "Street") |
+| `engine/core/detection/conflicts.py` | a person's name given back from the start of an address |
+| `engine/core/detection/propagation.py` | addresses spread only with a number |
+| `engine/core/verification/residual.py` | the strict address scanner of the output |
+
+* **Components.** Each part of an address is found by its own marker, in Russian,
+  Kazakh and English, with the abbreviations of everyday writing, of registry extracts
+  and of transliteration (`ul.`, `d.`, `kv.`):
+  * street with its type: before the name (`ул. Абая`, `пр-т Достык`, `ул. 8 Марта`,
+    `пр. аль-Фараби`, `наб. реки Фонтанки`, `Via Roma`), after it (`Сәтбаев көшесі`,
+    `Абай даңғылы`, `Азаттық д-лы`, `Невский пр.`, `Кутузовский проспект`, `Baker
+    Street`, `Abay ave.`, `Friedrichstr.`), with initials before the name (`пр. Н.
+    Назарбаева`) and the lower-case words of Kazakh names (`Төле би`, `Қабанбай батыр`,
+    `Жибек жолы`); Russian full words also in oblique cases (`на улице`, `в доме`),
+    Kazakh types with their case endings (`көшесіндегі`, `15-үйде`, `пәтерінде`); a
+    marker glued to its value (`г.Алматы, ул.Абая, д.10`); a line may wrap after a
+    marker or inside a name (`ул.` + line break + `Абая`); after `ул.`, `улица`,
+    `проспект`, `мкр.` a name in lower case before its house (`ул. абая, д. 10`); the
+    lines of Vasilyevsky Island (`6-я линия В.О.`), not a hotline ("Горячая линия
+    1414");
+  * microdistrict (`мкр. Самал-2`, `4 мкр.`, `Ақсай-4 ш.а.`, `ж/м`, `ЖМ «Лесная
+    поляна»`), residential complex, business centre, garden or garage cooperative (`ЖК
+    «Хайвил»`, `ЖК Esentai City`, `«Хайвил» ТҮК`, `СНТ «Ромашка»`; `СТ` only with a quoted
+    name, `ГК` only before its row or box: "ГК «Альфа»" is a group of companies and "ГК
+    РК" the Civil Code);
+  * house, building, flat, office, room, floor, entrance, plot, PO box (`д. 10`, `доме №
+    12`, `10-үй`, `12 «А»`, `б/н`, `вл. 3`, `корп. 2`, `3 блок`, `С блогы`, `кв. 5`,
+    `5-пәтер`, `пом. 1-Н`, `ВП-5`, `2 подъезд`, `Apt 4B`, `Unit #3`, `ряд 3`, `бокс 15`,
+    `а/я 12`), also as a form's field (`дом: 22`, `кв.: 5`) and in the upper case of
+    registry extracts (`Д. 7`, `ПОМЕЩ. 1/1`); `стр. 1` is a building only after a house
+    (after a street it is a page: "Невский проспект, стр. 45");
+  * city, village, district, rural district (`с/о`, `ауылдық округі`), region (also
+    `ВКО`, `СҚО`), country; a postcode: six digits, a UK postcode, a US state with its
+    ZIP, a Canadian province with its code, five digits before a European city (`10115
+    Berlin`); Kazpost's building code (`A05C9Y3`, also `Z05 X1Y2` and with Cyrillic
+    look-alikes `Х12Т4М8`, not after "Артикул", "SKU", "Model").
+* **Chains and the street level.** Components next to each other (spaces, a comma, a
+  dash, a preposition "по", "в", "на", at most one line break) form a chain. A chain is
+  an address when it has a street level of its own: a street and its house (a number,
+  a house or a building right after the street, or an English or French house number
+  before it: `221B Baker Street`, `12 rue de Rivoli`), a street and its plot, a
+  microdistrict or complex with a house, flat, building or plot, a village with a house
+  or plot after it, a rural district with a plot, a building code with another street
+  level part or a city, a PO box with a postcode or city. A spaced Kazakh house ("12
+  үй") counts only after its street, microdistrict or complex or before its flat. A
+  second street after a complete street and house starts a new address (a list),
+  unless a corner or a conjunction joins the two (`уг.`, `угол`, `и`, `мен`, `/`, a
+  bracket: "ул. Розыбакиева (уг. ул. Тимирязева), 247"). A bracket the address opened
+  is closed in its span.
+* **The span is the whole chain.** "050000, г. Алматы, ул. Абая, д. 10, кв. 5" is one
+  value and one placeholder: removing the street level and leaving the postcode and city
+  next to a placeholder gave no privacy and two placeholders for one address. A city, a
+  region, a country or a postcode alone is not an address and is left.
+* **Labels.** After an address label ("Адрес регистрации", "проживающий по адресу",
+  "прописка", "место проживания", "Мекенжайы", "мекен-жай", "тұрғылықты жері",
+  "Registered office", "residing at", …; also a Kazakh label after the address, "…
+  мекенжайында тұратын"), less is enough: a street without its house, a name and a
+  number without a street type ("Адрес: Алматы, Абая 10-5"), Aktau's `14-5-12`, and a
+  building code alone after a postcode label ("Индекс: Z05X1Y2"). These are found at
+  0.6 without validation; a chain with its own street level at 0.85 (higher with a
+  label). Words that are labels and common words ("адрес", "мекенжай", "address",
+  "located at", "проживает") are such a label only before a colon or a dash, also with
+  one word or a bracket between ("Адрес объекта:", "Адрес (улица, дом, кв.):"); "в
+  адрес Ответчика" and "will address Issue 42" are none. A label must be in the
+  chain's sentence. A label of an e-mail, web or IP address ("E-mail address", "адрес
+  электронной почты", "электрондық пошта мекенжайы") is no address label. Without a
+  label a name and a number is part of an address only when a flat or an office
+  follows it ("Абая 150, кв. 5"), not a room ("Абая 150, комн. 5").
+* **Not house numbers.** A year with "г.", "года" or "жылы" after it ("ремонт ул.
+  Абая, 2024 г."), a year after a street without a flat or building after it ("Wall
+  Street 2024 outlook"), a year after "in", "since", "by" before an English street ("In
+  2023 Wall Street"), a number after a reference word ("Section 5 Park Lane", "Lesson 4
+  Great Silk Road", "ст. 15", "п. 3"), a number with a measure, also after its value in
+  words or in thousands ("Площадь Помещения 54 (пятьдесят четыре) кв. м", "1 250 кв.
+  м"), a count (a bare number before a word in lower case that is no address marker:
+  "Сәтбаев көшесі 2 жыл бұрын", "Oxford Street 5 stores", "Площадь Республики 10 тысяч
+  человек"), the first digits of a phone ("ул. Абая 8 701 555 12 34"), a quarter of a
+  year ("за 3 кв. 2024", "2024, кв. 3").
+* **Not street names.** A capitalised word that starts a sentence ("Ол", "В", "The",
+  "In"), a party or an object of a contract ("Арендатор", "Компания", "Помещения",
+  "Сатушы", "Tenant", "Bank"), a Kazakh "our" or "your" ("Кеңсеміз Абай даңғылы"), a
+  title ("Mr", "Dr"), a month or a weekday, a unit of storage ("15 GB Google Drive"),
+  "Выпуска" after "Проспект" (a prospectus), "Общая" or "Торговая" before "площадь" (the
+  full word after a name is not read as a square; `пл.` is).
+* **A person before a street.** A capitalised name before a type that follows it is
+  read as part of the street's name ("Нұрланова Айгүл Сәтбаев көшесі 22-үйде"). When
+  NER finds the person and the rest after the name is an address of its own, conflict
+  resolution gives the name back: the person "Нұрланова Айгүл" and the address
+  "Сәтбаев көшесі 22-үйде". A street named after a person stays whole ("Мұхтар Әуезов
+  көшесі 22": "көшесі 22" is no address).
+* **Placeholders.** The key is the whole chain, its postcode and city too, part by
+  part: case-folded, `ё` read as `е`, the types and markers in one spelling (`улица`,
+  `улице` → `ул`; `проспект`, `пр-кт` → `пр`; `квартира` → `кв`; `street`, `str` →
+  `st`; `#`, `unit`, `suite` → `apt`), a type or marker that ends a part put first
+  ("Абая ул." is "ул. Абая", "3 этаж" is "этаж 3"), house markers dropped from a house
+  only, a house letter joined to its number ("10 А", "10 «А»" → `10а`), "10к2" read as
+  house 10, building 2. So "г. Алматы, ул. Абая, д. 10, кв. 5" and "г. Алматы, улица
+  Абая, 10, квартира 5" get one placeholder; flats 5 and 6, the same street and house in
+  Almaty and in Astana, and an address with its city and the same without it get two:
+  one placeholder never stands for two homes. One review decision covers every spelling,
+  as for the other keyed types.
+* **Table headers.** "Адрес", "Адрес регистрации", "Прописка", "Место нахождения",
+  "Мекенжайы", "Тұрғылықты жері", "Address", "Shipping address" (and more, in
+  `table_hints.py`) make a cell's address a candidate with the labelled rule ("Сәтбаев
+  22"); a city alone in such a column is not. A street column ("Улица", "Көше", "Street
+  name") makes each name in it a candidate: a table "Город | Улица | Дом" gives the
+  street, and the house number alone does not locate a home.
+* **Propagation.** An address is spread to its other occurrences only when it has a
+  number: a street's name from a "Улица" cell ("Абая") is no address elsewhere.
+* **Verification.** The fresh scan of the output uses only addresses with their own
+  street level, each within one line, its parts joined by spaces or by a comma with a
+  space after it: the output joins text nodes, lines and the cells of a CSV row (a bare
+  comma, a tab), where a street of one cell and a number of the next would read as an
+  address.
+* **Sentences.** Address abbreviations (`мкр.`, `корп.`, `оф.`, `пр-т`, `көш.`, `даңғ.`,
+  `ave.`, `apt.`, …) do not end a sentence, so the language of an address is the
+  language of its sentence.
+* **Name filter.** Address labels ("Фактический", "Юридический", "Адрес", "Мекенжайы")
+  and an invoice's fields ("Bill to:", "Ship to:") are not names; spaCy tagged them at
+  the start of a line.
+* **Time.** The name patterns are atomic and bounded (at most four hyphenated parts, a
+  lower-case name of at most 31 letters), the chains are built in one pass: a block of
+  3000 addresses, a list of 4000 streets, a DNA sequence or a run of 4000 hyphenated
+  words in one cell take linear time (about a second or less each on the test machine).
+
+The rules were checked against 199 examples written by two research passes (Kazakh
+formats and the 2026 addressing rules; Russian, English and other foreign formats with
+traps); the six disagreements left are the decisions above and the limits below.
+
+### Review
+
+An adversarial review on 2026-12-23 had three agents attack the recognizer from three
+sides (missed addresses and wrong spans, false positives, integration with the
+pipeline). They reproduced about 40 problems with invented inputs, among them:
+
+* missed or cut addresses: a marker glued to its value ("ул.Абая"), a line wrapped after
+  a marker or inside a name, a lower-case name, "12 «А»", "ВП-5", a street and its plot,
+  a rural district and its plot, "наб. реки Фонтанки", "Washington" before a ZIP code
+  read as "Ave NW Washington", a bracket left open after "(уг. ул. Байзакова";
+* false positives: counts and measures after a street ("2 жыл бұрын", "54 (пятьдесят
+  четыре) кв. м", "10 тысяч человек"), a phone after a street, "Общая площадь 54",
+  "Трасса Формулы 1", "пр. Минфина № 5" (an order), "ГК «Альфа», офис 5", "Проспект
+  Выпуска 3", "Горячая линия 1414", "в адрес Ответчика" and "will address" as labels,
+  a party of a contract or "Mr" taken into a street's name, a room after a name and a
+  number;
+* integration: one key for one street and house in two cities (now two placeholders), a
+  name before a street that NER found as a person overlapping the address, a street
+  column ("Улица") without a hint, a street's name spread through the document, a CSV
+  row's cells read as one address by verification, and catastrophic backtracking (141 s
+  on "A-T-G-C-" repeated 1000 times; 21 s on 5000 hyphenated words).
+
+All are fixed, each with a test, except those listed under Known limits.
+
+### Corpus
+
+* New samples: `ru-requisites-01` (an organisation's legal and actual address),
+  `ru-hr-address-01` (registration and residence in an HR form), `ru-claim-02` (a
+  claim: a street with its house and flat, a village street, a PO box), `kk-address-01`
+  and `kk-letter-02` (Kazakh forms, microdistrict, house and flat with endings),
+  `en-invoice-02` (US and UK addresses in an invoice, "Bill to:"), `mixed-address-01`.
+  Negatives: `neg-address-01` to `neg-address-03` (cities and regions alone, quarters,
+  square metres, articles and clauses, "Supreme Court", "Wall Street", years).
+* `kk-letter-01` and `ru-claim-01` were already ids of older samples: the new ones were
+  renamed to `-02` (the uniqueness test is a model test and had not run); `ru-claim-02`
+  has an IIN so that the XLSX number-cell trap keeps three values.
+* Synthetic DOCX, XLSX and CSV tables have an address column ("Адрес", "Мекенжайы",
+  "Address").
+* Gates: `ADDRESS` joins the 99 % deterministic gates.
+
+Measured 2026-12-23, after the fixes of the review: text corpus 190 gold values (17
+addresses), 100 % precision and recall for every type; documents 794 gold values in 16
+files, all removed, 0 extras, 16 of 16 verified, text and structure kept. The corpus is
+small and written alongside the rules. The test suite has the reviewed cases as tests
+(`tests/detection/test_address.py`, `test_table_hints.py`, `test_conflicts.py`,
+`test_propagation.py`, `test_name_filter.py`, and the anonymizer test of one address
+written two ways).
+
+### Known limits
+
+* An address without a street level of its own and without a label is not found: "д. 5,
+  кв. 7" in a form split into fields, "Абая 150" in running text, a street without a
+  house ("живёт на ул. Абая"), "Broadway" or "Абая" alone, "Абая 150, 2 этаж",
+  "Общежитие № 3, комн. 305". Under an address label or column header most of them are
+  found.
+* An address split over table cells is found cell by cell: the "Улица" column and an
+  address column are hints, a "Дом" or "Кв." column alone is not one.
+* Latin-script Kazakh (the 2017, 2018 and 2021 alphabets: `Abai dañğyly, 10-üi`) is not
+  read; Cyrillic Kazakh is.
+* Foreign formats beyond Russian, Kazakh, English, US, UK, Canadian and a few German,
+  French, Italian and Spanish forms are not read (Turkish, Dutch). A foreign city that
+  is not among the known cities and has no marker ("Auckland", "Sydney NSW 2000" after
+  an English street) is left next to the placeholder: a city is no street level. An
+  English house number before its street with a comma between ("38, Dostyk Ave.") and
+  a house number in words ("One Canada Square") are not read.
+* A numbered street ("ул. 5"), a microdistrict whose name has a lower-case word and no
+  quotes ("ж/м Лесная поляна"), a square written in full after its name ("Красная
+  площадь, 1"), a business centre written after its name in English ("Nurly Tau BC")
+  and a decimal office number ("офис 3.2") are not read; the rest of the chain is.
+* A capitalised name before a street type that NER does not find as a person stays in
+  the address ("Tenant Mr Smith Baker Street 221B": "Smith Baker Street 221B"); one
+  after a street under a label too ("Адрес: ул. Абая Иванов Петр"). Both are replaced
+  with the address, so nothing leaks; the type is wrong.
+* Organisation addresses (a bank's, a court's, a counterparty's office, a meeting's
+  venue) are found like home addresses and must be rejected in review to keep them.
+* The same address in Russian and in Kazakh ("ул. Сатпаева, д. 22, кв. 5" and
+  "Сәтбаев көшесі, 22-үй, 5-пәтер") gets two placeholders; a partial mention
+  ("на Тверской, 7") is not linked to the full address; one address written with its
+  city and without it gets two (see Placeholders).
+* The registration code of an address (РКА) and cadastral numbers locate a home as
+  precisely as its address and are not detected.
+* A street column hints every name in it: a table of streets for road repairs is marked
+  too and must be rejected in review.

@@ -16,15 +16,24 @@ Rules, in order:
 
 Priority: manual > validated pattern > pattern > context > NER > propagated, then score,
 then length.
+
+Before these rules, a person's name that the address recognizer took as the start of a
+street's name is given back: "Нұрланова Айгүл Сәтбаев көшесі 22-үйде" with the person
+"Нұрланова Айгүл" is the person and the address "Сәтбаев көшесі 22-үйде", when the rest
+is an address of its own. "Мұхтар Әуезов көшесі 22" stays one address: "көшесі 22" is
+none.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable
 
-from engine.core.detection.entity_types import PERSON
+import regex
+
+from engine.core.detection.entity_types import ADDRESS, PERSON
 from engine.core.detection.models import DetectedEntity, DetectionMethod
 from engine.core.document_ir.models import DocumentIR
+from engine.recognizers.common.address import find_addresses
 
 __all__ = ["priority", "resolve_conflicts"]
 
@@ -83,6 +92,7 @@ def resolve_conflicts(
 
     resolved: list[DetectedEntity] = []
     for block_entities in by_block.values():
+        block_entities = _names_off_addresses(block_entities, document)
         merged = _merge_same_type(block_entities, document)
 
         # Drop inner entities covered by an outer one of equal or higher priority.
@@ -105,6 +115,42 @@ def resolve_conflicts(
                 a = a.model_copy(update={"conflict": True})
             resolved.append(a)
     return resolved
+
+
+_SEPARATOR = regex.compile(r"[\s,;:–—-]*")
+
+
+def _names_off_addresses(
+    entities: list[DetectedEntity], document: DocumentIR
+) -> list[DetectedEntity]:
+    """Addresses without the person's name they start with, when the rest is one."""
+    people = [e for e in entities if e.entity_type == PERSON]
+    if not people:
+        return entities
+    trimmed: list[DetectedEntity] = []
+    for entity in entities:
+        if entity.entity_type == ADDRESS:
+            for person in people:
+                if person.start <= entity.start < person.end < entity.end:
+                    entity = _after_name(entity, person.end, document)
+        trimmed.append(entity)
+    return trimmed
+
+
+def _after_name(address: DetectedEntity, name_end: int, document: DocumentIR) -> DetectedEntity:
+    text = document.block(address.block_id).text
+    start = _SEPARATOR.match(text, name_end, address.end).end()  # type: ignore[union-attr]
+    rest = text[start : address.end]
+    found = find_addresses(rest, labelled=True)
+    if not found or found[0].start != 0 or found[-1].end != len(rest):
+        return address
+    return address.model_copy(
+        update={
+            "start": start,
+            "original_text": rest,
+            "location": document.location(address.block_id, start),
+        }
+    )
 
 
 def _merge_same_type(entities: list[DetectedEntity], document: DocumentIR) -> list[DetectedEntity]:

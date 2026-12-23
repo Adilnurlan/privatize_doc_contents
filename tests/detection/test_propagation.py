@@ -82,3 +82,28 @@ def test_name_parts_are_propagated_with_lower_score() -> None:
         ("Айдар Сейтов", "propagated", 0.76),
         ("Сейтов", "propagated-part", 0.56),
     ]
+
+
+def test_an_address_is_spread_only_with_a_number() -> None:
+    text = "Улица: Абая\n\nАбая сказал: ул. Абая, 10.\n\nПовтор: ул. Абая, 10"
+    document = build_text_document(text)
+
+    def address(value: str, block: int) -> DetectedEntity:
+        start = document.blocks[block].text.index(value)
+        return DetectedEntity(
+            entity_type="ADDRESS",
+            original_text=value,
+            block_id=document.blocks[block].id,
+            start=start,
+            end=start + len(value),
+            score=0.85,
+            language=Language.RU,
+            location=document.location(document.blocks[block].id, start),
+            detection_method=DetectionMethod.PATTERN_VALIDATED,
+            recognizer="address",
+        )
+
+    entities = [address("Абая", 0), address("ул. Абая, 10", 1)]
+    result = propagate(entities, document, lambda _block, _offset: Language.RU)
+    # A street's name alone (a "Улица" cell) is no address elsewhere: "Абая сказал".
+    assert [(e.block_id, e.original_text) for e in result[2:]] == [("b3", "ул. Абая, 10")]

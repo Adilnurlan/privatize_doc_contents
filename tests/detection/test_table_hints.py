@@ -324,3 +324,30 @@ def test_a_surname_equal_to_a_keyword_is_still_a_name() -> None:
         types=("PERSON",),
     )
     assert [h.original_text for h in found] == ["Taylor", "Swift", "Wei", "Pan", "John", "Card"]
+
+
+def test_address_columns_become_candidates() -> None:
+    found = hints(
+        "Мекенжайы;Адрес регистрации;Город\n"
+        "Сәтбаев 22;ул. Абая, д. 10, кв. 5;Алматы\n"
+        "г. Алматы;-;\n",
+        types=("ADDRESS",),
+    )
+    # A name and a number under an address header is an address; a city alone is not.
+    assert sorted((h.original_text, h.block_id) for h in found) == [
+        ("Сәтбаев 22", "r2c1"),
+        ("ул. Абая, д. 10, кв. 5", "r2c2"),
+    ]
+
+
+def test_a_street_column_gives_its_names() -> None:
+    found = hints(
+        "Город;Улица;Дом;Прописка\nАлматы;Абая;10;г. Алматы, Абая 10-5\nАстана;-;5;\n",
+        types=("ADDRESS",),
+    )
+    # A street's name without its house under "Улица"; the whole value under "Прописка".
+    assert sorted((h.entity_type, h.original_text, h.block_id) for h in found) == [
+        ("ADDRESS", "Абая", "r2c2"),
+        ("ADDRESS", "г. Алматы, Абая 10-5", "r2c4"),
+    ]
+    assert hints("Город;Улица\nАлматы;Абая\n", types=("PERSON",)) == []

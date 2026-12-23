@@ -15,6 +15,7 @@ from typing import Annotated, Final
 from pydantic import StringConstraints
 
 __all__ = [
+    "ADDRESS",
     "BIC",
     "BUILTIN_ENTITY_TYPES",
     "DATE_OF_BIRTH",
@@ -42,6 +43,7 @@ KZ_IBAN: Final = "KZ_IBAN"
 PAYMENT_CARD: Final = "PAYMENT_CARD"
 BIC: Final = "BIC"
 DATE_OF_BIRTH: Final = "DATE_OF_BIRTH"
+ADDRESS: Final = "ADDRESS"
 
 BUILTIN_ENTITY_TYPES: Final = frozenset(
     {
@@ -55,6 +57,7 @@ BUILTIN_ENTITY_TYPES: Final = frozenset(
         PAYMENT_CARD,
         BIC,
         DATE_OF_BIRTH,
+        ADDRESS,
     }
 )
 DEFAULT_ENTITY_TYPES: Final = BUILTIN_ENTITY_TYPES - {BIC}

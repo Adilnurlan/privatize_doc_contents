@@ -54,3 +54,14 @@
     - {type: PHONE_NUMBER, text: "8 705 999 00 11"}
     - {type: PERSON, text: "Sophie Turner"}
     - {type: PERSON, text: "Ләззат Омарова"}
+
+- id: mixed-address-01
+  lang: mixed
+  kind: letter
+  text: |
+    Dear partners, please send the documents to our new office.
+    Новый адрес офиса: г. Алматы, ул. Сатпаева, 90/20, БЦ «Алатау», 7 этаж.
+    In English: 90/20 Satpayev Street, Almaty 050046, Kazakhstan.
+  entities:
+    - {type: ADDRESS, text: "г. Алматы, ул. Сатпаева, 90/20, БЦ «Алатау», 7 этаж"}
+    - {type: ADDRESS, text: "90/20 Satpayev Street, Almaty 050046, Kazakhstan"}

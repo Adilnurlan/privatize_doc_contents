@@ -136,3 +136,46 @@ def test_same_span_from_same_method_is_a_conflict() -> None:
         DOC,
     )
     assert spans(resolved) == [("LOCATION", "Иванов", True), ("PERSON", "Иванов", True)]
+
+
+def test_a_name_before_a_street_is_given_back_to_the_person() -> None:
+    text = "Жалға алушы Нұрланова Айгүл Сәтбаев көшесі 22-үйде тұрады. Мұхтар Әуезов көшесі 22."
+    document = build_text_document(text)
+
+    def found(value: str, entity_type: str, method: DetectionMethod) -> DetectedEntity:
+        start = text.index(value)
+        return DetectedEntity(
+            entity_type=entity_type,
+            original_text=value,
+            block_id="b1",
+            start=start,
+            end=start + len(value),
+            score=0.85,
+            language=Language.KK,
+            location=document.location("b1", start),
+            detection_method=method,
+            recognizer="test",
+        )
+
+    resolved = resolve_conflicts(
+        [
+            found("Нұрланова Айгүл", "PERSON", DetectionMethod.NER),
+            found(
+                "Нұрланова Айгүл Сәтбаев көшесі 22-үйде",
+                "ADDRESS",
+                DetectionMethod.PATTERN_VALIDATED,
+            ),
+            found("Мұхтар Әуезов", "PERSON", DetectionMethod.NER),
+            found("Мұхтар Әуезов көшесі 22", "ADDRESS", DetectionMethod.PATTERN_VALIDATED),
+        ],
+        document,
+    )
+    # The rest after the name is an address of its own; "көшесі 22" is none, so the
+    # street named after a person stays whole and the name inside it goes.
+    assert spans(resolved) == [
+        ("ADDRESS", "Мұхтар Әуезов көшесі 22", False),
+        ("ADDRESS", "Сәтбаев көшесі 22-үйде", False),
+        ("PERSON", "Нұрланова Айгүл", False),
+    ]
+    trimmed = next(e for e in resolved if e.original_text == "Сәтбаев көшесі 22-үйде")
+    assert text[trimmed.start : trimmed.end] == trimmed.original_text

@@ -62,3 +62,22 @@ replaced date of birth it is removed on export, because it must stay a date and 
 take a placeholder. Before, such a file failed verification with nothing the reviewer
 could decide.
 
+## Amendment (step 3, 2026-12-23)
+
+An address is replaced as a whole chain. When a chain of address parts has a street
+level (a street and its house, a microdistrict or complex with a house or flat, a
+village plot, a PO box, a building code), its postcode, city, district, region and
+country next to it are part of the value: "050000, г. Алматы, ул. Абая, д. 10, кв. 5"
+is one placeholder. Leaving the city and postcode beside a placeholder kept little of
+the document's meaning and split one address into several values for review. A city, a
+region, a country or a postcode alone is still left (approved by the project owner).
+The placeholder follows the value: one street and house in two cities, or written with
+its city and without it, are two values, so one placeholder never stands for two homes.
+
+Two parts count as street level beyond the street, house and flat of the decision:
+Kazpost's postcode since 2019 (`A05C9Y3`), which names one building, and a PO box
+("а/я 12", "PO Box 1234"), which is one person's or one company's delivery point.
+
+A street without its house, or a name and a number without a street type ("Абая 10"),
+is an address only after an address label or under an address column header, at a
+lower score and unvalidated: in running text both are too often something else.

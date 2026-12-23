@@ -28,6 +28,8 @@ def plausible(text: str, span: str) -> bool:
         ("Счёт на оплату № 47", "Счёт"),
         ("Алушы: «Жібек Жолы» ЖШС", "Алушы"),
         ("Payee: Northwind", "Payee"),
+        ("Bill to: Sarah Collins", "Bill"),  # an invoice's field
+        ("Ship to: Apt 5B", "Ship"),
         # Headings of meeting minutes.
         ("Слушали: Морозову Е.В. о плане продаж.", "Слушали"),
         ("Постановили: утвердить план.", "Постановили"),
@@ -52,6 +54,8 @@ def test_not_names(text: str, span: str) -> None:
         ("Mr. Docker Smith", "Docker Smith"),  # a term next to a name: kept
         ("Martin Luther King Jr. spoke", "Martin Luther King Jr."),
         ("Получатель Иванов Иван", "Получатель Иванов Иван"),  # a label and a name: kept
+        ("Bill to Anna: thanks", "Bill"),
+        ("Bill Evans signed", "Bill"),
     ],
 )
 def test_names_are_kept(text: str, span: str) -> None:

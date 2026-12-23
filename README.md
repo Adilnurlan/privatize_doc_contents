@@ -22,12 +22,13 @@ Status: Phase 2 (documents: TXT, CSV, DOCX, XLSX, PDF). See `CLAUDE.md` for requ
 | `IP_ADDRESS` | IPv4 / IPv6 via `ipaddress` |
 | `PERSON` | spaCy (English, Russian), XLM-RoBERTa KazNERD (Kazakh), names with initials |
 | `DATE_OF_BIRTH` | a date (ru/kk/en forms), a month and a year, or a year with a birth label ("Дата рождения", "г.р.", "туған күні", "DOB"), in a birth column or form row; the same date elsewhere; a date an IIN of the document encodes |
+| `ADDRESS` | street level (ru/kk/en): a street with its house, a microdistrict or residential complex with a house or flat, a village plot, a PO box, Kazpost's building code; the whole chain with its postcode and city is one value. After an address label or under an address column also a street alone or "Абая 10", under a "Улица" column the street's name. A city or country alone is left |
 | `BIC` | БИК / SWIFT of Kazakh banks. Off by default: it names a bank, not a person |
 
 Every type is on by default except `BIC`. Choose types with `--entities`, e.g.
-`--entities PERSON,KZ_IIN,KZ_BIN,KZ_IBAN,PAYMENT_CARD,PHONE_NUMBER,EMAIL_ADDRESS,IP_ADDRESS,DATE_OF_BIRTH,BIC`
+`--entities PERSON,KZ_IIN,KZ_BIN,KZ_IBAN,PAYMENT_CARD,PHONE_NUMBER,EMAIL_ADDRESS,IP_ADDRESS,DATE_OF_BIRTH,ADDRESS,BIC`
 to add BICs. Dates without a birth label are left and counted in the report. Not
-detected yet: addresses, organization names (planned, `docs/architecture/categories.md`).
+detected yet: organization names (planned, `docs/architecture/categories.md`).
 
 Languages: English, Russian, Kazakh, also mixed inside one document.
 

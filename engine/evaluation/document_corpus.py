@@ -48,6 +48,7 @@ KZ_IIN = "KZ_IIN"
 PHONE = "PHONE_NUMBER"
 EMAIL = "EMAIL_ADDRESS"
 KZ_IBAN = "KZ_IBAN"
+ADDRESS = "ADDRESS"
 DATE_OF_BIRTH = "DATE_OF_BIRTH"
 
 # Where anonymizers usually miss text.
@@ -89,20 +90,23 @@ class _Labels:
     register_sheet: str
     account: str
     birth: str
+    address: str
 
 
 _EN = _Labels(
     "Name", "IIN", "Phone", "Email", "Note", "See the comment.", "Removed:",
     "Responsible:", "Score", "Notes", "Archive", "Register", "IBAN", "Date of birth",
+    "Address",
 )  # fmt: skip
 _RU = _Labels(
     "ФИО", "ИИН", "Телефон", "Email", "Примечание", "См. комментарий.", "Удалено:",
     "Ответственный:", "Ставка", "Заметки", "Архив", "Реестр", "ИИК", "Дата рождения",
+    "Адрес",
 )  # fmt: skip
 _KK = _Labels(
     "Аты-жөні", "ЖСН", "Телефон", "Email", "Ескертпе", "Түсініктемені қараңыз.",
     "Жойылды:", "Жауапты:", "Ставка", "Жазбалар", "Мұрағат", "Тізілім", "ЖСК",
-    "Туған күні",
+    "Туған күні", "Мекенжайы",
 )  # fmt: skip
 _LABELS = {"en": _EN, "ru": _RU, "kk": _KK, "mixed": _RU}
 
@@ -139,6 +143,7 @@ class _Row:
     note: str
     account: str
     birth: str
+    address: str
 
 
 def build_cases(samples: Sequence[Sample]) -> list[DocumentCase]:
@@ -188,6 +193,7 @@ def _row(sample: Sample) -> _Row:
         sample.text.strip(),
         _first(sample, KZ_IBAN),
         _first(sample, DATE_OF_BIRTH) or _iin_birth(iin),
+        _first(sample, ADDRESS),
     )
 
 
@@ -294,13 +300,23 @@ def _build_docx(group: str, samples: Sequence[Sample]) -> DocumentCase:
             labels.note,
             labels.account,
             labels.birth,
+            labels.address,
         )
         table = document.add_table(rows=1, cols=len(titles))
         for cell, title in zip(table.rows[0].cells, titles, strict=True):
             cell.text = title
         for row in rows:
             cells = table.add_row().cells
-            texts = (row.name, row.iin, row.phone, row.email, row.note, row.account, row.birth)
+            texts = (
+                row.name,
+                row.iin,
+                row.phone,
+                row.email,
+                row.note,
+                row.account,
+                row.birth,
+                row.address,
+            )
             for cell, text in zip(cells, texts, strict=True):
                 cell.text = text
     buffer = io.BytesIO()
@@ -378,6 +394,7 @@ def _build_xlsx(group: str, samples: Sequence[Sample]) -> DocumentCase:
             labels.score,
             labels.account,
             labels.birth,
+            labels.address,
         ]
     )
     cached: dict[str, str] = {}
@@ -387,7 +404,17 @@ def _build_xlsx(group: str, samples: Sequence[Sample]) -> DocumentCase:
         if isinstance(birth, date):
             gold.append(Gold(birth.isoformat(), DATE_OF_BIRTH, "date-cell"))
         register.append(
-            [row.name, iin, row.phone, row.email, row.note, index * 10, row.account, birth]
+            [
+                row.name,
+                iin,
+                row.phone,
+                row.email,
+                row.note,
+                index * 10,
+                row.account,
+                birth,
+                row.address,
+            ]
         )
         if row.email:
             register.cell(row=index, column=4).hyperlink = f"mailto:{row.email}"
@@ -763,14 +790,25 @@ def _build_csv(group: str, samples: Sequence[Sample]) -> DocumentCase:
             labels.note,
             labels.account,
             labels.birth,
+            labels.address,
         ]
     )
     gold = []
     for number, sample in enumerate(samples, start=1):
         row = _row(sample)
-        columns = {row.name, row.iin, row.phone, row.email, row.account, row.birth}
+        columns = {row.name, row.iin, row.phone, row.email, row.account, row.birth, row.address}
         writer.writerow(
-            [number, row.name, row.iin, row.phone, row.email, row.note, row.account, row.birth]
+            [
+                number,
+                row.name,
+                row.iin,
+                row.phone,
+                row.email,
+                row.note,
+                row.account,
+                row.birth,
+                row.address,
+            ]
         )
         values = _values(sample)
         for text, kind in values:

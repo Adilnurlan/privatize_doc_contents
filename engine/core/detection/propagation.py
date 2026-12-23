@@ -13,7 +13,8 @@ with a lower score: only capitalised words of at least four letters, never initi
 Full values are placed first, so a part never claims an occurrence of the full name.
 
 Dates of birth are not spread here, by text: :mod:`engine.core.detection.birth_dates`
-spreads them by calendar date, and never a year alone.
+spreads them by calendar date, and never a year alone. Addresses are spread only with a
+number: a street's name under a "Улица" column ("Абая") is no address elsewhere.
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ from collections.abc import Callable, Iterable
 
 import regex
 
-from engine.core.detection.entity_types import DATE_OF_BIRTH, EMAIL_ADDRESS, PERSON
+from engine.core.detection.entity_types import ADDRESS, DATE_OF_BIRTH, EMAIL_ADDRESS, PERSON
 from engine.core.detection.models import DetectedEntity, DetectionMethod
 from engine.core.document_ir.models import DocumentIR, Language
 from engine.core.text_search import BlockIndex
@@ -36,6 +37,7 @@ _NAME_PART = regex.compile(r"\p{Lu}[\p{Ll}'’-]{3,}")
 _CASE_INSENSITIVE = {EMAIL_ADDRESS}
 # Spread by calendar date, not by text: engine.core.detection.birth_dates.
 _NOT_PROPAGATED = {DATE_OF_BIRTH}
+_DIGIT = regex.compile(r"\d")
 
 LanguageAt = Callable[[str, int], Language]
 
@@ -53,6 +55,8 @@ def propagate(
         if entity.detection_method is DetectionMethod.PROPAGATED:
             continue
         if entity.entity_type in _NOT_PROPAGATED:
+            continue
+        if entity.entity_type == ADDRESS and not _DIGIT.search(entity.original_text):
             continue
         if len(entity.original_text.strip()) < MIN_LENGTH:
             continue

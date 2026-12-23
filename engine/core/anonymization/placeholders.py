@@ -11,6 +11,8 @@ Two detections refer to the same value when their *normalization keys* are equal
 * date of birth: the calendar date (``12.08.1992`` and ``12 августа 1992`` are one
   value); a year alone, its four digits;
 * IP: canonical compressed form;
+* address: its street level, marker words in one spelling, house markers left out
+  (``ул. Абая, д. 10`` and ``г. Алматы, улица Абая, 10`` are one address);
 * names and anything else: NFKC, case-folded, ``ё`` -> ``е``, whitespace and initials
   spacing collapsed.
 
@@ -29,6 +31,7 @@ from uuid import UUID
 import phonenumbers
 
 from engine.core.detection.entity_types import (
+    ADDRESS,
     BIC,
     DATE_OF_BIRTH,
     EMAIL_ADDRESS,
@@ -41,6 +44,7 @@ from engine.core.detection.entity_types import (
 )
 from engine.core.detection.models import DetectedEntity, ProcessingWarning
 from engine.core.document_ir.models import DocumentIR
+from engine.recognizers.common.address import address_key
 from engine.recognizers.common.bic import normalize_bic
 from engine.recognizers.common.dates import date_key, date_keys, month_year_key
 from engine.recognizers.common.payment_card import card_digits
@@ -93,6 +97,8 @@ def normalization_key(entity_type: str, text: str) -> str:
             return date_value
         if re.fullmatch(r"\d{4}", value):
             return value
+    if entity_type == ADDRESS:
+        return address_key(value)
     if entity_type == IP_ADDRESS:
         try:
             return ipaddress.ip_address(value.split("%")[0]).compressed
