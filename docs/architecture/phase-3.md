@@ -203,3 +203,56 @@ refused (`not_a_file`, `file_not_found`, `path_not_allowed`); a removed document
 
 * Engine warnings are shown with the engine's own (English) text.
 * No cancellation of an analysis; no choice of categories before it (settings, step 5).
+
+## Step 4: the review screen (as built)
+
+| File | Responsibility |
+|---|---|
+| `src/components/review/ReviewScreen.tsx` | the screen: counts, tabs, filters, selection |
+| `src/components/review/DocumentText.tsx` | the document's text with its detections marked |
+| `src/components/review/EntityDetails.tsx` | one detection: decision, replacement |
+| `src/components/review/EntityList.tsx` | the detections in reading order |
+| `src/components/review/ManualEntity.tsx` | marking a value the detection missed |
+| `src/review/model.ts` | the logic, tested with `npm test` (Node's own runner) |
+| `src/api/review.ts` | `entities`, `blocks`, `decisions`, `manual` |
+
+* **The preview is the document's text** (IR blocks) with captions where a block is not
+  plain text (page, sheet and cell, header, comment, file properties), not a rendering
+  of the file. Detections are marked by status: waiting (amber), to be replaced (green),
+  rejected (dotted underline, left as is), suggestion (dashed outline). Overlapping
+  detections share the text they both cover; a click selects the one still to decide.
+  Past 1500 blocks only those with detections are shown at first.
+* **Offsets.** The engine counts code points; the window converts them to UTF-16
+  indexes, so marks after an emoji or another character outside the BMP stay on their
+  text.
+* **Decisions.** "Заменять" (approve) and "Не заменять" (reject) apply to every pending
+  occurrence of the same value by default (`scope: everywhere`); "Вернуть" puts one
+  back to review. After a decision the next detection still waiting is selected.
+  "Заменять всё показанное" approves what the filters show.
+* **Suggestions** have a tab of their own: they are kept unless approved (ADR 0012).
+* **Replacements.** A value keeps one replacement: a new one is sent for every detection
+  sharing its placeholder. A replacement holding the value, or a word of it of four or
+  more letters or digits ("[Айгерим]" for "Айгерим Тестова"), is refused before it is
+  sent; export verification would refuse the value itself anyway.
+* **Missed values.** Text selected in the preview fills the form; the engine marks every
+  exact occurrence at word boundaries and says how many it found (none is said too).
+* **Never complete.** The screen says that automatic detection may miss data and that
+  the document is not considered anonymized without review.
+* **Large documents.** A block redraws only when its detections change, and list rows
+  only when their detection changes (React Query keeps unchanged objects). With 4000
+  detections in 2000 blocks: the screen opens in about 0.9 s, a decision takes about
+  0.4 s, of which the engine takes 20 ms.
+
+Checked in Chrome against a separate engine (its own data folder and port) with an
+invented contract: marks, selection from the text and the list, approve with the next
+one selected, reject and undo, a leaking replacement refused, a new replacement given
+to both occurrences, a missed value marked, the suggestions tab; no errors in the
+console; the engine's log holds only its start line. `@playwright/test` (driving the
+installed Chrome, no browser download) is a development dependency from this step;
+the tests themselves come with step 6.
+
+### Not yet (step 4)
+
+* No keyboard shortcuts; no rendering of the file itself (pages, cells) in the preview.
+* Marking by hand finds exact occurrences only; a value spread over two blocks (a PDF
+  line break) is not found.

@@ -68,3 +68,71 @@ export interface DocumentView {
   warnings: ProcessingWarning[];
   has_report: boolean;
 }
+
+export type ReviewStatus = "pending" | "approved" | "rejected";
+
+export type DetectionMethod =
+  | "pattern"
+  | "pattern_validated"
+  | "context"
+  | "ner"
+  | "propagated"
+  | "manual";
+
+export interface SourceLocation {
+  block_id: string;
+  line: number | null;
+  column: number | null;
+  page: number | null;
+  part: string | null;
+  sheet: string | null;
+  cell: string | null;
+  row: number | null;
+  paragraph: number | null;
+  field: string | null;
+}
+
+/** A detection. Holds the original value: it stays in this window, never in a log. */
+export interface DetectedEntity {
+  id: string;
+  entity_type: string;
+  original_text: string;
+  block_id: string;
+  start: number; // block-relative, in code points (not UTF-16 units)
+  end: number;
+  score: number;
+  language: string;
+  location: SourceLocation;
+  detection_method: DetectionMethod;
+  recognizer: string;
+  suggested_replacement: string;
+  status: ReviewStatus;
+  replacement_override: string | null;
+  conflict: boolean;
+  suggestion: boolean;
+}
+
+export interface BlockOrigin {
+  page: number | null;
+  part: string | null;
+  sheet: string | null;
+  cell: string | null;
+  row: number | null;
+  column: number | null;
+  table: string | null;
+  paragraph: number | null;
+}
+
+export interface Block {
+  id: string;
+  kind: string;
+  text: string;
+  origin: BlockOrigin;
+}
+
+export interface Decision {
+  entity_id: string;
+  status: ReviewStatus;
+  replacement?: string | null;
+  scope?: "one" | "everywhere";
+}

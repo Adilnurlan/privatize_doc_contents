@@ -20,7 +20,13 @@ export interface Upload {
   error: ApiErrorBody | null; // the request itself was refused
 }
 
-export function DocumentCard({ upload, onRemove }: { upload: Upload; onRemove: () => void }) {
+interface Props {
+  upload: Upload;
+  onRemove: () => void;
+  onReview: () => void;
+}
+
+export function DocumentCard({ upload, onRemove, onReview }: Props) {
   const job = useJob(upload.jobId);
   const done = job.data?.status === "succeeded";
   const document = useDocument(upload.documentId, done);
@@ -55,7 +61,7 @@ export function DocumentCard({ upload, onRemove }: { upload: Upload; onRemove: (
           {t.document.failed}: {errorText(error.code, error.message)}
         </Alert>
       ) : document.data ? (
-        <Summary document={document.data} />
+        <Summary document={document.data} onReview={onReview} />
       ) : (
         <Stack spacing={0.5} data-testid="document-progress">
           <LinearProgress />
@@ -68,7 +74,7 @@ export function DocumentCard({ upload, onRemove }: { upload: Upload; onRemove: (
   );
 }
 
-function Summary({ document }: { document: DocumentView }) {
+function Summary({ document, onReview }: { document: DocumentView; onReview: () => void }) {
   const total = Object.values(document.found).reduce((a, b) => a + b, 0);
   const blocking = document.warnings.some((w) => w.blocking);
   return (
@@ -105,9 +111,10 @@ function Summary({ document }: { document: DocumentView }) {
           </Stack>
         </Alert>
       )}
-      <Stack direction="row" spacing={1} alignItems="center">
-        <Button size="sm" disabled>{t.document.review}</Button>
-        <Typography level="body-xs">{t.document.reviewSoon}</Typography>
+      <Stack direction="row">
+        <Button size="sm" disabled={document.status !== "ready"} onClick={onReview}>
+          {t.document.review}
+        </Button>
       </Stack>
     </Stack>
   );
