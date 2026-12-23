@@ -23,7 +23,7 @@ next. See `CLAUDE.md` for requirements.
 | `PHONE_NUMBER` | `phonenumbers`, Kazakhstan / US / UK formats, any `+` international |
 | `EMAIL_ADDRESS` | structural validation, internationalized domains |
 | `IP_ADDRESS` | IPv4 / IPv6 via `ipaddress` |
-| `PERSON` | spaCy (English, Russian), XLM-RoBERTa KazNERD (Kazakh), names with initials |
+| `PERSON` | XLM-RoBERTa KazNERD (Kazakh, Russian), spaCy (English; Russian if XLM-R is missing), names with initials |
 | `DATE_OF_BIRTH` | a date (ru/kk/en forms), a month and a year, or a year with a birth label ("Дата рождения", "г.р.", "туған күні", "DOB"), in a birth column or form row; the same date elsewhere; a date an IIN of the document encodes |
 | `ADDRESS` | street level (ru/kk/en): a street with its house, a microdistrict or residential complex with a house or flat, a village plot, a PO box, Kazpost's building code; the whole chain with its postcode and city is one value. After an address label or under an address column also a street alone or "Абая 10", under a "Улица" column the street's name. A city or country alone is left |
 | `ORGANIZATION` | a legal form with a name (ru/kk/en): `ТОО «…»`, `«…» ЖШС`, `АО …`, `ИП «…»`, the full forms, `… LLC` / `Ltd` / `GmbH`; the name alone elsewhere in the document. `ТОО`, `ЖШС` and `LLP` of one name share a placeholder. Organizations only a model finds are *suggestions*, kept unless approved in review |

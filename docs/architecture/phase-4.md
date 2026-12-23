@@ -1,6 +1,7 @@
 # Phase 4: multilingual support
 
-Status: plan approved by the project owner on 2026-12-23; step 1 done.
+Status: plan approved by the project owner on 2026-12-23; step 1 done; step 2 done except
+the measurement of spaCy `ru_core_news_lg` (download in progress).
 
 The order is measurement first, improvements after: every change is backed by numbers
 per language and per entity type. The existing text corpus (216 annotations, 100 %) was
@@ -148,3 +149,43 @@ repository). Gold mentions are made of surnames, names, nicknames and patronymic
 document. News names public people; documents name private ones in other places
 (headers, signatures, tables), which the generated documents cover. Step 2 compares the
 Russian candidates on both.
+
+## Step 2: Russian NER
+
+Decision and the full table: [ADR 0014](../adr/0014-russian-names-xlmr.md). Russian names
+now come from the XLM-R KazNERD model installed for Kazakh; spaCy `ru_core_news_md` is
+the fallback when the model is missing.
+
+| Module | Change |
+| --- | --- |
+| `engine/recognizers/kazakh/xlmr_ner.py` | the ONNX session in `_Model`, shared; `for_language` |
+| `engine/config.py` | `xlmr_languages` (Kazakh and Russian by default, nothing else) |
+| `engine/core/detection/analyzer.py` | XLM-R loaded first; spaCy for the languages it does not serve |
+| `engine/evaluation/factrueval.py` | the FactRuEval reader, out of the script, with tests |
+| `scripts/compare_russian_ner.py` | each candidate inside the engine, one process each |
+| warning `ru_ner_fallback` | Russian on spaCy because XLM-R is missing (`allow_degraded`) |
+
+Candidates were downloaded with the owner's consent (Slovnet 0.6.0, Navec 0.10.0, both
+MIT, model files outside the repository; `ru_core_news_lg` 3.8.0, MIT). None is a
+dependency of the project: they are installed in the development environment only.
+
+After the change (`scripts/benchmark.py --generated … --count 25`), PERSON exact F1 /
+coverage:
+
+| | before, held-out | after, dev | after, held-out |
+| --- | --- | --- | --- |
+| ru | 95.9 % / 95.3 % | 99.8 % / 99.9 % | 100 % / 100 % |
+| kk | 100 % / 100 % | 100 % / 100 % | 100 % / 100 % |
+| mixed | 90.5 % / 85.7 % | 94.8 % / 91.8 % | 94.2 % / 90.4 % |
+| en | 76.9 % / 86.7 % | 79.3 % / 85.9 % | 76.9 % / 86.7 % |
+| all | 91.6 % / 92.4 % | 94.4 % / 95.5 % | 93.8 % / 95.2 % |
+
+All types, held-out: 96.3 % → 97.1 % F1. The hand-written corpus stays at 100 %.
+Analysis takes 115 ms per generated sample instead of 64. English is untouched (step 2
+is Russian); mixed documents still lose names in Latin letters and Russian names in
+English lines (steps 3, 4 and 8).
+
+The end-to-end tests found a race in the desktop application: React mounts components
+twice in development, and a drop that arrived while the first drag-and-drop listener was
+still being removed was handled twice (two cards for one file). A cleaned-up listener now
+ignores events; without the fix the test failed 4 runs of 4, with it 3 full runs passed.

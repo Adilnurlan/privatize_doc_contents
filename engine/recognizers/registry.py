@@ -6,6 +6,8 @@ loaded (some of them reach the network, and their coverage is not what we test).
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 from presidio_analyzer import EntityRecognizer, RecognizerRegistry
 
 from engine.config import DETECTION_LANGUAGES, EngineSettings
@@ -31,8 +33,9 @@ def build_registry(
     settings: EngineSettings,
     *,
     spacy_languages: frozenset[Language],
-    kazakh_ner: EntityRecognizer | None,
+    model_ner: Mapping[Language, EntityRecognizer],
 ) -> RecognizerRegistry:
+    """``model_ner``: the XLM-R recognizer of each language it serves."""
     registry = RecognizerRegistry(supported_languages=[lang.value for lang in DETECTION_LANGUAGES])
     for language in DETECTION_LANGUAGES:
         code = language.value
@@ -53,8 +56,8 @@ def build_registry(
             recognizers.append(NameInitialsRecognizer(code))
         if language in spacy_languages:
             recognizers.append(SpacyNerRecognizer(code, settings.spacy_models[language]))
-        if language is Language.KK and kazakh_ner is not None:
-            recognizers.append(kazakh_ner)
+        if language in model_ner:
+            recognizers.append(model_ner[language])
         for recognizer in recognizers:
             registry.add_recognizer(recognizer)
     return registry

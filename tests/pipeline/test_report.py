@@ -80,7 +80,12 @@ def test_every_warning_code_has_a_kind() -> None:
 
 
 # Messages whose interpolated parts are words, not numbers a client should show.
-_WORDED = {"kk_ner_unavailable", "csv_encoding_changed", "{prefix}_thumbnail_removed"}
+_WORDED = {
+    "kk_ner_unavailable",
+    "ru_ner_fallback",
+    "csv_encoding_changed",
+    "{prefix}_thumbnail_removed",
+}
 
 
 def test_warnings_with_numbers_give_them_apart() -> None:

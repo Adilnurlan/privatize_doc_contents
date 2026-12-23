@@ -94,8 +94,13 @@ class Analyzer:
         self.detector = language_detector or ScriptLanguageDetector()
         self.warnings: list[ProcessingWarning] = []
 
+        # XLM-R first: a language it cannot serve falls back to spaCy, if spaCy has a model.
+        xlmr_wanted = self.settings.ner_languages & self.settings.xlmr_languages
+        model_ner = self._load_xlmr(kazakh_ner_factory, xlmr_wanted) if xlmr_wanted else {}
         spacy_languages = frozenset(
-            lang for lang in self.settings.ner_languages if lang in self.settings.spacy_models
+            lang
+            for lang in self.settings.ner_languages
+            if lang in self.settings.spacy_models and lang not in model_ner
         )
         self.nlp_engine = LocalSpacyNlpEngine(
             {
@@ -105,46 +110,59 @@ class Analyzer:
         )
         self.nlp_engine.load()
         self.models = self.nlp_engine.versions()
-
-        kazakh_ner = None
-        if Language.KK in self.settings.ner_languages:
-            factory = (
-                default_kazakh_ner_factory
-                if isinstance(kazakh_ner_factory, _UseDefault)
-                else kazakh_ner_factory
-            )
-            kazakh_ner = self._load_kazakh_ner(factory)
+        for recognizer in model_ner.values():
+            versions = getattr(recognizer, "versions", None)
+            if callable(versions):
+                self.models.update(versions())
 
         self.engine = AnalyzerEngine(
             registry=build_registry(
-                self.settings, spacy_languages=spacy_languages, kazakh_ner=kazakh_ner
+                self.settings, spacy_languages=spacy_languages, model_ner=model_ner
             ),
             nlp_engine=self.nlp_engine,
             supported_languages=[lang.value for lang in DETECTION_LANGUAGES],
             default_score_threshold=self.settings.score_threshold,
         )
 
-    def _load_kazakh_ner(self, factory: KazakhNerFactory | None) -> EntityRecognizer | None:
+    def _load_xlmr(
+        self, factory: KazakhNerFactory | _UseDefault | None, wanted: frozenset[Language]
+    ) -> dict[Language, EntityRecognizer]:
+        """The XLM-R recognizer of every wanted language; empty if the model is missing."""
+        if isinstance(factory, _UseDefault):
+            factory = default_kazakh_ner_factory
         try:
             if factory is None:
-                raise ModelNotInstalledError("no Kazakh NER model configured")
-            recognizer = factory()
+                raise ModelNotInstalledError("no XLM-R NER model configured")
+            kazakh = factory()
         except (ModelNotInstalledError, ModelIntegrityError) as error:
             if not self.settings.allow_degraded:
                 raise
-            self.warnings.append(
-                ProcessingWarning(
-                    code="kk_ner_unavailable",
-                    message="Kazakh name recognition is unavailable "
-                    f"({type(error).__name__}); Kazakh text is checked for "
-                    "identifiers and initials-style names only.",
+            if Language.KK in wanted:
+                self.warnings.append(
+                    ProcessingWarning(
+                        code="kk_ner_unavailable",
+                        message="Kazakh name recognition is unavailable "
+                        f"({type(error).__name__}); Kazakh text is checked for "
+                        "identifiers and initials-style names only.",
+                    )
                 )
-            )
-            return None
-        versions = getattr(recognizer, "versions", None)
-        if callable(versions):
-            self.models.update(versions())
-        return recognizer
+            if Language.RU in wanted:
+                self.warnings.append(
+                    ProcessingWarning(
+                        code="ru_ner_fallback",
+                        message="The XLM-R model is unavailable "
+                        f"({type(error).__name__}); Russian names are found by the "
+                        "spaCy model, which misses more of them.",
+                    )
+                )
+            return {}
+        recognizers: dict[Language, EntityRecognizer] = {}
+        for language in wanted:
+            if language is Language.KK:
+                recognizers[language] = kazakh
+            elif callable(other := getattr(kazakh, "for_language", None)):
+                recognizers[language] = other(language.value)
+        return recognizers
 
     def analyze(self, document: DocumentIR) -> AnalysisResult:
         entities: list[DetectedEntity] = []

@@ -1,5 +1,9 @@
-"""Kazakh person names (and organizations, as suggestions) with XLM-RoBERTa large
-fine-tuned on KazNERD, run with ONNX Runtime.
+"""Kazakh and Russian person names (and organizations, as suggestions) with XLM-RoBERTa
+large fine-tuned on KazNERD, run with ONNX Runtime.
+
+Trained on Kazakh, the model also finds Russian names better than the Russian spaCy
+pipelines and Slovnet (``docs/adr/0014-russian-names-xlmr.md``); one loaded model serves
+both languages.
 
 Model: ``yeshpanovrustem/xlm-roberta-large-kaznerd`` (CC BY 4.0), exported to ONNX and
 int8-quantized by ``scripts/export_kazakh_ner.py``. The model directory is verified against
@@ -78,7 +82,43 @@ def decode_iob(predictions: list[WordPrediction]) -> list[tuple[int, int, str, f
     return entities
 
 
+class _Model:
+    """The ONNX session and tokenizer, loaded once and shared by the languages' recognizers."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.session: Any = None
+        self.tokenizer: Any = None
+        self.id2label: dict[int, str] = {}
+        self.bos = self.eos = self.unk = 0
+        self.lock = threading.Lock()
+
+    def ensure_loaded(self) -> None:
+        with self.lock:
+            if self.session is not None:
+                return
+            import onnxruntime as ort
+            from tokenizers import Tokenizer
+
+            verify_model_dir(self.path)
+            config = json.loads((self.path / "labels.json").read_text(encoding="utf-8"))
+            self.id2label = {int(k): v for k, v in config["id2label"].items()}
+            options = ort.SessionOptions()
+            options.log_severity_level = 3
+            self.session = ort.InferenceSession(
+                str(self.path / "model.onnx"),
+                sess_options=options,
+                providers=["CPUExecutionProvider"],
+            )
+            self.tokenizer = Tokenizer.from_file(str(self.path / "tokenizer.json"))
+            self.bos = self.tokenizer.token_to_id("<s>")
+            self.eos = self.tokenizer.token_to_id("</s>")
+            self.unk = self.tokenizer.token_to_id("<unk>")
+
+
 class KazakhNerRecognizer(LocalRecognizer):
+    """XLM-R KazNERD for one language: Kazakh, and Russian through :meth:`for_language`."""
+
     name: str
     # Organizations are only suggestions for review (see the analyzer).
     ENTITIES: ClassVar[tuple[str, ...]] = (PERSON, MODEL_ORGANIZATION)
@@ -88,52 +128,38 @@ class KazakhNerRecognizer(LocalRecognizer):
         supported_language: str = "kk",
         model_path: Path | None = None,
         min_score: float = 0.5,
+        *,
+        _model: _Model | None = None,
     ) -> None:
         self.model_path = model_path or models_dir() / KAZAKH_NER.directory
         self.min_score = min_score
         self._labels = dict(KAZAKH_NER.labels)
-        self._session: Any = None
-        self._tokenizer: Any = None
-        self._id2label: dict[int, str] = {}
-        self._lock = threading.Lock()
+        self._model = _model or _Model(self.model_path)
         super().__init__(
             supported_entities=list(self.ENTITIES),
             supported_language=supported_language,
             name="xlmr:kaznerd",
         )
 
+    def for_language(self, supported_language: str) -> KazakhNerRecognizer:
+        """The same model, loaded once, for text classified as another language."""
+        return KazakhNerRecognizer(
+            supported_language, self.model_path, self.min_score, _model=self._model
+        )
+
     def load(self) -> None:
         # Loading the model takes seconds and ~1 GB of memory: done on first use.
         pass
 
-    def _ensure_loaded(self) -> None:
-        with self._lock:
-            if self._session is not None:
-                return
-            import onnxruntime as ort
-            from tokenizers import Tokenizer
-
-            verify_model_dir(self.model_path)
-            config = json.loads((self.model_path / "labels.json").read_text(encoding="utf-8"))
-            self._id2label = {int(k): v for k, v in config["id2label"].items()}
-            options = ort.SessionOptions()
-            options.log_severity_level = 3
-            self._session = ort.InferenceSession(
-                str(self.model_path / "model.onnx"),
-                sess_options=options,
-                providers=["CPUExecutionProvider"],
-            )
-            self._tokenizer = Tokenizer.from_file(str(self.model_path / "tokenizer.json"))
-            self._bos = self._tokenizer.token_to_id("<s>")
-            self._eos = self._tokenizer.token_to_id("</s>")
-
     def versions(self) -> dict[str, str]:
         manifest = verify_model_dir(self.model_path)
-        return {"kk": f"{KAZAKH_NER.source_repo}@{manifest.get('revision', 'unknown')}"}
+        revision = manifest.get("revision", "unknown")
+        return {self.supported_language: f"{KAZAKH_NER.source_repo}@{revision}"}
 
     def predict_words(self, text: str, words: list[tuple[int, int]]) -> list[WordPrediction]:
-        self._ensure_loaded()
-        encoding = self._tokenizer.encode(
+        model = self._model
+        model.ensure_loaded()
+        encoding = model.tokenizer.encode(
             [text[s:e] for s, e in words], is_pretokenized=True, add_special_tokens=False
         )
         word_tokens: list[list[int]] = [[] for _ in words]
@@ -143,15 +169,15 @@ class KazakhNerRecognizer(LocalRecognizer):
 
         best: list[tuple[int, WordPrediction] | None] = [None] * len(words)
         for first, last in _windows([len(t) for t in word_tokens], MAX_TOKENS - 2):
-            ids = [self._bos]
+            ids = [model.bos]
             first_token: list[int] = []
             for index in range(first, last):
                 first_token.append(len(ids))
-                tokens = word_tokens[index] or [self._tokenizer.token_to_id("<unk>")]
+                tokens = word_tokens[index] or [model.unk]
                 ids.extend(tokens[: MAX_TOKENS - 2])
-            ids.append(self._eos)
+            ids.append(model.eos)
             input_ids = np.array([ids], dtype=np.int64)
-            logits = self._session.run(
+            logits = model.session.run(
                 ["logits"],
                 {"input_ids": input_ids, "attention_mask": np.ones_like(input_ids)},
             )[0][0]
@@ -164,7 +190,7 @@ class KazakhNerRecognizer(LocalRecognizer):
                 if current is None or centrality > current[0]:
                     best[index] = (
                         centrality,
-                        WordPrediction(self._id2label[label_id], float(row[label_id])),
+                        WordPrediction(model.id2label[label_id], float(row[label_id])),
                     )
         return [b[1] if b else WordPrediction("O", 1.0) for b in best]
 

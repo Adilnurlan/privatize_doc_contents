@@ -30,6 +30,9 @@ export function DropZone({ disabled, onFiles }: Props) {
     let active = true;
     getCurrentWebview()
       .onDragDropEvent(({ payload }) => {
+        // A listener whose effect was cleaned up while it was still being registered
+        // (React mounts twice in development) must not handle a drop a second time.
+        if (!active) return;
         if (payload.type === "enter" || payload.type === "over") {
           setOver(!latest.current.disabled);
         } else if (payload.type === "leave") {

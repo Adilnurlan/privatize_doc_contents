@@ -73,6 +73,7 @@ WARNING_KINDS: dict[str, WarningKind] = {
     "dates_without_birth_label": WarningKind.LIMITED,
     "encoding_cp1251": WarningKind.LIMITED,
     "kk_ner_unavailable": WarningKind.LIMITED,
+    "ru_ner_fallback": WarningKind.LIMITED,
     "placeholder_collision": WarningKind.LIMITED,
     # model suggestions nobody approved were kept
     "suggestions_kept": WarningKind.LIMITED,

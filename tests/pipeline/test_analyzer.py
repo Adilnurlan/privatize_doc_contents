@@ -6,6 +6,7 @@ from engine.core.detection.models import DetectionMethod, ReviewStatus
 from engine.core.document_ir.models import Language
 from engine.core.document_ir.text_builder import build_text_document
 from engine.models.registry import ModelNotInstalledError
+from tests.conftest import FakeKazakhNer
 
 pytestmark = pytest.mark.models
 
@@ -91,8 +92,52 @@ def test_missing_kazakh_model_is_an_error_unless_degraded_allowed() -> None:
         Analyzer(EngineSettings(), kazakh_ner_factory=missing)  # type: ignore[arg-type]
     degraded = Analyzer(EngineSettings(allow_degraded=True), kazakh_ner_factory=missing)  # type: ignore[arg-type]
     result = degraded.analyze(build_text_document("Нұрлан Әбдіқадыров келді, ЖСН 850715400004."))
-    assert [w.code for w in result.warnings] == ["kk_ner_unavailable"]
+    assert [w.code for w in result.warnings] == ["kk_ner_unavailable", "ru_ner_fallback"]
     assert ("KZ_IIN", "850715400004") in found(result)
+    # Russian falls back to spaCy.
+    assert degraded.models["ru"].startswith("ru_core_news_md==")
+    assert ("PERSON", "Анна Петрова") in found(
+        degraded.analyze(build_text_document("Договор подписала Анна Петрова."))
+    )
+
+
+class _SharedFakeNer(FakeKazakhNer):
+    """A fake XLM-R that, like the real one, serves Russian with the same model."""
+
+    def for_language(self, language: str) -> FakeKazakhNer:
+        other = _SharedFakeNer()
+        other.supported_language = language
+        other.NAMES = ("Ганнибал Тестовский",)
+        return other
+
+    def versions(self) -> dict[str, str]:
+        return {self.supported_language: "fake"}
+
+
+def test_russian_names_come_from_xlmr_when_it_serves_russian() -> None:
+    analyzer = Analyzer(EngineSettings(), kazakh_ner_factory=_SharedFakeNer)
+    assert analyzer.models["ru"] == "fake"
+    assert analyzer.models["kk"] == "fake"
+    result = analyzer.analyze(build_text_document("Договор подписал Ганнибал Тестовский."))
+    assert ("PERSON", "Ганнибал Тестовский") in found(result)
+    # spaCy's Russian pipeline is not loaded: only the blank tokenizer.
+    assert ("PERSON", "Анна Петрова") not in found(
+        analyzer.analyze(build_text_document("Договор подписала Анна Петрова."))
+    )
+
+
+def test_russian_can_stay_with_spacy() -> None:
+    settings = EngineSettings(xlmr_languages=frozenset({Language.KK}))
+    analyzer = Analyzer(settings, kazakh_ner_factory=_SharedFakeNer)
+    assert analyzer.models["ru"].startswith("ru_core_news_md==")
+    assert ("PERSON", "Анна Петрова") in found(
+        analyzer.analyze(build_text_document("Договор подписала Анна Петрова."))
+    )
+
+
+def test_xlmr_is_not_used_for_languages_it_was_not_measured_on() -> None:
+    with pytest.raises(ValueError, match="Kazakh and Russian only"):
+        EngineSettings(xlmr_languages=frozenset({Language.EN}))
 
 
 def test_missing_spacy_model_is_an_error() -> None:

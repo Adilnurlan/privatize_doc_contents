@@ -6,7 +6,8 @@
 * Names (English, Russian): regression floors, set below the current scores. The corpus is
   small and was written alongside the heuristics, so these numbers are optimistic; they
   guard against regressions, they do not prove the 95 % NER target.
-* Kazakh names need the real XLM-R model; that gate is skipped when it is not installed.
+* Kazakh and Russian names with the real XLM-R model; that gate is skipped when it is not
+  installed. The other gates use a fake Kazakh model, so Russian runs on spaCy there.
 """
 
 from pathlib import Path
@@ -71,17 +72,25 @@ def test_person_regression_floor(result: BenchmarkResult, lang: str) -> None:
     assert counts.coverage >= 0.95, counts
 
 
-@pytest.mark.models
-def test_kazakh_person_with_real_model() -> None:
+@pytest.fixture(scope="module")
+def real_analyzer() -> Analyzer:
     try:
         verify_model_dir(models_dir() / KAZAKH_NER.directory)
     except ModelNotInstalledError:
-        pytest.skip("Kazakh NER model not installed (scripts/export_kazakh_ner.py)")
-    analyzer = Analyzer(EngineSettings())
-    counts = evaluate(analyzer, [s for s in SAMPLES if s.lang in ("kk", "mixed")]).total(
+        pytest.skip("XLM-R NER model not installed (scripts/export_kazakh_ner.py)")
+    return Analyzer(EngineSettings())
+
+
+@pytest.mark.models
+@pytest.mark.parametrize("langs", [("kk", "mixed"), ("ru",)])
+def test_person_with_real_model(real_analyzer: Analyzer, langs: tuple[str, ...]) -> None:
+    """XLM-R finds Kazakh and Russian names (ADR 0003, 0014)."""
+    assert real_analyzer.models["ru"].startswith(KAZAKH_NER.source_repo)
+    counts = evaluate(real_analyzer, [s for s in SAMPLES if s.lang in langs]).total(
         entity_type="PERSON"
     )
-    # Same regression floor as en/ru. Measured 2026-12-22: 100% P/R on kk + mixed.
+    # Same regression floor as en/ru. Measured: 100 % P/R on kk + mixed (2026-12-22) and
+    # on ru (2026-12-23).
     assert counts.precision >= 0.9, counts
     assert counts.recall >= 0.9, counts
     assert counts.coverage >= 0.95, counts
