@@ -16,6 +16,7 @@ from presidio_analyzer import AnalysisExplanation, LocalRecognizer, RecognizerRe
 from engine.core.detection.entity_types import MODEL_ORGANIZATION, PERSON
 from engine.core.detection.models import DetectionMethod
 from engine.recognizers.base import DETECTION_METHOD_KEY
+from engine.recognizers.common.address import COUNTRIES, KNOWN_CITIES
 from engine.recognizers.common.organization import is_legal_form
 
 __all__ = ["SpacyNerRecognizer", "refine_organization_span", "refine_person_span", "trim_span"]
@@ -63,6 +64,13 @@ _ROLE = regex.compile(
     regex.IGNORECASE,
 )
 
+# A city or a country is no person's name ("Проживает: Алматы" was tagged PERSON),
+# except those that are names too (Georgia, Paris, Jack London, Орал).
+_NAME_LIKE_PLACES = frozenset(
+    ("georgia", "india", "china", "france", "paris", "london", "berlin", "орал", "oral")
+)
+_PLACES = frozenset(p.casefold() for p in (*KNOWN_CITIES, *COUNTRIES)) - _NAME_LIKE_PLACES
+
 
 def refine_person_span(text: str, start: int, end: int) -> list[tuple[int, int]]:
     """Clean up a PERSON span from a statistical model. May split it or drop it.
@@ -74,7 +82,8 @@ def refine_person_span(text: str, start: int, end: int) -> list[tuple[int, int]]
     * Anything after "Surname I.O." is removed.
     * "Word X." with one initial is kept only if Word looks like a surname
       ("Раздел Б." is dropped).
-    * A single word that names a party ("Исполнитель", "Заказчика") is dropped.
+    * A single word that names a party ("Исполнитель", "Заказчика") is dropped, and so
+      is a city or a country ("Алматы").
     """
     result: list[tuple[int, int]] = []
     for index, line in enumerate(regex.finditer(r"[^\r\n]+", text[start:end])):
@@ -95,7 +104,7 @@ def refine_person_span(text: str, start: int, end: int) -> list[tuple[int, int]]
         letters = sum(c.isalpha() for c in value)
         if letters < 2 or regex.fullmatch(rf"(?:{_INITIAL}\s?)+", value):
             continue
-        if _ROLE.fullmatch(value):
+        if _ROLE.fullmatch(value) or value.casefold() in _PLACES:
             continue
         result.append((piece_start, piece_end))
     return result

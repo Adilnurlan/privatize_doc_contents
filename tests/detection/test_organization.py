@@ -62,6 +62,12 @@ def recognizer() -> OrganizationRecognizer:
         ("Bluefin Analytics LLC, a company", ["Bluefin Analytics LLC"]),
         ("Kbeta Bank JSC", ["Kbeta Bank JSC"]),
         ("Müller Werke GmbH", ["Müller Werke GmbH"]),
+        # a line of a name, a comma and the form, as job sites write it
+        (
+            "Опыт работы\nЦентр цифровых решений, ТОО\nwww.example.kz",
+            ["Центр цифровых решений, ТОО"],
+        ),
+        ("Северный ветер, АО\r\n", ["Северный ветер, АО"]),
     ],
 )
 def test_organizations(recognizer: OrganizationRecognizer, text: str, expected: list[str]) -> None:
@@ -81,6 +87,9 @@ def test_organizations(recognizer: OrganizationRecognizer, text: str, expected: 
         "ТОО «»",
         "Ltd. Inc. LLC",
         "согласно Закону «Об акционерных обществах»",
+        "Компания, ТОО",
+        "Работал в Альфа, ТОО, затем",  # not a line of its own
+        "Иванов, ТОО и партнёры",
     ],
 )
 def test_not_organizations(recognizer: OrganizationRecognizer, text: str) -> None:
@@ -123,6 +132,7 @@ def test_quoted_only_for_verification() -> None:
         ("АО «Альфа»", "«Альфа» АҚ"),
         ("АО «Альфа»", "Альфа JSC"),
         ("Acme Ltd", "Acme Ltd."),
+        ("Центр цифровых решений, ТОО", "ТОО «Центр цифровых решений»"),
     ],
 )
 def test_one_organization_in_any_language(a: str, b: str) -> None:
@@ -152,6 +162,10 @@ def test_model_spans() -> None:
     for role in ("Исполнитель", "Заказчика", "Сторонами", "Party"):
         assert refine_person_span(role, 0, len(role)) == []
     assert refine_person_span("Ответчик Омарова", 0, 16) == [(0, 16)]
+    # A city or a country is no name; one that is a name too stays.
+    for place in ("Алматы", "Astana", "Казахстан"):
+        assert refine_person_span(place, 0, len(place)) == []
+    assert refine_person_span("Paris", 0, 5) == [(0, 5)]
 
 
 @pytest.mark.parametrize(

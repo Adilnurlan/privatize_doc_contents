@@ -1,8 +1,7 @@
 # New categories: bank details, dates of birth, addresses, organizations
 
-Status: plan approved 2026-12-22. Steps 1 (bank details), 2 (dates of birth), 3
-(addresses) and 4 (organizations) built; step 5: documentation and speed done, the check
-on real documents waits for the owner's permission.
+Status: plan approved 2026-12-22. Steps 1 to 5 built (bank details, dates of birth,
+addresses, organizations, closing checks).
 
 CLAUDE.md section 2 lists categories that Phase 1 and 2 did not detect: bank account
 information, dates of birth, physical addresses and company confidential information.
@@ -653,7 +652,7 @@ written two ways).
 
 | Module | Responsibility |
 |---|---|
-| `engine/recognizers/common/organization.py` | legal forms, the four patterns, the placeholder key, `is_legal_form` |
+| `engine/recognizers/common/organization.py` | legal forms, the five patterns, the placeholder key, `is_legal_form` |
 | `engine/recognizers/ner/spacy_ner.py`, `kazakh/xlmr_ner.py` | model ORG labels as `MODEL_ORGANIZATION`; party roles dropped from PERSON |
 | `engine/core/detection/analyzer.py` | `MODEL_ORGANIZATION` asked per language, turned into `ORGANIZATION` suggestions |
 | `engine/core/detection/conflicts.py` | a suggestion that overlaps a firm detection is dropped |
@@ -662,7 +661,7 @@ written two ways).
 | `engine/core/detection/table_hints.py` | organization columns ("Контрагент", "Работодатель", "Ұйым", "Company", …) |
 | `engine/core/verification/residual.py` | quoted organizations in the output scan; names matched case-sensitively |
 
-* **Rules.** An organization is a legal form with a name, in four shapes:
+* **Rules.** An organization is a legal form with a name, in five shapes:
   1. a form, then a quoted name: `ТОО «Каспий Технолоджи»`, `ООО "Северный Ветер"`,
      `АО «НК «Жолдас Газ»»` (one level of nested quotes), `ГКП на ПХВ «Алматы Су»`, `ИП
      «Айгерим Флора»`, and the full forms in any case and inflection (`Товарищество с
@@ -679,6 +678,8 @@ written two ways).
      `Globex Corporation`, `Acme, LLC`, `Müller Werke GmbH`; a party of a contract, an
      article or a preposition does not start the name (`The Contractor Acme Ltd`,
      `between Acme Ltd and Beta Inc.`), and the dot of a sentence is no part of `Ltd.`.
+  5. a line that is a name, a comma and a strong form, as job sites and registries
+     write it: `Центр цифровых решений, ТОО` (added in step 5).
   A quoted name is `pattern_validated` (0.85); an unquoted one `pattern` (0.75). A
   quoted placeholder or redaction mark (`ТОО «[PERSON_001]»`) is no name.
 * **ИП with an unquoted name** is a person's name (`ИП Иванов И.И.`) and is left to
@@ -782,6 +783,21 @@ models.
   * the phone recognizer checks its found numbers and the line breaks by bisection.
   One block with 4,000 phone numbers, deterministic recognizers: 21.4 s -> 2.3 s (1,000:
   1.7 s -> 0.5 s). Tests hold 5,000 values in one block under two seconds for each part.
-* **Real documents.** Not run yet: only with the owner's permission, values stay out of
-  the repository, outputs go to a temporary folder, and only counts and kinds of errors
-  are written down.
+* **Real documents.** One real document, with the owner's permission (2026-12-23): a
+  two-page CV exported from a job site as PDF, with the full models. Outputs went to a
+  temporary folder; no value of it is in the repository. Only counts and kinds:
+  * found and replaced: the name (both occurrences), the date of birth, the phone, the
+    e-mail; verification passed; one image was reported as not inspected;
+  * missed, now fixed: the employer written as a line "<name>, ТОО" (a new pattern: a
+    line of a name, a comma and a strong legal form; the name may have lower-case
+    words), and the city after "Проживает:" taken for a person (cities and countries
+    are now dropped from a model's person spans, except those that are names too:
+    Georgia, Paris, London, Орал, …);
+  * left: a field of study taken for a person (replaced, nothing leaks; the text is
+    wrong), employers without a legal form, the employer's web site, a university's
+    name (public);
+  * 60 model suggestions of organizations, of 24 distinct values: 22 technologies or
+    products (Docker, PostgreSQL, App Store, …), one university, one employer that the
+    rule now finds. They were kept, as ADR 0012 decides; the count confirms that
+    replacing model organizations by default would remove mostly technologies.
+  A sample written like it (`ru-cv-org-01`, invented) is in the corpus.

@@ -290,3 +290,18 @@
     - {type: ORGANIZATION, text: "ИП «Айгерим Флора»"}
     - {type: ORGANIZATION, text: "АО «Банк Примерный»"}
     - {type: PERSON, text: "Ахметова Нурлана Серикбаевича"}
+
+- id: ru-cv-org-01
+  lang: ru
+  kind: cv
+  text: |
+    Резюме: Сагындыкова Мадина
+    Проживает: Алматы
+    Опыт работы
+    Северный ветер цифровых решений, ТОО
+    Frontend-разработчик. Стек: React, Docker, PostgreSQL.
+    В Северный ветер цифровых решений отвечала за веб-приложения.
+  entities:
+    - {type: PERSON, text: "Сагындыкова Мадина"}
+    - {type: ORGANIZATION, text: "Северный ветер цифровых решений, ТОО"}
+    - {type: ORGANIZATION, text: "Северный ветер цифровых решений"}
