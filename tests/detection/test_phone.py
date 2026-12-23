@@ -91,3 +91,12 @@ def test_regions_are_configurable() -> None:
 def test_earlier_region_wins_overlaps(recognizer: PhoneRecognizer) -> None:
     # "(727) 250-00-00" alone is a valid US number; it must not be reported twice.
     assert found(recognizer, "8 (727) 250-00-00") == ["8 (727) 250-00-00"]
+
+
+def test_many_numbers_take_linear_time() -> None:
+    import time
+
+    text = " ".join(f"+7 701 {1000000 + i}" for i in range(5000))
+    began = time.perf_counter()
+    assert len(PhoneRecognizer("ru").analyze(text, None)) == 5000
+    assert time.perf_counter() - began < 3.0

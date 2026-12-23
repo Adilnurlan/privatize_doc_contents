@@ -7,7 +7,9 @@ All processing runs on the local machine. No document content, detection result
 or mapping is sent over the network: the CLI blocks network access for its whole
 process before doing anything else.
 
-Status: Phase 2 (documents: TXT, CSV, DOCX, XLSX, PDF). See `CLAUDE.md` for requirements.
+Status: Phase 2 (documents: TXT, CSV, DOCX, XLSX, PDF) and the new categories (bank
+details, dates of birth, addresses, organizations). Next: Phase 3, starting with the core
+of the local API (ADR 0011). See `CLAUDE.md` for requirements.
 
 ## What it detects
 

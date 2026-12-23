@@ -1,7 +1,8 @@
 # New categories: bank details, dates of birth, addresses, organizations
 
 Status: plan approved 2026-12-22. Steps 1 (bank details), 2 (dates of birth), 3
-(addresses) and 4 (organizations) built; step 5 to do.
+(addresses) and 4 (organizations) built; step 5: documentation and speed done, the check
+on real documents waits for the owner's permission.
 
 CLAUDE.md section 2 lists categories that Phase 1 and 2 did not detect: bank account
 information, dates of birth, physical addresses and company confidential information.
@@ -33,7 +34,8 @@ is at most a suggestion for review.
 4. **Organizations** (built): a legal form (ТОО, АО, ИП, ЖШС, АҚ, LLP, LLC, Ltd, JSC, …) with a
    name; model-only organizations as suggestions; propagation by the name without the
    legal form.
-5. ADRs, README, a final check on real documents (with the owner's permission).
+5. ADRs, README, a final check on real documents (with the owner's permission): see
+   Step 5.
 
 ## Step 1: bank details (as built)
 
@@ -763,3 +765,23 @@ models.
   is an occurrence of both.
 * A rule's name spreads into every capitalised occurrence: `Альфа` as a word elsewhere
   is replaced too.
+
+## Step 5: closing checks
+
+* **Documentation.** ADR 0012 has an amendment per step; the README lists every type
+  with its rule and says which are on by default; the corpus README says what is gold
+  for each new type.
+* **Speed.** Two costs that grew with the square of the values in one block were
+  removed (2026-12-23):
+  * conflict resolution compared every pair of a block's detections, and merging
+    restarted after every merge; it now sweeps the detections by start and compares only
+    those that overlap;
+  * the search for repetitions looked a value up by its first word, and 3,000 phone
+    numbers "+7 701 …" all start with "7"; it now uses the value's rarest word (any word
+    of a value is a whole word of the text where the value occurs at word boundaries);
+  * the phone recognizer checks its found numbers and the line breaks by bisection.
+  One block with 4,000 phone numbers, deterministic recognizers: 21.4 s -> 2.3 s (1,000:
+  1.7 s -> 0.5 s). Tests hold 5,000 values in one block under two seconds for each part.
+* **Real documents.** Not run yet: only with the owner's permission, values stay out of
+  the repository, outputs go to a temporary folder, and only counts and kinds of errors
+  are written down.

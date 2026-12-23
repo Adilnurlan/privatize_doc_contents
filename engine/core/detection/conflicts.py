@@ -29,7 +29,7 @@ none.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator, Sequence
 
 import regex
 
@@ -101,31 +101,53 @@ def resolve_conflicts(
 
         # Drop inner entities covered by an outer one of equal or higher priority.
         dropped: set[int] = set()
-        for i, a in enumerate(merged):
-            for j, b in enumerate(merged):
-                if i == j or not _contains(a, b):
+        for i, j in _overlapping_pairs(merged):
+            for outer, inner in ((i, j), (j, i)):
+                a, b = merged[outer], merged[inner]
+                if not _contains(a, b):
                     continue
                 if _contains(b, a):  # exactly the same span
                     stronger = _METHOD_RANK[a.detection_method] > _METHOD_RANK[b.detection_method]
                 else:
                     stronger = priority(a) >= priority(b)
                 if stronger:
-                    dropped.add(j)
+                    dropped.add(inner)
         survivors = [e for index, e in enumerate(merged) if index not in dropped]
 
         # Whatever still overlaps is for the reviewer to decide.
-        for i, a in enumerate(survivors):
-            if any(_overlaps(a, b) for j, b in enumerate(survivors) if i != j):
+        flagged = {index for pair in _overlapping_pairs(survivors) for index in pair}
+        for index, a in enumerate(survivors):
+            if index in flagged:
                 a = a.model_copy(update={"conflict": True})
             resolved.append(a)
     return resolved
 
 
+def _overlapping_pairs(entities: Sequence[DetectedEntity]) -> Iterator[tuple[int, int]]:
+    """Every pair of indices of overlapping entities of one block, each pair once.
+
+    A sweep by start: an entity is compared only with those still open where it starts,
+    so a block of many separate values takes linear time, not quadratic.
+    """
+    order = sorted(range(len(entities)), key=lambda k: (entities[k].start, entities[k].end))
+    open_: list[int] = []
+    for index in order:
+        start = entities[index].start
+        open_ = [k for k in open_ if entities[k].end > start]
+        for k in open_:
+            yield k, index
+        open_.append(index)
+
+
 def _without_overlapped_suggestions(entities: list[DetectedEntity]) -> list[DetectedEntity]:
-    firm = [e for e in entities if not e.suggestion]
-    return [
-        e for e in entities if not e.suggestion or not any(_overlaps(e, other) for other in firm)
-    ]
+    dropped: set[int] = set()
+    for i, j in _overlapping_pairs(entities):
+        a, b = entities[i], entities[j]
+        if a.suggestion and not b.suggestion:
+            dropped.add(i)
+        elif b.suggestion and not a.suggestion:
+            dropped.add(j)
+    return [e for index, e in enumerate(entities) if index not in dropped]
 
 
 _SEPARATOR = regex.compile(r"[\s,;:–—-]*")
@@ -135,15 +157,19 @@ def _names_off_addresses(
     entities: list[DetectedEntity], document: DocumentIR
 ) -> list[DetectedEntity]:
     """Addresses without the person's name they start with, when the rest is one."""
-    people = [e for e in entities if e.entity_type == PERSON]
-    if not people:
+    if not any(e.entity_type == PERSON for e in entities):
         return entities
+    # The people overlapping each address, in the order of ``entities``.
+    people: dict[int, list[int]] = {}
+    for i, j in _overlapping_pairs(entities):
+        for a, p in ((i, j), (j, i)):
+            if entities[a].entity_type == ADDRESS and entities[p].entity_type == PERSON:
+                people.setdefault(a, []).append(p)
     trimmed: list[DetectedEntity] = []
-    for entity in entities:
-        if entity.entity_type == ADDRESS:
-            for person in people:
-                if person.start <= entity.start < person.end < entity.end:
-                    entity = _after_name(entity, person.end, document)
+    for index, entity in enumerate(entities):
+        for person in (entities[k] for k in sorted(people.get(index, ()))):
+            if person.start <= entity.start < person.end < entity.end:
+                entity = _after_name(entity, person.end, document)
         trimmed.append(entity)
     return trimmed
 
@@ -165,20 +191,20 @@ def _after_name(address: DetectedEntity, name_end: int, document: DocumentIR) ->
 
 
 def _merge_same_type(entities: list[DetectedEntity], document: DocumentIR) -> list[DetectedEntity]:
-    merged = sorted(entities, key=lambda e: (e.start, -e.end))
-    changed = True
-    while changed:
-        changed = False
-        for i in range(len(merged)):
-            for j in range(i + 1, len(merged)):
-                a, b = merged[i], merged[j]
-                if a.entity_type == b.entity_type and (
-                    _overlaps(a, b) or _adjacent_names(a, b, document)
-                ):
-                    merged[i] = _merge(a, b, document)
-                    del merged[j]
-                    changed = True
-                    break
-            if changed:
-                break
-    return merged
+    """Per type, in order of start: each entity joins the run before it when it overlaps
+    it or, for names, follows it after a space or two; one sweep, as runs only grow to the
+    right."""
+    by_type: dict[str, list[DetectedEntity]] = {}
+    for entity in sorted(entities, key=lambda e: (e.start, -e.end)):
+        by_type.setdefault(entity.entity_type, []).append(entity)
+    merged: list[DetectedEntity] = []
+    for group in by_type.values():
+        current = group[0]
+        for entity in group[1:]:
+            if _overlaps(current, entity) or _adjacent_names(current, entity, document):
+                current = _merge(current, entity, document)
+            else:
+                merged.append(current)
+                current = entity
+        merged.append(current)
+    return sorted(merged, key=lambda e: (e.start, -e.end))

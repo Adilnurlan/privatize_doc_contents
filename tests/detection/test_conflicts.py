@@ -179,3 +179,44 @@ def test_a_name_before_a_street_is_given_back_to_the_person() -> None:
     ]
     trimmed = next(e for e in resolved if e.original_text == "Сәтбаев көшесі 22-үйде")
     assert text[trimmed.start : trimmed.end] == trimmed.original_text
+
+
+def test_many_values_in_one_block_take_linear_time() -> None:
+    import time
+
+    text = " ".join(f"+7 701 {1000000 + i}" for i in range(5000))
+    doc = build_text_document(text)
+    entities = []
+    start = 0
+    for i in range(5000):
+        value = f"+7 701 {1000000 + i}"
+        start = text.index(value, start)
+        entities.append(
+            DetectedEntity(
+                entity_type="PHONE_NUMBER" if i % 2 else "PERSON",
+                original_text=value,
+                block_id="b1",
+                start=start,
+                end=start + len(value),
+                score=0.8,
+                language=Language.RU,
+                location=doc.location("b1", start),
+                detection_method=DetectionMethod.PATTERN,
+                recognizer="test",
+            )
+        )
+        start += len(value)
+    began = time.perf_counter()
+    resolved = resolve_conflicts(entities, doc)
+    assert time.perf_counter() - began < 2.0
+    assert len(resolved) == 5000
+    assert not any(e.conflict for e in resolved)
+
+
+def test_a_chain_of_overlaps_merges_into_one() -> None:
+    a = entity("Иванов Иван", "PERSON", DetectionMethod.NER)
+    b = entity("Иван Иванович", "PERSON", DetectionMethod.NER)
+    c = entity("Иванович, ivan", "PERSON", DetectionMethod.NER)
+    assert spans(resolve_conflicts([c, a, b], DOC)) == [
+        ("PERSON", "Иванов Иван Иванович, ivan", False)
+    ]

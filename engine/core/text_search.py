@@ -2,8 +2,9 @@
 
 Compiling one regular expression per value and scanning the whole text with each is
 quadratic: a 5,000-row table has 15,000 values. :class:`WordIndex` indexes the text's
-words once; a value can only occur where its first word occurs as a whole word, so only
-those positions are checked.
+words once; a value can only occur where each of its words occurs as a whole word, so
+only the positions of its rarest word are checked (the first word alone is not enough:
+3,000 phone numbers "+7 701 …" all start with "7").
 
 Semantics are exactly those of ``(?<![^\\W_])VALUE(?![^\\W_])``, case-sensitive or not:
 the first word of the value must be a complete word of the text (the value's own
@@ -40,29 +41,31 @@ class WordIndex:
 
     def find(self, value: str, ignore_case: bool = False) -> Iterator[tuple[int, int]]:
         """Spans where ``value`` occurs at word boundaries."""
-        first = _WORD.search(value)
-        if first is None or (ignore_case and len(value.lower()) != len(value)):
+        words = list(_WORD.finditer(value))
+        if not words or (ignore_case and len(value.lower()) != len(value)):
             yield from _regex_find(self.text, value, ignore_case)
             return
-        lead = first.start()
-        if ignore_case:
-            starts = self._folded.get(first.group().lower(), ())
-            wanted = value.lower()
-        else:
-            starts = self._exact.get(first.group(), ())
-            wanted = value
+        table = self._folded if ignore_case else self._exact
+        wanted = value.lower() if ignore_case else value
+
+        def positions(word: regex.Match[str]) -> list[int]:
+            return table.get(word.group().lower() if ignore_case else word.group(), [])
+
+        # A word of the value is a whole word of the text wherever the value occurs at
+        # word boundaries: its neighbours are the value's own non-word characters or the
+        # boundaries. So every occurrence is at a position of the rarest one.
+        anchor = min(words, key=lambda w: len(positions(w)))
         text, size = self.text, len(value)
-        for word_start in starts:
-            start = word_start - lead
+        for word_start in positions(anchor):
+            start = word_start - anchor.start()
             end = start + size
             if start < 0 or end > len(text):
                 continue
             candidate = text[start:end]
             if (candidate.lower() if ignore_case else candidate) != wanted:
                 continue
-            # Before: a looked-up word start is a boundary already; a value that begins
-            # with non-word characters ("+7 ...") needs a non-word character before it.
-            if lead and start > 0 and _WORD_CHAR.match(text, start - 1):
+            # No word character on either side, whatever the value begins or ends with.
+            if start > 0 and _WORD_CHAR.match(text, start - 1):
                 continue
             if end < len(text) and _WORD_CHAR.match(text, end):
                 continue

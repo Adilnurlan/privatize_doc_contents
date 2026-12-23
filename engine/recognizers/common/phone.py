@@ -14,6 +14,7 @@ region, as the end of one line and the start of the next are too often different
 
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right, insort
 from collections.abc import Iterable, Sequence
 from typing import ClassVar
 
@@ -71,7 +72,7 @@ class PhoneRecognizer(DeterministicRecognizer):
         # Regions are tried in order and earlier regions win: a later region must not
         # re-read part of a number already found ("(727) 250-00-00" inside the Almaty
         # number "8 (727) 250-00-00" is also a valid US number).
-        taken: list[tuple[int, int]] = []
+        taken: list[tuple[int, int]] = []  # sorted, without overlaps
         breaks = [m.start() for m in _WRAP.finditer(text)]
         texts = [text]
         if breaks:
@@ -86,7 +87,7 @@ class PhoneRecognizer(DeterministicRecognizer):
                 )
                 for match in matcher:
                     if source is not text and not (
-                        any(match.start < b < match.end for b in breaks)
+                        _breaks_inside(breaks, match.start, match.end)
                         and (
                             match.raw_string.startswith("+")
                             or (
@@ -96,7 +97,20 @@ class PhoneRecognizer(DeterministicRecognizer):
                         )
                     ):
                         continue
-                    if any(match.start < end and start < match.end for start, end in taken):
+                    if _overlaps_taken(taken, match.start, match.end):
                         continue
-                    taken.append((match.start, match.end))
+                    insort(taken, (match.start, match.end))
                     yield Candidate(match.start, match.end, self.SCORE, True, "phone: valid number")
+
+
+def _breaks_inside(breaks: list[int], start: int, end: int) -> bool:
+    """Whether a line break of the sorted ``breaks`` lies strictly inside the span."""
+    index = bisect_right(breaks, start)
+    return index < len(breaks) and breaks[index] < end
+
+
+def _overlaps_taken(taken: list[tuple[int, int]], start: int, end: int) -> bool:
+    """Whether the span overlaps one of ``taken``: sorted spans that do not overlap, so
+    only the last one starting before ``end`` can."""
+    index = bisect_left(taken, (end, -1)) - 1
+    return index >= 0 and taken[index][1] > start

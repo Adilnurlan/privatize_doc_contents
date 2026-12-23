@@ -38,3 +38,13 @@ def test_block_index_never_matches_across_blocks() -> None:
     index = BlockIndex(["Иван", "Петров", "Иван Петров"])
     assert list(index.find("Иван Петров")) == [(2, 0, 11)]
     assert list(index.find("Петров")) == [(1, 0, 6), (2, 5, 11)]
+
+
+def test_values_with_a_common_first_word_take_linear_time() -> None:
+    import time
+
+    values = [f"+7 701 {1000000 + i}" for i in range(5000)]
+    index = WordIndex(" ".join(values))
+    began = time.perf_counter()
+    assert sum(len(list(index.find(v))) for v in values) == 5000
+    assert time.perf_counter() - began < 2.0
