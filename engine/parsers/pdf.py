@@ -14,9 +14,14 @@ What becomes a block (all of them are analyzed and can be anonymized):
 * document information: title, subject, keywords, creator and producer (which often
   carry the original file name); the author is an author block.
 
-Not inspected, and blocking (decision 5 and 6): scanned pages (images without a text
-layer, OCR is Phase 4), text whose font has no character mapping (it extracts as
-U+FFFD), embedded files, JavaScript, multimedia. Images are reported as not inspected.
+Scanned pages (images without a text layer) are read with OCR when an engine is
+installed (ADR 0018): the page is rendered, its words become blocks whose characters
+carry boxes on the page, so the exporter removes the image pixels under a value like
+it removes text. Pages OCR is unsure about need the user's review (blocking warning).
+
+Not inspected, and blocking (decision 5 and 6): scanned pages when no OCR engine is
+installed, text whose font has no character mapping (it extracts as U+FFFD), embedded
+files, JavaScript, multimedia. Other images are reported as not inspected.
 """
 
 from __future__ import annotations
@@ -34,6 +39,7 @@ from engine.core.document_ir.models import (
     DocumentIR,
     TextBlock,
 )
+from engine.ocr.base import OcrEngine, OcrError, OcrWord
 from engine.parsers.base import DocumentError, ParseResult, SourceFile
 
 __all__ = ["PdfModel", "PdfParser", "TextChar", "open_pdf", "read_pdf"]
@@ -49,6 +55,21 @@ UNREADABLE_SHARE = 0.1
 REPEATED_LETTER_SHARE = 0.3
 MIN_LETTERS = 20
 REPLACEMENT_CHAR = "\ufffd"
+
+# OCR (ADR 0018). Pages are rendered at this resolution: below about 250 dpi small print
+# loses letters, above 300 recognition gets slower without getting better.
+OCR_DPI = 300
+# Larger pages are rendered at a lower resolution, to bound memory (A2 at 300 dpi).
+OCR_MAX_PIXELS = 35_000_000
+# A word below this confidence is unsure; a page with more than OCR_UNSURE_SHARE of its
+# letters and digits in unsure words is shown for review (thresholds: ADR 0018).
+OCR_WORD_CONFIDENCE = 0.6
+OCR_UNSURE_SHARE = 0.1
+# When the output is checked, a page whose images cover this share of it is read with
+# OCR even if it has text: a processed scan carries the drawn placeholders.
+SCAN_COVERAGE = 0.5
+# A rendered page with fewer dark pixels than this share is blank.
+BLANK_DARK_SHARE = 0.0005
 
 INFO_TEXT_FIELDS = ("title", "subject", "keywords", "creator", "producer")
 ALT_TEXT_KEYS = ("Alt", "ActualText", "E")
@@ -69,6 +90,9 @@ class TextChar:
     # Writing direction as a page rotation (0, 90, 180, 270); None if not axis-aligned.
     rotate: int | None
     invisible: bool = False  # drawn in render mode 3 (OCR layers)
+    # Read by OCR from the page image: the box is where the pixels are, and there is no
+    # text to remove, only pixels.
+    ocr: bool = False
 
 
 Setter = Callable[[str], None]
@@ -138,13 +162,22 @@ def open_pdf(data: bytes) -> Any:
     return document
 
 
-def read_pdf(data: bytes) -> PdfModel:
+OcrSource = Callable[[], OcrEngine | None]
+
+
+def read_pdf(data: bytes, ocr: OcrSource | None = None, *, output: bool = False) -> PdfModel:
+    """Read a PDF; scanned pages are read with the engine ``ocr`` gives, if any (it is
+    asked only when there is a scanned page).
+
+    ``output``: the file is an exported one being checked, so pages that look like scans
+    are read with OCR even when they have some text (the placeholders drawn on them).
+    """
     document = open_pdf(data)
     model = PdfModel(document)
     _show_all_layers(model)
     counts = _Counts()
     for index in range(document.page_count):
-        _read_page(model, index, counts)
+        _read_page(model, index, counts, ocr, output)
     _read_outline(model)
     _read_alt_texts(model)
     _read_info(model)
@@ -157,7 +190,11 @@ def read_pdf(data: bytes) -> PdfModel:
 @dataclass
 class _Counts:
     images: int = 0
-    scanned: list[int] = field(default_factory=list)
+    scanned: list[int] = field(default_factory=list)  # not read: no OCR engine
+    ocr_pages: list[int] = field(default_factory=list)
+    ocr_unsure: list[int] = field(default_factory=list)
+    ocr_failed: list[int] = field(default_factory=list)
+    ocr_engine: str = ""
     unreadable: list[int] = field(default_factory=list)
     embedded: int = 0
     javascript: bool = False
@@ -187,7 +224,9 @@ def _show_all_layers(model: PdfModel) -> None:
 # --- pages ---------------------------------------------------------------------------
 
 
-def _read_page(model: PdfModel, index: int, counts: _Counts) -> None:
+def _read_page(
+    model: PdfModel, index: int, counts: _Counts, ocr: OcrSource | None, output: bool
+) -> None:
     import pymupdf
 
     page = model.document[index]
@@ -240,15 +279,141 @@ def _read_page(model: PdfModel, index: int, counts: _Counts) -> None:
             )
         )
     images = len(page.get_images(full=True))
-    counts.images += images
-    if total < SCANNED_MAX_CHARS and images:
-        counts.scanned.append(number)
+    scanned = total < SCANNED_MAX_CHARS and images > 0
+    if output and not scanned and images:
+        scanned = _image_coverage(page) >= SCAN_COVERAGE
+    engine = ocr() if scanned and ocr is not None else None
+    if engine is not None:
+        _read_ocr(model, page, index, engine, counts)
+    else:
+        counts.images += images
+        if scanned:
+            counts.scanned.append(number)
     if _unreadable(total, unreadable, letters):
         counts.unreadable.append(number)
     counts.invisible |= bool(invisible)
     _read_annotations(model, page, number, counts)
     _read_widgets(model, page, number, counts)
     _read_links(model, page, number)
+
+
+def _image_coverage(page: Any) -> float:
+    """Share of the page covered by images (overlaps counted twice, capped at 1)."""
+    import pymupdf
+
+    area = abs(page.rect)
+    if not area:
+        return 0.0
+    covered = 0.0
+    for info in page.get_image_info():
+        covered += abs(pymupdf.Rect(info["bbox"]) & page.rect)
+    return min(covered / area, 1.0)
+
+
+def _read_ocr(model: PdfModel, page: Any, index: int, ocr: OcrEngine, counts: _Counts) -> None:
+    """Render the page as shown, read it with OCR, add its text blocks.
+
+    Annotations are not rendered: they are read and rewritten through their own values.
+    Word boxes are mapped from image pixels to unrotated page space, where redaction
+    areas are given. A word's box is shared evenly among its characters.
+    """
+    import pymupdf
+
+    number = index + 1
+    zoom = min(OCR_DPI / 72, (OCR_MAX_PIXELS / max(abs(page.rect), 1.0)) ** 0.5)
+    pixmap = page.get_pixmap(
+        matrix=pymupdf.Matrix(zoom, zoom), colorspace=pymupdf.csGRAY, annots=False
+    )
+    counts.ocr_engine = ocr.name
+    try:
+        result = ocr.recognize(pixmap.tobytes("png"))
+    except OcrError:
+        counts.ocr_failed.append(number)
+        return
+    counts.ocr_pages.append(number)
+    if not result.words:
+        if not _blank(pixmap.samples):
+            counts.ocr_unsure.append(number)
+        return
+    if result.low_confidence_share(OCR_WORD_CONFIDENCE) > OCR_UNSURE_SHARE:
+        counts.ocr_unsure.append(number)
+    scale_x = page.rect.width / result.width
+    scale_y = page.rect.height / result.height
+    to_page = pymupdf.Matrix(scale_x, scale_y) * page.derotation_matrix
+    rotate = page.rotation if page.rotation in (0, 90, 180, 270) else None
+    blocks: dict[int, list[OcrWord]] = {}
+    for word in result.words:
+        blocks.setdefault(word.block, []).append(word)
+    for block_number, words in blocks.items():
+        text, chars = _ocr_block(words, to_page, scale_y, rotate)
+        model.add(
+            _Block(
+                f"p{number}#ocr{block_number}",
+                BlockKind.PARAGRAPH,
+                text,
+                BlockOrigin(page=number),
+                page=index,
+                chars=chars,
+            )
+        )
+
+
+def _ocr_block(
+    words: list[OcrWord], to_page: Any, scale: float, rotate: int | None
+) -> tuple[str, list[TextChar | None]]:
+    text: list[str] = []
+    chars: list[TextChar | None] = []
+    previous: OcrWord | None = None
+    for word in words:
+        x0, y0, x1, y1 = word.box
+        if previous is not None:
+            if word.line != previous.line:
+                text.append("\n")
+                chars.append(None)
+            else:
+                gap = (previous.box[2], y0, max(x0, previous.box[2]), y1)
+                text.append(" ")
+                chars.append(_ocr_char(" ", gap, to_page, scale, word.line, rotate))
+        width = (x1 - x0) / max(len(word.text), 1)
+        for position, char in enumerate(word.text):
+            left = x0 + position * width
+            text.append(char)
+            chars.append(
+                _ocr_char(char, (left, y0, left + width, y1), to_page, scale, word.line, rotate)
+            )
+        previous = word
+    return "".join(text), chars
+
+
+def _ocr_char(
+    char: str,
+    box: tuple[float, float, float, float],
+    to_page: Any,
+    scale: float,
+    line: int,
+    rotate: int | None,
+) -> TextChar:
+    import pymupdf
+
+    x0, y0, x1, y1 = box
+    height = y1 - y0
+    rect = pymupdf.Rect(x0, y0, x1, y1) * to_page
+    origin = pymupdf.Point(x0, y1 - 0.2 * height) * to_page
+    return TextChar(
+        char,
+        (rect.x0, rect.y0, rect.x1, rect.y1),
+        line,
+        (origin.x, origin.y),
+        height * scale,
+        rotate,
+        ocr=True,
+    )
+
+
+def _blank(samples: bytes) -> bool:
+    """Whether a greyscale rendering has (almost) no dark pixels."""
+    dark = len(samples) - len(samples.translate(None, bytes(range(128))))
+    return dark <= BLANK_DARK_SHARE * len(samples)
 
 
 # Line direction (cos, sin) -> rotation for inserted text, as PyMuPDF counts it.
@@ -517,9 +682,42 @@ def _warnings(model: PdfModel, counts: _Counts) -> None:
                 code="pdf_scanned_pages",
                 pages=tuple(counts.scanned),
                 message=f"Page(s) {_pages(counts.scanned)} are scanned images without a text "
-                "layer. Their text cannot be detected or removed (OCR is not available "
-                "yet). Export is refused unless unsupported content is explicitly allowed; "
-                "those pages are then kept unchanged.",
+                "layer. Their text cannot be detected or removed: no OCR engine is "
+                "installed. Export is refused unless unsupported content is explicitly "
+                "allowed; those pages are then kept unchanged.",
+                blocking=True,
+            )
+        )
+    if counts.ocr_pages:
+        add(
+            ProcessingWarning(
+                code="pdf_ocr_pages",
+                pages=tuple(counts.ocr_pages),
+                message=f"Page(s) {_pages(counts.ocr_pages)} are scanned images; their text "
+                f"was read with OCR ({counts.ocr_engine}). Values found in it are removed "
+                "from the image itself. OCR can misread or miss text: check these pages.",
+            )
+        )
+    if counts.ocr_unsure:
+        add(
+            ProcessingWarning(
+                code="pdf_ocr_low_confidence",
+                pages=tuple(counts.ocr_unsure),
+                message=f"OCR is unsure of the text on page(s) {_pages(counts.ocr_unsure)} "
+                "(poor scan, handwriting or an unsupported script), so personal data on "
+                "them may be missed. Check those pages yourself: export is refused until "
+                "you confirm that you have.",
+                blocking=True,
+            )
+        )
+    if counts.ocr_failed:
+        add(
+            ProcessingWarning(
+                code="pdf_ocr_failed",
+                pages=tuple(counts.ocr_failed),
+                message=f"OCR failed on page(s) {_pages(counts.ocr_failed)}: their text "
+                "cannot be detected or removed. Export is refused unless unsupported content "
+                "is explicitly allowed; those pages are then kept unchanged.",
                 blocking=True,
             )
         )
@@ -560,8 +758,8 @@ def _warnings(model: PdfModel, counts: _Counts) -> None:
             ProcessingWarning(
                 code="images_not_inspected",
                 count=counts.images,
-                message=f"{counts.images} image(s) were not inspected: text in images is "
-                "not detected (OCR is not available yet). Check them yourself.",
+                message=f"{counts.images} image(s) were not inspected: text in images on "
+                "pages that also have text is not read yet. Check them yourself.",
             )
         )
     if counts.invisible:
@@ -615,8 +813,14 @@ def to_document(source: SourceFile, model: PdfModel) -> DocumentIR:
 
 
 class PdfParser:
+    """``ocr`` gives the OCR engine for scanned pages, or None when none is installed;
+    it is asked only when a document has a scanned page."""
+
+    def __init__(self, ocr: OcrSource | None = None) -> None:
+        self._ocr = ocr
+
     def parse(self, source: SourceFile) -> ParseResult:
-        model = read_pdf(source.data)
+        model = read_pdf(source.data, self._ocr)
         try:
             return ParseResult(to_document(source, model), list(model.warnings))
         finally:
@@ -626,7 +830,7 @@ class PdfParser:
         """Everything readable from the output: blocks, plain page text, XMP, file names."""
         if source.data.count(b"%%EOF") > 1:
             raise DocumentError("the output keeps incremental updates")
-        model = read_pdf(source.data)
+        model = read_pdf(source.data, self._ocr, output=True)
         document = model.document
         try:
             surfaces = [b.text for b in model.blocks]

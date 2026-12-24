@@ -12,6 +12,7 @@ from presidio_analyzer import LocalRecognizer, RecognizerResult
 from engine.config import EngineSettings
 from engine.core.detection.analyzer import Analyzer
 from engine.core.detection.models import DetectionMethod
+from engine.ocr import OCR_DISABLED_ENV
 from engine.recognizers.base import DETECTION_METHOD_KEY
 
 
@@ -48,6 +49,14 @@ class FakeKazakhNer(LocalRecognizer):
                     )
                 )
         return results
+
+
+@pytest.fixture(autouse=True)
+def _no_ocr_unless_asked(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tests behave the same whether or not Tesseract is installed on this machine: the
+    real OCR engine is used only by tests marked ``ocr``."""
+    if request.node.get_closest_marker("ocr") is None:
+        monkeypatch.setenv(OCR_DISABLED_ENV, "1")
 
 
 @pytest.fixture(scope="session")

@@ -82,7 +82,9 @@ export default defineConfig({
         `--allow-dir "${OUTPUT}" --allow-origin ${WEB_ORIGIN}`,
       // Ready when it answers: 401 without the token.
       url: `http://127.0.0.1:${ENGINE_PORT}/api/v1/health`,
-      env: { PRIVACY_ENGINE_HOME: HOME, PRIVACY_ENGINE_MODELS_DIR: models },
+      // OCR off: the tests behave the same whether or not Tesseract is installed here
+      // (the engine's own tests cover OCR).
+      env: { PRIVACY_ENGINE_HOME: HOME, PRIVACY_ENGINE_MODELS_DIR: models, PRIVACY_ENGINE_NO_OCR: "1" },
       reuseExistingServer: false,
       timeout: 120_000,
       stdout: "ignore",

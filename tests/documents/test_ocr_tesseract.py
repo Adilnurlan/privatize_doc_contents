@@ -1,0 +1,194 @@
+"""The OCR engine: Tesseract's output, the cache, and a real scan end to end."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pymupdf
+import pytest
+
+from engine.core.anonymization.models import AnonymizationMode
+from engine.core.detection.analyzer import Analyzer
+from engine.core.pipeline.documents import export_document, load_document
+from engine.models.registry import ModelIntegrityError, ModelNotInstalledError
+from engine.ocr import CachingOcr, default_ocr, ocr_status
+from engine.ocr.base import OcrError, OcrPage, OcrWord
+from engine.ocr.tesseract import SANDBOX_PROFILE, TesseractOcr, find_tesseract, parse_tsv
+from engine.parsers.base import SourceFile
+
+HEADER = (
+    "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext"
+)
+
+
+def tsv(*rows: str) -> str:
+    return "\n".join((HEADER, "1\t1\t0\t0\t0\t0\t0\t0\t2480\t3509\t-1\t", *rows)) + "\n"
+
+
+def test_tsv_words_with_blocks_and_lines() -> None:
+    page = parse_tsv(
+        tsv(
+            "2\t1\t1\t0\t0\t0\t10\t10\t500\t100\t-1\t",
+            "5\t1\t1\t1\t1\t1\t10\t10\t80\t20\t96.5\tИИН",
+            "5\t1\t1\t1\t1\t2\t100\t10\t200\t20\t91\t900101300123",
+            "5\t1\t1\t1\t2\t1\t10\t40\t80\t20\t42\tТел.",
+            "5\t1\t2\t1\t1\t1\t10\t90\t80\t20\t88\tНұр-Сұлтан",
+            "5\t1\t2\t1\t1\t2\t10\t90\t80\t20\t-1\t ",
+        )
+    )
+    assert (page.width, page.height) == (2480, 3509)
+    assert [w.text for w in page.words] == ["ИИН", "900101300123", "Тел.", "Нұр-Сұлтан"]
+    assert [(w.block, w.line) for w in page.words] == [(1, 1), (1, 1), (1, 2), (2, 3)]
+    assert page.words[1].box == (100, 10, 300, 30)
+    assert page.words[0].confidence == pytest.approx(0.965)
+
+
+def test_tsv_without_a_page_is_an_error() -> None:
+    with pytest.raises(OcrError):
+        parse_tsv(HEADER + "\n")
+
+
+def test_low_confidence_share_counts_letters_and_digits() -> None:
+    words = (
+        OcrWord("900101300123", (0, 0, 1, 1), 0.9, 1, 1),
+        OcrWord("??", (0, 0, 1, 1), 0.1, 1, 1),  # no letters: not counted
+        OcrWord("Ab", (0, 0, 1, 1), 0.2, 1, 1),
+    )
+    assert OcrPage(10, 10, words).low_confidence_share(0.6) == pytest.approx(2 / 14)
+    assert OcrPage(10, 10, ()).low_confidence_share(0.6) == 0
+
+
+class CountingOcr:
+    name = "counting"
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def recognize(self, image: bytes) -> OcrPage:
+        self.calls += 1
+        return OcrPage(len(image), 1, ())
+
+
+def test_cache_returns_the_same_reading_for_the_same_image() -> None:
+    inner = CountingOcr()
+    ocr = CachingOcr(inner, size=2)
+    first = ocr.recognize(b"a")
+    assert ocr.recognize(b"a") is first
+    ocr.recognize(b"bb")
+    ocr.recognize(b"ccc")  # pushes "a" out
+    ocr.recognize(b"a")
+    assert inner.calls == 4
+    assert ocr.name == "counting"
+
+
+def test_ocr_can_be_switched_off() -> None:
+    # The suite runs with OCR off unless a test is marked ``ocr`` (tests/conftest.py).
+    assert default_ocr() is None
+    available, message = ocr_status()
+    assert not available
+    assert "disabled" in message
+
+
+def test_models_are_required(tmp_path: Path) -> None:
+    with pytest.raises(ModelNotInstalledError):
+        TesseractOcr(tmp_path, binary=Path("/bin/echo"))
+    (tmp_path / "eng.traineddata").write_bytes(b"x")
+    manifest = {"files": {"eng.traineddata": "0" * 64}}
+    (tmp_path / "manifest.json").write_text(json.dumps(manifest))
+    with pytest.raises(ModelIntegrityError):
+        TesseractOcr(tmp_path, binary=Path("/bin/echo"), languages=("eng",))
+
+
+def test_a_failing_program_is_an_ocr_error(tmp_path: Path) -> None:
+    import hashlib
+
+    (tmp_path / "eng.traineddata").write_bytes(b"x")
+    digest = hashlib.sha256(b"x").hexdigest()
+    (tmp_path / "manifest.json").write_text(json.dumps({"files": {"eng.traineddata": digest}}))
+    engine = TesseractOcr(tmp_path, binary=Path("/usr/bin/false"), languages=("eng",))
+    with pytest.raises(OcrError, match="exit code"):
+        engine.recognize(b"not an image")
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS sandbox")
+def test_sandbox_denies_network_and_writes(tmp_path: Path) -> None:
+    sandbox = ["/usr/bin/sandbox-exec", "-p", SANDBOX_PROFILE]
+    target = tmp_path / "written.txt"
+    wrote = subprocess.run(  # noqa: S603
+        [*sandbox, "/bin/sh", "-c", f"echo x > '{target}'"], capture_output=True, check=False
+    )
+    assert wrote.returncode != 0
+    assert not target.exists()
+    connected = subprocess.run(  # noqa: S603
+        [*sandbox, "/usr/bin/nc", "-z", "-w", "2", "127.0.0.1", "9"],
+        capture_output=True,
+        check=False,
+    )
+    assert connected.returncode != 0
+
+
+# --- the real engine -----------------------------------------------------------------
+
+NAME = "Сәрсенбаева Жанна"
+IIN = "920524472232"
+EMAIL = "sarsenbaeva@example.kz"
+TEXT = (
+    "Өтініш беруші туралы мәліметтер:",
+    f"Тегі, аты: {NAME}",
+    f"ЖСН: {IIN}",
+    f"Электрондық пошта: {EMAIL}",
+    "Срок договора: 30 дней",
+)
+
+
+def scanned_pdf() -> bytes:
+    original = pymupdf.open()
+    page = original.new_page()
+    page.insert_font(fontname="F0", fontfile="/System/Library/Fonts/Supplemental/Arial.ttf")
+    for number, line in enumerate(TEXT):
+        page.insert_text((72, 100 + 24 * number), line, fontname="F0", fontsize=12)
+    image = page.get_pixmap(dpi=200, colorspace=pymupdf.csGRAY).tobytes("jpeg", jpg_quality=80)
+    scan = pymupdf.open()
+    scan.new_page().insert_image(scan[0].rect, stream=image)
+    return scan.tobytes()
+
+
+@pytest.fixture
+def real_ocr() -> None:
+    available, message = ocr_status()
+    if not available:
+        pytest.skip(message)
+
+
+@pytest.mark.ocr
+@pytest.mark.models
+@pytest.mark.usefixtures("real_ocr")
+def test_scan_is_read_anonymized_and_checked(analyzer: Analyzer) -> None:
+    loaded = load_document(SourceFile("scan.pdf", scanned_pdf()))
+    text = "\n".join(b.text for b in loaded.document.blocks)
+    for value in (NAME, IIN, EMAIL):
+        assert value in text, value
+    assert any(w.code == "pdf_ocr_pages" for w in loaded.warnings)
+    assert not any(w.blocking for w in loaded.warnings)
+    analysis = analyzer.analyze(loaded.document)
+    found = {e.original_text for e in analysis.entities}
+    assert {IIN, EMAIL} <= found
+    outcome = export_document(loaded, analysis, AnonymizationMode.PLACEHOLDER)
+    # Verification read the output again with OCR and found none of the values.
+    assert outcome.report.verification.passed
+    again = load_document(SourceFile("out.pdf", outcome.data))
+    output_text = "\n".join(b.text for b in again.document.blocks)
+    for value in (IIN, EMAIL):
+        assert value not in output_text
+
+
+@pytest.mark.ocr
+@pytest.mark.usefixtures("real_ocr")
+def test_engine_finds_tesseract() -> None:
+    assert find_tesseract() is not None
+    engine = default_ocr()
+    assert engine is not None
+    assert "kaz" in engine.name

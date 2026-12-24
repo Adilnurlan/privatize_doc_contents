@@ -276,6 +276,15 @@ def doctor() -> None:
     except ModelIntegrityError as error:
         ok = False
         typer.echo(f"Kazakh NER: CORRUPTED: {error}")
+    from engine.ocr import ocr_status
+
+    available, message = ocr_status()
+    # OCR is optional: without it scanned pages are reported and block export.
+    typer.echo(
+        f"OCR: {message}"
+        if available
+        else f"OCR: not available ({message}); scanned pages block export"
+    )
     typer.echo(f"model store: {models_dir()}")
     if not ok:
         raise typer.Exit(EXIT_MODEL_MISSING)

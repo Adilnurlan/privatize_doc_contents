@@ -81,16 +81,16 @@ test("a decision after an export makes its report stale", async ({ app }) => {
 
 test("content that cannot be inspected needs an explicit allowance", async ({ app }) => {
   await exportScreen(app, "scan.pdf");
-  await expect(app.page.getByText("Содержимое, которое нельзя проверить")).toBeVisible();
+  await expect(app.page.getByText("Содержимое, которое не проверено полностью")).toBeVisible();
   await expect(app.page.getByText(/Сканы без текстового слоя на странице \d/)).toBeVisible();
   const target = output("scan.anonymized.pdf");
   await app.saveTo(target);
   const run = app.page.getByRole("button", { name: "Экспортировать" });
   await expect(run).toBeDisabled();
-  await app.page.getByLabel("Экспортировать, оставив это содержимое как есть").check();
+  await app.page.getByLabel("Экспортировать, несмотря на это").check();
   await run.click();
 
-  await expect(app.page.getByTestId("export-done")).toContainText("оставлено в файле как есть");
+  await expect(app.page.getByTestId("export-done")).toContainText("осталось в файле");
   await expect(app.page.getByTestId("report-not_inspected")).toContainText("Сканы без текстового слоя");
   await expect(app.page.getByTestId("report-changed")).toContainText("метаданные XMP");
   expect(existsSync(target)).toBe(true);

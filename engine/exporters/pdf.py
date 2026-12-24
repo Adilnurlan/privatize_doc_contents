@@ -18,6 +18,11 @@ a little from the character boxes, one area per word (spaces stay). Afterwards e
 character that should have stayed is looked for again at its position: a lost or moved
 character is reported with its page.
 
+Text read by OCR from a scanned page (ADR 0018) has no characters to delete: the area
+of each line of a value, grown by a margin because OCR boxes are tight and approximate,
+is removed from the image pixels by the same applied redaction, and the placeholder or
+bar is drawn there. The check for moved characters skips such text.
+
 Values outside the page text (annotations, form fields, links, bookmarks, alternate
 text, document information) are rewritten. Identity: the author is emptied,
 annotation authors become "Author", XMP metadata and page thumbnails are removed. The
@@ -38,6 +43,7 @@ from engine.exporters.base import ExportResult
 from engine.exporters.ooxml import apply_to_value
 from engine.parsers.base import DocumentError, SourceFile
 from engine.parsers.pdf import (
+    OcrSource,
     PdfModel,
     TextChar,
     _Block,
@@ -55,14 +61,22 @@ _INSET_X = 0.15
 _INSET_Y = 0.25
 _FILL = 0.95  # share of the removed text's width a placeholder may take
 _TOLERANCE = 1.0  # points a kept character may move before it counts as moved
+# Margin around OCR text removed from the image, as a share of the line height.
+_OCR_MARGIN = 0.2
 
 
 class PdfExporter:
+    """``ocr`` must give the engine the parser used: scanned pages are read again and
+    must read the same (the engine caches its results by image)."""
+
+    def __init__(self, ocr: OcrSource | None = None) -> None:
+        self._ocr = ocr
+
     def export(
         self, source: SourceFile, document: DocumentIR, plan: ReplacementPlan
     ) -> ExportResult:
 
-        model = read_pdf(source.data)
+        model = read_pdf(source.data, self._ocr)
         try:
             blocks = model.block_map()
             for ir_block in document.blocks:
@@ -140,7 +154,8 @@ def _plan_redaction(
     import pymupdf
 
     lines: dict[int, list[TextChar]] = defaultdict(list)
-    for char in block.chars[replacement.start : replacement.end]:
+    start, end = _ocr_word_span(block, replacement.start, replacement.end)
+    for char in block.chars[start:end]:
         if char is not None:
             lines[char.line].append(char)
     drawing = None
@@ -149,6 +164,17 @@ def _plan_redaction(
         full = pymupdf.Rect()
         for char in chars:
             full |= pymupdf.Rect(char.box)
+        if chars[0].ocr:
+            # Pixels, not characters: the whole line of the value goes, with a margin.
+            area = _grow(full, chars[0].rotate)
+            areas.append(area)
+            bars.append(area)
+            if drawing is None:
+                vertical = chars[0].rotate in (90, 270)
+                drawing = _Drawing(
+                    replacement.text, chars[0], full.height if vertical else full.width
+                )
+            continue
         if not chars[0].invisible:
             bars.append(_inset(full, chars[0].rotate, along=0.0))
         # One area per word: the spaces between stay, as removing a space also removes
@@ -164,6 +190,28 @@ def _plan_redaction(
     if drawing is not None and blackout:
         drawing = _Drawing("", drawing.first, drawing.length, tuple(bars))
     return drawing
+
+
+def _ocr_word_span(block: _Block, start: int, end: int) -> tuple[int, int]:
+    """For OCR text, the span grown over punctuation stuck to it in the same word.
+
+    An OCR word's box is shared evenly among its characters, so the edge between "123"
+    and "," in "900101300123," is a guess: taking the comma too keeps the cut off the
+    last digit. Letters and digits are never added.
+    """
+    chars = block.chars
+    if not any(c is not None and c.ocr for c in chars[start:end]):
+        return start, end
+
+    def punctuation(position: int) -> bool:
+        char = chars[position]
+        return char is not None and not char.char.isspace() and not char.char.isalnum()
+
+    while start > 0 and punctuation(start - 1):
+        start -= 1
+    while end < len(chars) and punctuation(end):
+        end += 1
+    return start, end
 
 
 def _mark(page: Any, areas: list[Any]) -> None:
@@ -256,6 +304,13 @@ def _inset(box: Any, rotate: int | None, along: float = _INSET_X) -> Any:
     )
 
 
+def _grow(box: Any, rotate: int | None) -> Any:
+    """An OCR box plus a margin on every side, in proportion to the line height."""
+    height = box.width if rotate in (90, 270) else box.height
+    margin = height * _OCR_MARGIN
+    return type(box)(box.x0 - margin, box.y0 - margin, box.x1 + margin, box.y1 + margin)
+
+
 Position = tuple[str, float, float]  # character, x, baseline y
 
 
@@ -286,7 +341,7 @@ def _kept_characters(
             continue
         removed = [(r.start, r.end) for r in by_block.get(block.id, ())]
         for position, char in enumerate(block.chars):
-            if char is None or char.char.isspace():
+            if char is None or char.char.isspace() or char.ocr:
                 continue
             if any(s <= position < e for s, e in removed):
                 continue

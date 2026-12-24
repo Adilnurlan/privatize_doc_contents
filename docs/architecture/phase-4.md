@@ -1,6 +1,6 @@
 # Phase 4: multilingual support
 
-Status: plan approved by the project owner on 2026-12-23; steps 1 to 5 done.
+Status: plan approved by the project owner on 2026-12-23; steps 1 to 6 done.
 
 The order is measurement first, improvements after: every change is backed by numbers
 per language and per entity type. The existing text corpus (216 annotations, 100 %) was
@@ -269,3 +269,29 @@ approved: a type of its own for each identifier, all on by default; the Russian 
 Held-out, before and after: the new identifiers 0 % → 100 % (P and R), IINs 85.4 % →
 100 % recall (groups), phone precision 97.4 % → 100 % (passports were read as phones),
 all types F1 94.6 % → 98.0 %. Dev is the same: 100 % on every identifier.
+
+## Step 6: OCR of scanned PDF pages
+
+Decision and figures: [ADR 0018](../adr/0018-ocr-tesseract.md). Both candidates were
+installed with the owner's approval and measured on generated scans; Tesseract with the
+`kaz`, `rus` and `eng` models was chosen (RapidOCR loses the Kazakh letters on scans).
+
+| Module | Change |
+| --- | --- |
+| `engine/ocr/base.py` | new: words with boxes and confidence, the engine interface |
+| `engine/ocr/tesseract.py` | new: Tesseract through stdin/stdout, TSV, macOS sandbox without network or writes |
+| `engine/ocr/__init__.py` | new: the installed engine (or none), results cached by image hash |
+| `engine/parsers/pdf.py` | scanned pages read with OCR into blocks; review when unsure; output pages read again |
+| `engine/exporters/pdf.py` | OCR text removed from the image pixels, with a margin |
+| `engine/formats.py`, `engine/cli/main.py` | the engine wired in; `doctor` shows OCR |
+| `engine/core/pipeline/report.py`, `apps/desktop/src/{warnings,strings}.ts` | the OCR warnings |
+| `scripts/install_ocr_models.py`, `scripts/benchmark_ocr.py` | models from a pinned commit; the benchmark |
+
+Tests run with OCR off unless marked `ocr` (`tests/conftest.py`): an OCR stand-in that
+reads a word only while its pixels look as in the source checks the parser and exporter
+(`tests/documents/test_pdf_ocr.py`), the real engine reads, anonymizes and re-checks a
+Kazakh scan (`tests/documents/test_ocr_tesseract.py`).
+
+Held-out: values found after OCR 85.4 % (clean) and 81.5 % (poor scans) against 88.8 % on
+the true text; Kazakh letters 99.1 % and 95.7 %; 0.9 to 1.4 s per page.
+

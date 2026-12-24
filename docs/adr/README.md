@@ -23,3 +23,4 @@ not by editing it. Phase write-ups (`docs/architecture/`) describe what was buil
 | [0015](0015-name-forms-by-rules.md) | Forms of names by rules, not pymorphy3; one placeholder per person | Accepted |
 | [0016](0016-kazakh-latin.md) | Kazakh in the Latin alphabet: read through a Cyrillic transliteration | Accepted |
 | [0017](0017-country-identifiers.md) | Identity documents of Kazakhstan, Russian identifiers: separate types, checksums, labels | Accepted |
+| [0018](0018-ocr-tesseract.md) | OCR of scanned PDF pages: Tesseract 5, values removed from the image pixels | Accepted |

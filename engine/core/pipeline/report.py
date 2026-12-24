@@ -63,6 +63,7 @@ WARNING_KINDS: dict[str, WarningKind] = {
     "embedded_content": WarningKind.NOT_INSPECTED,
     "images_not_inspected": WarningKind.NOT_INSPECTED,
     "pdf_javascript": WarningKind.NOT_INSPECTED,
+    "pdf_ocr_failed": WarningKind.NOT_INSPECTED,
     "pdf_scanned_pages": WarningKind.NOT_INSPECTED,
     "pdf_unreadable_text": WarningKind.NOT_INSPECTED,
     "xlsx_external_links": WarningKind.NOT_INSPECTED,
@@ -73,6 +74,9 @@ WARNING_KINDS: dict[str, WarningKind] = {
     "dates_without_birth_label": WarningKind.LIMITED,
     "encoding_cp1251": WarningKind.LIMITED,
     "kk_ner_unavailable": WarningKind.LIMITED,
+    # read with OCR: detection is as good as the reading
+    "pdf_ocr_pages": WarningKind.LIMITED,
+    "pdf_ocr_low_confidence": WarningKind.LIMITED,
     "ru_ner_fallback": WarningKind.LIMITED,
     "placeholder_collision": WarningKind.LIMITED,
     # model suggestions nobody approved were kept

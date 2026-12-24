@@ -55,6 +55,9 @@ uv sync                                   # dependencies and spaCy pipelines
 uv sync --group export
 uv run --no-sync python scripts/export_kazakh_ner.py
 uv sync                                   # drop the export-only packages again
+# OCR of scanned pages (optional; without it scans refuse the export):
+brew install tesseract
+uv run --no-sync python scripts/install_ocr_models.py   # kaz/rus/eng models, ~38 MB
 uv run privacy-engine doctor              # everything present and verified?
 ```
 
@@ -79,9 +82,12 @@ privacy-engine process contract.txt                 # analyze + anonymize, no re
 * Documents with content that cannot be inspected (embedded objects, macros, an Excel
   shared-workbook change history) are refused on export unless `--allow-unsupported` is
   given; that content is kept as is.
-* PDF: text is really removed (redaction), not covered. Scanned pages and text that
-  cannot be read refuse the export (OCR is Phase 4). Check the pages named in a
-  `pdf_layout_changed` warning.
+* PDF: text is really removed (redaction), not covered. Scanned pages are read with OCR
+  (Tesseract, English, Russian and Kazakh) when it is installed: values found in them are
+  removed from the image pixels and the output is read again. Check pages read by OCR;
+  pages OCR is unsure of refuse the export until you confirm (`--allow-unsupported`).
+  Without OCR, scanned pages and text that cannot be read refuse the export. Check the
+  pages named in a `pdf_layout_changed` warning.
 * XLSX: a value found in a sheet name, defined name or table name refuses the export
   (formulas refer to those names): rename it in Excel, or reject that detection. So
   does a date in a pivot table's cache (it must stay a date: leave the column out of the
