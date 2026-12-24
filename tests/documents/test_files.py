@@ -4,11 +4,13 @@ from pathlib import Path
 
 import pytest
 
-from engine.core.detection.models import AnalysisResult
+from engine.core.detection.models import AnalysisResult, ProcessingWarning
 from engine.core.document_ir.models import DocumentFormat
 from engine.core.pipeline.files import read_analysis, read_source, write_output, write_private
 from engine.parsers.base import DocumentError, SourceFile, UnsupportedEncodingError
 from engine.parsers.text import TextParser
+from engine.storage.keys import KeyStoreUnavailable, MemoryKeyStore
+from engine.storage.sealed import SealedError
 
 parse = TextParser().parse
 
@@ -73,15 +75,56 @@ def test_analysis_file_is_private_and_not_overwritten(tmp_path: Path) -> None:
     assert not list(tmp_path.glob(".privacy-engine-*"))  # no temp files left
 
 
-def test_analysis_schema_v1_is_refused(tmp_path: Path) -> None:
+def test_unencrypted_analysis_file_is_refused(tmp_path: Path) -> None:
     path = tmp_path / "old.analysis.json"
     path.write_text(
         '{"schema_version": 1, "document_id": "00000000-0000-0000-0000-000000000001",'
         ' "content_sha256": "' + "0" * 64 + '", "engine_version": "0.1.0"}',
         encoding="utf-8",
     )
-    with pytest.raises(ValueError, match="schema_version"):
+    with pytest.raises(SealedError, match="encrypted"):
         read_analysis(path)
+
+
+def _analysis_with_a_value() -> AnalysisResult:
+    # Any text of the analysis stands for the original values it holds.
+    return AnalysisResult(
+        document_id="00000000-0000-0000-0000-000000000001",  # type: ignore[arg-type]
+        source_sha256="0" * 64,
+        engine_version="test",
+        warnings=[ProcessingWarning(code="x", message="zarina.test@example.kz")],
+    )
+
+
+def test_analysis_file_holds_no_values_in_the_clear(tmp_path: Path) -> None:
+    path = tmp_path / "x.analysis.json"
+    keys = MemoryKeyStore()
+    analysis = _analysis_with_a_value()
+    write_private(path, analysis, keys=keys)
+    assert b"zarina.test" not in path.read_bytes()
+    assert read_analysis(path, keys=keys) == analysis
+
+
+def test_analysis_file_does_not_open_with_another_key_or_without_one(tmp_path: Path) -> None:
+    path = tmp_path / "x.analysis.json"
+    write_private(path, _analysis_with_a_value(), keys=MemoryKeyStore())
+    other = MemoryKeyStore()
+    other.save(b"\x01" * 32)
+    with pytest.raises(SealedError):
+        read_analysis(path, keys=other)
+    with pytest.raises(SealedError, match="gone"):
+        read_analysis(path, keys=MemoryKeyStore())
+
+
+def test_analysis_file_is_not_written_without_a_key_store(tmp_path: Path) -> None:
+    class Broken(MemoryKeyStore):
+        def load(self) -> bytes | None:
+            raise KeyStoreUnavailable("no keychain")
+
+    path = tmp_path / "x.analysis.json"
+    with pytest.raises(KeyStoreUnavailable):
+        write_private(path, _analysis_with_a_value(), keys=Broken())
+    assert not path.exists()
 
 
 def test_output_is_written_atomically(tmp_path: Path) -> None:

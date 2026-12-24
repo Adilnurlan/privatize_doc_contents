@@ -91,7 +91,8 @@ the code; tests of the fixes cover them.
 
 5. **Analysis files hold the originals unencrypted** (medium). `analyze --output` writes
    detections with their values, mode 0600, for review in the CLI. Such a file is a
-   mapping in all but name. Step 2 stores it encrypted or drops it.
+   mapping in all but name. Step 2 stores it encrypted or drops it. *Fixed in step 2:*
+   the file is sealed with the storage key ([ADR 0022](0022-reversible-mappings.md)).
 6. **Native code is outside the network guard**: the guard covers Python's `socket`
    module. The Rust tokenizer, ONNX Runtime, MuPDF and other programs are covered only
    for Tesseract, by its macOS sandbox. Step 4 checks the whole process with the

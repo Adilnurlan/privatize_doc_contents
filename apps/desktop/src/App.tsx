@@ -14,6 +14,7 @@ import { Dashboard } from "./components/Dashboard";
 import type { Upload } from "./components/DocumentCard";
 import { EngineStatus } from "./components/EngineStatus";
 import { ExportScreen } from "./components/export/ExportScreen";
+import { RestoreScreen } from "./components/restore/RestoreScreen";
 import { ReviewScreen } from "./components/review/ReviewScreen";
 import { SettingsScreen } from "./components/settings/SettingsScreen";
 import { fileName } from "./paths";
@@ -24,6 +25,7 @@ const SCREENS = [
   { key: "dashboard", label: t.nav.dashboard },
   { key: "review", label: t.nav.review },
   { key: "export", label: t.nav.export },
+  { key: "restore", label: t.nav.restore },
   { key: "settings", label: t.nav.settings },
 ] as const;
 
@@ -130,6 +132,8 @@ export default function App() {
               onReview={open("review")}
               settings={settings}
             />
+          ) : screen === "restore" ? (
+            <RestoreScreen />
           ) : screen === "settings" ? (
             <SettingsScreen
               settings={settings}

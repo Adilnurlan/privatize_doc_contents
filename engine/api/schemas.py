@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from enum import StrEnum
 from typing import Annotated
 from uuid import UUID
@@ -11,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from engine.core.anonymization.models import AnonymizationMode, PendingPolicy
 from engine.core.detection.models import DetectedEntity, ProcessingWarning, ReviewStatus
 from engine.core.document_ir.models import BlockKind, BlockOrigin, DocumentFormat
+from engine.storage.mappings import DEFAULT_DAYS, MAX_DAYS
 
 __all__ = [
     "AnalyzeRequest",
@@ -18,6 +20,7 @@ __all__ = [
     "Decision",
     "DecisionsRequest",
     "DecisionsResult",
+    "DeletedView",
     "DocumentView",
     "EntitiesView",
     "ErrorView",
@@ -25,8 +28,12 @@ __all__ = [
     "JobAccepted",
     "JobView",
     "ManualEntityRequest",
+    "MappingView",
+    "MappingsView",
     "ProcessRequest",
     "RedactRequest",
+    "RestoreRequest",
+    "RestoreView",
 ]
 
 Path = Annotated[str, Field(min_length=1, max_length=4096, description="An absolute path")]
@@ -52,6 +59,9 @@ class _Export(_Request):
     mode: AnonymizationMode = AnonymizationMode.PLACEHOLDER
     allow_unsupported: bool = False
     overwrite: bool = False
+    # Keep what the placeholders stand for in the encrypted store (placeholder mode).
+    save_mapping: bool = False
+    mapping_days: int = Field(default=DEFAULT_DAYS, ge=1, le=MAX_DAYS)
 
 
 class RedactRequest(_Export):
@@ -113,6 +123,7 @@ class JobView(BaseModel):
     error: ErrorView | None = None
     verified: bool | None = None
     written: bool | None = None
+    mapping_id: UUID | None = None
 
 
 class DocumentView(BaseModel):
@@ -154,3 +165,37 @@ class HealthView(BaseModel):
     formats: list[DocumentFormat]
     entity_types: list[str]
     default_entity_types: list[str]
+    # Where the storage key is kept: "keychain", or "file" (tests only).
+    key_store: str
+
+
+class MappingView(BaseModel):
+    """A saved mapping. ``name`` (the document's file name) is empty when the mapping
+    cannot be read: its key is gone."""
+
+    id: UUID
+    name: str
+    created: datetime
+    expires: datetime
+    readable: bool
+    placeholders: int
+
+
+class MappingsView(BaseModel):
+    mappings: list[MappingView]
+
+
+class RestoreRequest(_Request):
+    # An AI service's answer that carries the placeholders.
+    text: str = Field(min_length=1, max_length=400_000)
+
+
+class RestoreView(BaseModel):
+    text: str
+    restored: int
+    unknown: list[str]
+    several_forms: int
+
+
+class DeletedView(BaseModel):
+    deleted: int

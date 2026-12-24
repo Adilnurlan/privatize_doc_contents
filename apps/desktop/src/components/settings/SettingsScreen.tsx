@@ -1,15 +1,21 @@
 import Button from "@mui/joy/Button";
 import Card from "@mui/joy/Card";
 import Checkbox from "@mui/joy/Checkbox";
+import FormControl from "@mui/joy/FormControl";
+import FormHelperText from "@mui/joy/FormHelperText";
+import FormLabel from "@mui/joy/FormLabel";
+import Input from "@mui/joy/Input";
 import Radio from "@mui/joy/Radio";
 import RadioGroup from "@mui/joy/RadioGroup";
 import Stack from "@mui/joy/Stack";
 import Typography from "@mui/joy/Typography";
 import { useState } from "react";
 
+import { errorBody } from "../../api/client";
+import { deleteAllMappings, useRefreshMappings } from "../../api/mappings";
 import type { Health } from "../../api/types";
-import type { Mode, PendingPolicy, Settings } from "../../settings";
-import { entityName, t } from "../../strings";
+import { mappingDays, type Mode, type PendingPolicy, type Settings } from "../../settings";
+import { entityName, errorText, t } from "../../strings";
 
 interface Props {
   settings: Settings;
@@ -90,6 +96,8 @@ export function SettingsScreen({ settings, onChange, health, types }: Props) {
         </RadioGroup>
       </Card>
 
+      <Mappings settings={settings} onChange={onChange} health={health} />
+
       <Card variant="soft">
         <Typography level="title-md">{t.settings.languages}</Typography>
         <Typography level="body-sm">{t.settings.languagesText}</Typography>
@@ -99,5 +107,101 @@ export function SettingsScreen({ settings, onChange, health, types }: Props) {
         <Typography level="body-sm">{t.settings.customText}</Typography>
       </Card>
     </Stack>
+  );
+}
+
+interface MappingsProps {
+  settings: Settings;
+  onChange: (change: Partial<Settings>) => void;
+  health: Health | null;
+}
+
+function Mappings({ settings, onChange, health }: MappingsProps) {
+  const refresh = useRefreshMappings();
+  const [text, setText] = useState(String(settings.mappingDays));
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const valid = /^\d{1,3}$/.test(text) && mappingDays(Number(text)) !== null;
+
+  const deleteAll = () => {
+    setBusy(true);
+    deleteAllMappings()
+      .then(
+        (n) => setResult({ ok: true, text: t.settings.deleted(n) }),
+        (error: unknown) => {
+          const { code, message } = errorBody(error);
+          setResult({ ok: false, text: errorText(code, message) });
+        },
+      )
+      .finally(() => {
+        setBusy(false);
+        setConfirming(false);
+        void refresh();
+      });
+  };
+
+  return (
+    <Card variant="outlined" data-testid="settings-mappings">
+      <Typography level="title-md">{t.settings.mappings}</Typography>
+      <Typography level="body-sm">{t.settings.mappingsText}</Typography>
+      {health !== null && (
+        <Typography level="body-xs">{t.settings.keyStore(health.key_store)}</Typography>
+      )}
+      <FormControl error={!valid} sx={{ maxWidth: 320 }}>
+        <FormLabel>{t.settings.mappingDays}</FormLabel>
+        <Input
+          type="number"
+          value={text}
+          slotProps={{ input: { min: 1, max: 365, step: 1 } }}
+          onChange={(event) => {
+            const value = event.target.value;
+            setText(value);
+            const n = /^\d{1,3}$/.test(value) ? mappingDays(Number(value)) : null;
+            if (n !== null) onChange({ mappingDays: n });
+          }}
+        />
+        <FormHelperText>
+          {valid ? t.settings.mappingDaysHint : t.settings.mappingDaysInvalid}
+        </FormHelperText>
+      </FormControl>
+      <Stack direction="row" spacing={1}>
+        {confirming ? (
+          <Stack spacing={1}>
+            <Typography level="body-sm" color="danger">{t.settings.deleteAllConfirm}</Typography>
+            <Stack direction="row" spacing={1}>
+              <Button size="sm" color="danger" loading={busy} onClick={deleteAll}>
+                {t.settings.deleteAllYes}
+              </Button>
+              <Button size="sm" variant="plain" disabled={busy} onClick={() => setConfirming(false)}>
+                {t.settings.cancel}
+              </Button>
+            </Stack>
+          </Stack>
+        ) : (
+          <Button
+            size="sm"
+            variant="outlined"
+            color="danger"
+            disabled={health === null}
+            onClick={() => {
+              setResult(null);
+              setConfirming(true);
+            }}
+          >
+            {t.settings.deleteAll}
+          </Button>
+        )}
+      </Stack>
+      {result !== null && (
+        <Typography
+          level="body-sm"
+          color={result.ok ? "success" : "danger"}
+          data-testid="settings-mappings-result"
+        >
+          {result.text}
+        </Typography>
+      )}
+    </Card>
   );
 }

@@ -12,6 +12,10 @@
     POST   /api/v1/documents/{id}/manual        add a value the detection missed
     GET    /api/v1/documents/{id}/report        counts and warnings, no values
     DELETE /api/v1/documents/{id}
+    GET    /api/v1/mappings                     saved mappings (encrypted store)
+    POST   /api/v1/mappings/{id}/restore        the originals put back into a text
+    DELETE /api/v1/mappings/{id}
+    DELETE /api/v1/mappings                     every mapping, and the key
 
 Every request passes :class:`engine.api.security.RequestGuard` first. Responses that
 hold document content are ``Cache-Control: no-store``. FastAPI's own telemetry is off,
@@ -21,7 +25,9 @@ and there are no interactive docs (they load scripts from a CDN).
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import FastAPI, Request, Response
@@ -36,6 +42,7 @@ from engine.api.schemas import (
     BlockView,
     DecisionsRequest,
     DecisionsResult,
+    DeletedView,
     DocumentView,
     EntitiesView,
     ErrorView,
@@ -44,14 +51,19 @@ from engine.api.schemas import (
     JobView,
     ManualEntityRequest,
     ManualEntityResult,
+    MappingsView,
+    MappingView,
     ProcessRequest,
     RedactRequest,
+    RestoreRequest,
+    RestoreView,
     Scope,
 )
 from engine.api.security import DEFAULT_ORIGINS, PathPolicy, RequestGuard
 from engine.api.service import DocumentState, DocumentStatus, Engine, ExportRequest, Job
 from engine.config import EngineSettings
-from engine.core.anonymization.models import PendingPolicy
+from engine.core.anonymization.mapping import restore as restore_text
+from engine.core.anonymization.models import AnonymizationMode, PendingPolicy
 from engine.core.detection.entity_types import BUILTIN_ENTITY_TYPES, DEFAULT_ENTITY_TYPES
 from engine.core.detection.models import AnalysisResult, ReviewStatus
 from engine.core.pipeline.documents import LoadedDocument
@@ -59,6 +71,12 @@ from engine.core.pipeline.report import DocumentReport
 from engine.core.pipeline.review import add_manual_entity, set_status, set_status_everywhere
 from engine.formats import supported_formats
 from engine.offline import is_network_blocked
+from engine.storage.mappings import (
+    MappingInfo,
+    MappingNotFound,
+    MappingUnreadable,
+    StoreUnavailable,
+)
 
 __all__ = ["create_app"]
 
@@ -124,6 +142,7 @@ def create_app(
             formats=supported_formats(),
             entity_types=sorted(BUILTIN_ENTITY_TYPES),
             default_entity_types=sorted(DEFAULT_ENTITY_TYPES),
+            key_store=engine.mappings.key_store,
         )
 
     @app.post(f"{PREFIX}/analyze", status_code=202)
@@ -133,21 +152,66 @@ def create_app(
 
     @app.post(f"{PREFIX}/process", status_code=202)
     def process(body: ProcessRequest) -> JobAccepted:
+        _check_mapping(body)
         source = paths.input_file(body.path)
         output = paths.output_file(body.output_path, source=source, overwrite=body.overwrite)
         export = ExportRequest(
-            output, body.mode, PendingPolicy.REDACT, body.allow_unsupported, body.overwrite
+            output,
+            body.mode,
+            PendingPolicy.REDACT,
+            body.allow_unsupported,
+            body.overwrite,
+            body.save_mapping,
+            body.mapping_days,
         )
         return _accepted(engine.process(source, _settings(body), export))
 
     @app.post(f"{PREFIX}/redact", status_code=202)
     def redact(body: RedactRequest) -> JobAccepted:
+        _check_mapping(body)
         state = engine.document(body.document_id)
         output = paths.output_file(body.output_path, source=state.source, overwrite=body.overwrite)
         export = ExportRequest(
-            output, body.mode, body.pending, body.allow_unsupported, body.overwrite
+            output,
+            body.mode,
+            body.pending,
+            body.allow_unsupported,
+            body.overwrite,
+            body.save_mapping,
+            body.mapping_days,
         )
         return _accepted(engine.redact(state.id, export))
+
+    @app.get(f"{PREFIX}/mappings")
+    def mappings(response: Response) -> MappingsView:
+        response.headers.update(_NO_STORE)
+        with _store_errors():
+            return MappingsView(mappings=[_mapping_view(i) for i in engine.mappings.list()])
+
+    @app.post(f"{PREFIX}/mappings/{{mapping_id}}/restore")
+    def restore(mapping_id: UUID, body: RestoreRequest, response: Response) -> RestoreView:
+        response.headers.update(_NO_STORE)
+        with _store_errors():
+            entries = engine.mappings.entries(str(mapping_id))
+        result = restore_text(body.text, entries)
+        return RestoreView(
+            text=result.text,
+            restored=result.restored,
+            unknown=list(result.unknown),
+            several_forms=result.several_forms,
+        )
+
+    @app.delete(f"{PREFIX}/mappings/{{mapping_id}}", status_code=204)
+    def delete_mapping(mapping_id: UUID) -> Response:
+        with _store_errors():
+            if not engine.mappings.delete(str(mapping_id)):
+                raise MappingNotFound(str(mapping_id))
+        return Response(status_code=204)
+
+    @app.delete(f"{PREFIX}/mappings")
+    def delete_mappings() -> DeletedView:
+        with _store_errors():
+            return DeletedView(deleted=engine.mappings.delete_all())
 
     @app.get(f"{PREFIX}/jobs/{{job_id}}")
     def job(job_id: UUID) -> JobView:
@@ -232,6 +296,40 @@ def create_app(
     return app
 
 
+def _check_mapping(body: ProcessRequest | RedactRequest) -> None:
+    if body.save_mapping and body.mode is not AnonymizationMode.PLACEHOLDER:
+        raise ApiError(
+            400, "mapping_needs_placeholders", "Only placeholders can be reversed, not a blackout."
+        )
+
+
+@contextmanager
+def _store_errors() -> Iterator[None]:
+    try:
+        yield
+    except MappingNotFound:
+        raise ApiError(404, "mapping_not_found", "No such mapping.") from None
+    except MappingUnreadable:
+        raise ApiError(
+            409, "mapping_unreadable", "The mapping cannot be read: its key is gone."
+        ) from None
+    except StoreUnavailable:
+        raise ApiError(
+            503, "mapping_store_unavailable", "The system's keychain is not available."
+        ) from None
+
+
+def _mapping_view(info: MappingInfo) -> MappingView:
+    return MappingView(
+        id=UUID(info.id),
+        name=info.name,
+        created=datetime.fromtimestamp(info.created, UTC),
+        expires=datetime.fromtimestamp(info.expires, UTC),
+        readable=info.readable,
+        placeholders=info.placeholders,
+    )
+
+
 def _settings(body: AnalyzeRequest | ProcessRequest) -> EngineSettings:
     values: dict[str, object] = {"allow_degraded": body.allow_degraded}
     if body.entities is not None:
@@ -261,6 +359,7 @@ def _job_view(job: Job) -> JobView:
         error=error,
         verified=job.verified,
         written=job.written,
+        mapping_id=job.mapping_id,
     )
 
 

@@ -10,9 +10,26 @@ export interface Settings {
   entities: string[] | null;
   mode: Mode;
   pending: PendingPolicy;
+  /** How long a mapping saved at export is kept, in days (engine: 1 to 365). */
+  mappingDays: number;
 }
 
-export const DEFAULT_SETTINGS: Settings = { entities: null, mode: "placeholder", pending: "redact" };
+export const DEFAULT_MAPPING_DAYS = 30;
+export const MAX_MAPPING_DAYS = 365;
+
+export const DEFAULT_SETTINGS: Settings = {
+  entities: null,
+  mode: "placeholder",
+  pending: "redact",
+  mappingDays: DEFAULT_MAPPING_DAYS,
+};
+
+/** A number of days the engine accepts, or null. */
+export function mappingDays(value: unknown): number | null {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= MAX_MAPPING_DAYS
+    ? value
+    : null;
+}
 
 const KEY = "privacy-engine.settings.v1";
 const TYPE = /^[A-Z][A-Z0-9_]{1,40}$/;
@@ -38,6 +55,7 @@ export function parseSettings(raw: string | null): Settings {
     entities,
     mode: v.mode === "blackout" ? "blackout" : "placeholder",
     pending: v.pending === "fail" ? "fail" : "redact",
+    mappingDays: mappingDays(v.mappingDays) ?? DEFAULT_MAPPING_DAYS,
   };
 }
 

@@ -11,6 +11,8 @@ export const WEB_ORIGIN = `http://localhost:${WEB_PORT}`;
 
 const ROOT = join(realpathSync(tmpdir()), "privacy-engine-e2e");
 export const HOME = join(ROOT, "home"); // the engine's data folder (its token)
+// The storage key in a file instead of the system's keychain: the tests never touch it.
+export const KEY_FILE = join(HOME, "storage-key");
 export const DOCUMENTS = join(ROOT, "documents"); // what the engine may read and write
 export const OUTPUT = join(ROOT, "output");
 export const OUTSIDE = join(ROOT, "outside"); // a folder the engine may not touch

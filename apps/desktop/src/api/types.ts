@@ -9,6 +9,8 @@ export interface Health {
   formats: DocumentFormat[];
   entity_types: string[];
   default_entity_types: string[];
+  /** Where the storage key is kept: "keychain" (the system's), "file" (tests only). */
+  key_store: string;
 }
 
 export interface ApiErrorBody {
@@ -32,6 +34,7 @@ export type JobStage =
   | "detecting"
   | "exporting"
   | "verifying"
+  | "saving_mapping"
   | "writing"
   | "done";
 
@@ -44,6 +47,8 @@ export interface Job {
   error: ApiErrorBody | null;
   verified: boolean | null;
   written: boolean | null;
+  /** The mapping saved with this export, when one was asked for. */
+  mapping_id: string | null;
 }
 
 export interface ProcessingWarning {
@@ -190,4 +195,23 @@ export interface DocumentReport {
   warnings: ReportWarning[];
   verification: Verification | null;
   statement: string;
+}
+
+/** A saved mapping: which original each placeholder stands for (the engine's encrypted
+ * store). `name` is the document's file name, empty when the mapping cannot be read. */
+export interface MappingInfo {
+  id: string;
+  name: string;
+  created: string;
+  expires: string;
+  readable: boolean;
+  placeholders: number;
+}
+
+/** A text with the originals put back. Holds original values: never logged or stored. */
+export interface Restored {
+  text: string;
+  restored: number;
+  unknown: string[];
+  several_forms: number;
 }

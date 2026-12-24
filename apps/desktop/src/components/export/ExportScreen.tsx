@@ -72,6 +72,8 @@ function Export({ documentId, source, settings, onReview }: ExportProps) {
   const [mode, setMode] = useState<Mode>(settings.mode);
   const [pending, setPending] = useState<PendingPolicy>(settings.pending);
   const [allowUnsupported, setAllowUnsupported] = useState(false);
+  // Off by default: a mapping is kept only when the person asks for it (ADR 0022).
+  const [saveMapping, setSaveMapping] = useState(false);
   const [output, setOutput] = useState<string | null>(null);
   const [jobId, setJobId] = useState<string | null>(null);
   const [refused, setRefused] = useState<ApiErrorBody | null>(null);
@@ -85,7 +87,9 @@ function Export({ documentId, source, settings, onReview }: ExportProps) {
 
   // The engine puts the document back to "ready" when the export ends.
   useEffect(() => {
-    if (finished) void queries.invalidateQueries({ queryKey: ["document", documentId] });
+    if (!finished) return;
+    void queries.invalidateQueries({ queryKey: ["document", documentId] });
+    void queries.invalidateQueries({ queryKey: ["mappings"] });
   }, [finished, documentId, queries]);
 
   if (document.error) {
@@ -127,6 +131,8 @@ function Export({ documentId, source, settings, onReview }: ExportProps) {
       pending,
       allow_unsupported: allowUnsupported,
       overwrite: true,
+      save_mapping: saveMapping && mode === "placeholder",
+      mapping_days: settings.mappingDays,
     }).then(
       (accepted) => setJobId(accepted.job_id),
       (error: unknown) => setRefused(errorBody(error)),
@@ -189,6 +195,19 @@ function Export({ documentId, source, settings, onReview }: ExportProps) {
             </RadioGroup>
           </Stack>
         </Stack>
+        <Stack spacing={0.5}>
+          <Checkbox
+            label={t.export.saveMapping}
+            checked={saveMapping && mode === "placeholder"}
+            disabled={mode !== "placeholder" || running}
+            onChange={(event) => setSaveMapping(event.target.checked)}
+          />
+          <Typography level="body-xs" sx={{ ml: 3.5 }}>
+            {mode === "placeholder"
+              ? t.export.saveMappingHint(settings.mappingDays)
+              : t.export.saveMappingBlackout}
+          </Typography>
+        </Stack>
         <Typography level="title-sm">{t.export.output}</Typography>
         <Stack direction="row" spacing={1} alignItems="center">
           <Typography
@@ -221,6 +240,11 @@ function Export({ documentId, source, settings, onReview }: ExportProps) {
           <Stack spacing={0.5}>
             <Typography level="title-sm">{t.export.done}: {output}</Typography>
             <Typography level="body-sm">{t.export.doneHint}</Typography>
+            {job.data?.mapping_id != null && (
+              <Typography level="body-sm" data-testid="export-mapping">
+                {t.export.mappingSaved}
+              </Typography>
+            )}
             {allowUnsupported && blocking.length > 0 && (
               <Typography level="body-sm" color="danger">{t.export.doneUnsupported}</Typography>
             )}

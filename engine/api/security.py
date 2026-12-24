@@ -41,7 +41,7 @@ from urllib.parse import parse_qs
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from engine.api.errors import ApiError
-from engine.paths import app_data_dir
+from engine.paths import UnsafeFolderError, app_data_dir, private_dir
 
 __all__ = [
     "DEFAULT_ORIGINS",
@@ -124,16 +124,12 @@ def new_token(directory: Path | None = None) -> tuple[str, Path]:
 
 
 def _private_directory(directory: Path) -> Path:
-    """The data directory, created 0700; refused if another user owns it or others may
-    write to it (they could put their own token file there)."""
-    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if sys.platform != "win32":
-        info = os.stat(directory)
-        if info.st_uid != os.getuid():
-            raise TokenFileError("the data folder belongs to another user")
-        if info.st_mode & 0o022:
-            raise TokenFileError("the data folder is writable by others")
-    return directory
+    """The data directory (:func:`engine.paths.private_dir`): another user's token file
+    must not be put there."""
+    try:
+        return private_dir(directory)
+    except UnsafeFolderError as error:
+        raise TokenFileError(str(error)) from None
 
 
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)

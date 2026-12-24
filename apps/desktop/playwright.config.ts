@@ -13,6 +13,7 @@ import {
   DOCUMENTS,
   ENGINE_PORT,
   HOME,
+  KEY_FILE,
   OUTPUT,
   OUTSIDE,
   REPOSITORY,
@@ -84,7 +85,12 @@ export default defineConfig({
       url: `http://127.0.0.1:${ENGINE_PORT}/api/v1/health`,
       // OCR off: the tests behave the same whether or not Tesseract is installed here
       // (the engine's own tests cover OCR).
-      env: { PRIVACY_ENGINE_HOME: HOME, PRIVACY_ENGINE_MODELS_DIR: models, PRIVACY_ENGINE_NO_OCR: "1" },
+      env: {
+        PRIVACY_ENGINE_HOME: HOME,
+        PRIVACY_ENGINE_MODELS_DIR: models,
+        PRIVACY_ENGINE_NO_OCR: "1",
+        PRIVACY_ENGINE_KEY_FILE: KEY_FILE,
+      },
       reuseExistingServer: false,
       timeout: 120_000,
       stdout: "ignore",

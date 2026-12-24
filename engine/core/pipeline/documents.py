@@ -17,6 +17,7 @@ from engine.core.anonymization.anonymizer import (
     plan_replacements,
     verify_surfaces,
 )
+from engine.core.anonymization.mapping import MappingEntry, mapping_entries
 from engine.core.anonymization.models import (
     AnonymizationMode,
     AnonymizationReport,
@@ -55,6 +56,9 @@ class LoadedDocument:
 class ExportOutcome:
     data: bytes = field(repr=False)
     report: AnonymizationReport
+    # What the placeholders stand for (empty for a blackout): for the encrypted mapping
+    # store only, never written with the output.
+    mapping: tuple[MappingEntry, ...] = field(default=(), repr=False)
 
 
 def load_document(source: SourceFile) -> LoadedDocument:
@@ -88,4 +92,4 @@ def export_document(
         else:
             verification = verify_surfaces(surfaces, plan, analysis.entity_types, scanners)
     report = build_report(plan, verification, [*analysis.warnings, *exported.warnings])
-    return ExportOutcome(exported.data, report)
+    return ExportOutcome(exported.data, report, mapping_entries(loaded.document, plan))

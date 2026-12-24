@@ -1,14 +1,20 @@
 """Command-line interface.
 
     privacy-engine doctor
-    privacy-engine analyze  input.txt [-o input.txt.analysis.json]
-    privacy-engine review   input.txt.analysis.json --input input.txt
-    privacy-engine anonymize input.txt --analysis input.txt.analysis.json [-o out.txt]
-    privacy-engine process  input.txt [-o out.txt]          # analyze + anonymize, no review
+    privacy-engine analyze  input.txt [-o input.txt.analysis]   # encrypted, 0600
+    privacy-engine review   input.txt.analysis --input input.txt
+    privacy-engine anonymize input.txt --analysis input.txt.analysis [-o out.txt] [--save-mapping]
+    privacy-engine process  input.txt [-o out.txt] [--save-mapping]  # no review
+    privacy-engine restore  MAPPING_ID [answer.txt] [-o restored.txt]  # originals put back
+    privacy-engine mappings list | delete ID | delete-all --yes
     privacy-engine serve    [--port 8765] [--allow-dir DIR]  # the local API, 127.0.0.1 only
 
 ``anonymize`` and ``process`` print a report (inspected, found, not inspected, changed,
 verification); ``--report FILE`` also writes it as JSON, without any values.
+
+``--save-mapping`` (placeholder mode only) keeps which original each placeholder stands
+for in the encrypted local store, for ``restore`` of an AI's answer. It is never written
+next to the output.
 
 The format is detected from the file's content. Supported: see `privacy-engine doctor`.
 
@@ -30,15 +36,18 @@ import typer
 
 from engine import __version__
 from engine.offline import block_network
+from engine.storage import DEFAULT_DAYS, MAX_DAYS
 
 if TYPE_CHECKING:
     # Heavy imports stay lazy so that `--help` and `doctor` start instantly.
     from engine.config import EngineSettings
+    from engine.core.anonymization.mapping import MappingEntry
     from engine.core.detection.analyzer import Analyzer
     from engine.core.detection.models import AnalysisResult
     from engine.core.document_ir.models import SourceLocation
     from engine.core.pipeline.documents import LoadedDocument
     from engine.core.pipeline.report import DocumentReport
+    from engine.storage.mappings import MappingStore
 
 app = typer.Typer(
     add_completion=False,
@@ -117,13 +126,35 @@ def _read_analysis(path: Path) -> AnalysisResult:
     from pydantic import ValidationError
 
     from engine.core.pipeline.files import read_analysis
+    from engine.storage.keys import KeyStoreUnavailable
+    from engine.storage.sealed import SealedError
 
     try:
         return read_analysis(path)
-    except (OSError, ValidationError) as error:
+    except (OSError, ValidationError, SealedError, KeyStoreUnavailable) as error:
         detail = "old or unknown format" if isinstance(error, ValidationError) else str(error)
         _err(f"error: cannot read analysis file {path.name} ({detail}). Run analyze again.")
         raise typer.Exit(EXIT_ERROR) from None
+
+
+def _write_analysis(path: Path, analysis: AnalysisResult, overwrite: bool) -> None:
+    from engine.core.pipeline.files import write_private
+    from engine.storage.keys import KeyStoreUnavailable
+
+    try:
+        write_private(path, analysis, overwrite=overwrite)
+    except FileExistsError:
+        _err(f"error: {path} exists (use --force)")
+        raise typer.Exit(EXIT_ERROR) from None
+    except KeyStoreUnavailable as error:
+        _err(f"error: the analysis file is encrypted, and {error}. Nothing was written.")
+        raise typer.Exit(EXIT_ERROR) from None
+
+
+def _store() -> MappingStore:
+    from engine.storage.mappings import MappingStore
+
+    return MappingStore()
 
 
 def _where(location: SourceLocation) -> str:
@@ -286,6 +317,10 @@ def doctor() -> None:
         else f"OCR: not available ({message}); scanned pages and image files block export"
     )
     typer.echo(f"model store: {models_dir()}")
+    from engine.storage.keys import default_key_store
+
+    # Only its kind: reading the keychain here could ask the user for permission.
+    typer.echo(f"key store (mappings, analysis files): {default_key_store().name}")
     if not ok:
         raise typer.Exit(EXIT_MODEL_MISSING)
     typer.echo("ok")
@@ -300,21 +335,21 @@ def analyze(
     allow_degraded: Annotated[bool, typer.Option(help="Continue if a model is missing")] = False,
     force: Annotated[bool, typer.Option(help="Overwrite the analysis file")] = False,
 ) -> None:
-    """Detect sensitive data. Writes an analysis file for review (owner-readable only)."""
-    from engine.core.pipeline.files import write_private
+    """Detect sensitive data. Writes an analysis file for review: encrypted with the key
+    in the system's keychain, owner-readable only."""
+    from engine.core.pipeline.files import ANALYSIS_SUFFIX
 
     loaded = _read(input)
     analysis = _analyzer(_settings(entities, threshold, allow_degraded)).analyze(loaded.document)
     analysis.warnings[:0] = loaded.warnings
-    target = output or input.with_name(input.name + ".analysis.json")
-    try:
-        write_private(target, analysis, overwrite=force)
-    except FileExistsError:
-        _err(f"error: {target} exists (use --force)")
-        raise typer.Exit(EXIT_ERROR) from None
+    target = output or input.with_name(input.name + ANALYSIS_SUFFIX)
+    _write_analysis(target, analysis, overwrite=force)
     _print_summary(analysis)
     _err(f"analysis written to {target}")
-    _err("It contains the original values: keep it private and delete it when done.")
+    _err(
+        "It holds the original values, encrypted: it opens only for you on this computer. "
+        "Delete it when done."
+    )
 
 
 _REVIEW_PROMPT = (
@@ -347,7 +382,6 @@ def review(
     decide one occurrence only.
     """
     from engine.core.detection.models import ReviewStatus
-    from engine.core.pipeline.files import write_private
     from engine.core.pipeline.review import (
         add_manual_entity,
         occurrences,
@@ -365,7 +399,7 @@ def review(
         raise typer.Exit(EXIT_ERROR) from None
 
     def save() -> None:
-        write_private(analysis_file, analysis, overwrite=True)
+        _write_analysis(analysis_file, analysis, overwrite=True)
 
     if add or approve_type or reject_type or approve_text or reject_text:
         if add:
@@ -442,7 +476,9 @@ def _anonymize_and_write(
     force: bool,
     allow_unsupported: bool = False,
     report_path: Path | None = None,
+    keep_days: int | None = None,
 ) -> None:
+    """``keep_days`` set: the mapping is saved (encrypted, locally) for that many days."""
     from engine.core.anonymization.models import (
         AnonymizationMode,
         AnonymizationReport,
@@ -493,12 +529,40 @@ def _anonymize_and_write(
     if not passed:
         _err("Output NOT written because verification failed.")
         raise typer.Exit(EXIT_VERIFICATION_FAILED)
+    if output.exists() and not force:
+        _err(f"error: {output} exists (use --force)")
+        raise typer.Exit(EXIT_ERROR)
+    saved = None
+    if keep_days is not None:
+        # Saved before the output is written: without a key store nothing is written.
+        saved = _save_mapping(loaded.source.name, outcome.mapping, keep_days)
     try:
         write_output(output, outcome.data, overwrite=force)
-    except FileExistsError:
-        _err(f"error: {output} exists (use --force)")
+    except (FileExistsError, OSError) as error:
+        if saved is not None:
+            store, mapping_id = saved
+            store.delete(mapping_id)
+        detail = "exists (use --force)" if isinstance(error, FileExistsError) else str(error)
+        _err(f"error: {output} {detail}")
         raise typer.Exit(EXIT_ERROR) from None
     _err(f"anonymized {loaded.document.format.value} written to {output}")
+    if saved is not None:
+        _err(f"mapping saved (encrypted, on this computer only) for {keep_days} day(s); id:")
+        typer.echo(saved[1])
+        _err("Put the originals back into an AI's answer with: privacy-engine restore ID")
+
+
+def _save_mapping(
+    name: str, entries: tuple[MappingEntry, ...], days: int
+) -> tuple[MappingStore, str]:
+    from engine.storage.mappings import StoreUnavailable
+
+    store = _store()
+    try:
+        return store, store.save(name, entries, days).id
+    except StoreUnavailable as error:
+        _err(f"error: the mapping cannot be saved: {error}. Nothing was written.")
+        raise typer.Exit(EXIT_ERROR) from None
 
 
 def _write_report(path: Path, report: DocumentReport, force: bool) -> None:
@@ -530,6 +594,29 @@ ReportOption = Annotated[
         "and verification. Counts and warnings only, no values.",
     ),
 ]
+SaveMappingOption = Annotated[
+    bool,
+    typer.Option(
+        help="Keep which original each placeholder stands for, encrypted on this computer, "
+        "to put the originals back into an AI's answer (restore). Placeholder mode only."
+    ),
+]
+KeepDaysOption = Annotated[
+    int,
+    typer.Option(min=1, max=MAX_DAYS, help="How long a saved mapping is kept, in days"),
+]
+
+
+def _keep_days(save_mapping: bool, mode: str, days: int) -> int | None:
+    if not save_mapping:
+        return None
+    if mode != "placeholder":
+        raise typer.BadParameter(
+            "only placeholders can be reversed, not a blackout", param_hint="--save-mapping"
+        )
+    return days
+
+
 AllowUnsupportedOption = Annotated[
     bool,
     typer.Option(
@@ -549,10 +636,13 @@ def anonymize(
     force: Annotated[bool, typer.Option(help="Overwrite the output file")] = False,
     allow_unsupported: AllowUnsupportedOption = False,
     report: ReportOption = None,
+    save_mapping: SaveMappingOption = False,
+    keep_days: KeepDaysOption = DEFAULT_DAYS,
 ) -> None:
     """Replace reviewed detections and verify the result before writing it."""
     _check_choice(mode, ("placeholder", "blackout"), "--mode")
     _check_choice(pending, ("redact", "fail"), "--pending")
+    days = _keep_days(save_mapping, mode, keep_days)
     loaded = _read(input)
     analysis = _read_analysis(analysis_file)
     try:
@@ -561,7 +651,9 @@ def anonymize(
         _err(f"error: {error}. Run analyze again.")
         raise typer.Exit(EXIT_ERROR) from None
     target = output or _default_output(input, loaded)
-    _anonymize_and_write(loaded, analysis, target, mode, pending, force, allow_unsupported, report)
+    _anonymize_and_write(
+        loaded, analysis, target, mode, pending, force, allow_unsupported, report, days
+    )
 
 
 @app.command()
@@ -575,15 +667,171 @@ def process(
     force: Annotated[bool, typer.Option(help="Overwrite the output file")] = False,
     allow_unsupported: AllowUnsupportedOption = False,
     report: ReportOption = None,
+    save_mapping: SaveMappingOption = False,
+    keep_days: KeepDaysOption = DEFAULT_DAYS,
 ) -> None:
     """Analyze and anonymize in one step, WITHOUT human review: every detection is replaced."""
     _check_choice(mode, ("placeholder", "blackout"), "--mode")
+    days = _keep_days(save_mapping, mode, keep_days)
     loaded = _read(input)
     analysis = _analyzer(_settings(entities, threshold, allow_degraded)).analyze(loaded.document)
     analysis.warnings[:0] = loaded.warnings
     _err("No human review in this mode: all detections are replaced, misses are possible.")
     target = output or _default_output(input, loaded)
-    _anonymize_and_write(loaded, analysis, target, mode, "redact", force, allow_unsupported, report)
+    _anonymize_and_write(
+        loaded, analysis, target, mode, "redact", force, allow_unsupported, report, days
+    )
+
+
+MAX_RESTORE_BYTES = 20 * 2**20
+
+
+@app.command()
+def restore(
+    mapping_id: Annotated[str, typer.Argument(help="The id printed when the mapping was saved")],
+    input: Annotated[
+        Path | None,
+        typer.Argument(exists=True, dir_okay=False, help="Text to restore (default: stdin)"),
+    ] = None,
+    output: Annotated[
+        Path | None, typer.Option("-o", "--output", help="Write here (0600) instead of stdout")
+    ] = None,
+    force: Annotated[bool, typer.Option(help="Overwrite the output file")] = False,
+) -> None:
+    """Put the originals back into a text, such as an AI's answer about the anonymized
+    document. The result holds the original values: keep it private."""
+    from engine.core.anonymization.mapping import restore as restore_text
+    from engine.core.pipeline.files import write_restored
+
+    entries = _mapping_entries(mapping_id)
+    data = (
+        input.read_bytes()[: MAX_RESTORE_BYTES + 1]
+        if input is not None
+        else sys.stdin.buffer.read(MAX_RESTORE_BYTES + 1)
+    )
+    if len(data) > MAX_RESTORE_BYTES:
+        _err(f"error: the text is larger than {MAX_RESTORE_BYTES // 2**20} MiB")
+        raise typer.Exit(EXIT_ERROR)
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        _err("error: the text is not UTF-8")
+        raise typer.Exit(EXIT_ERROR) from None
+    result = restore_text(text, entries)
+    if output is None:
+        typer.echo(result.text, nl=False)
+    else:
+        try:
+            write_restored(output, result.text, overwrite=force)
+        except FileExistsError:
+            _err(f"error: {output} exists (use --force)")
+            raise typer.Exit(EXIT_ERROR) from None
+        except OSError as error:
+            _err(f"error: cannot write {output}: {error.strerror}")
+            raise typer.Exit(EXIT_ERROR) from None
+        _err(f"restored text written to {output} (it holds the original values)")
+    _err(f"restored: {result.restored} placeholder(s)")
+    if result.unknown:
+        # Placeholders are not values: printing them reveals nothing.
+        _err(f"not in this mapping (left as they are): {', '.join(result.unknown)}")
+    if result.several_forms:
+        _err(
+            f"{result.several_forms} placeholder(s) stood for a value written in several "
+            "forms (such as declensions of a name): the first form was put back"
+        )
+
+
+def _mapping_entries(mapping_id: str) -> tuple[MappingEntry, ...]:
+    from uuid import UUID
+
+    from engine.storage.mappings import MappingNotFound, MappingUnreadable, StoreUnavailable
+
+    try:
+        UUID(mapping_id)
+        return _store().entries(mapping_id)
+    except (ValueError, MappingNotFound):
+        _err("error: no such mapping (it may have expired). See: privacy-engine mappings list")
+        raise typer.Exit(EXIT_ERROR) from None
+    except MappingUnreadable:
+        _err("error: the mapping cannot be read: the key that encrypted it is gone")
+        raise typer.Exit(EXIT_ERROR) from None
+    except StoreUnavailable as error:
+        _err(f"error: {error}")
+        raise typer.Exit(EXIT_ERROR) from None
+
+
+mappings_app = typer.Typer(
+    no_args_is_help=True,
+    help="Saved mappings (encrypted, on this computer only): list and delete them.",
+)
+app.add_typer(mappings_app, name="mappings")
+
+
+def _date(timestamp: int) -> str:
+    from datetime import datetime
+
+    return datetime.fromtimestamp(timestamp).strftime("%Y-%m-%d %H:%M")
+
+
+@mappings_app.command("list")
+def mappings_list() -> None:
+    """Saved mappings, newest first. Shows document names: they may name a person."""
+    from engine.storage.mappings import StoreUnavailable
+
+    try:
+        infos = _store().list()
+    except StoreUnavailable as error:
+        _err(f"error: {error}")
+        raise typer.Exit(EXIT_ERROR) from None
+    if not infos:
+        _err("no saved mappings")
+    for info in infos:
+        what = (
+            f"{info.placeholders} placeholder(s)  {info.name}"
+            if info.readable
+            else "UNREADABLE (its key is gone): delete it"
+        )
+        typer.echo(f"{info.id}  saved {_date(info.created)}  expires {_date(info.expires)}  {what}")
+
+
+@mappings_app.command("delete")
+def mappings_delete(mapping_id: Annotated[str, typer.Argument()]) -> None:
+    """Delete one mapping."""
+    from uuid import UUID
+
+    from engine.storage.mappings import StoreUnavailable
+
+    try:
+        UUID(mapping_id)
+        deleted = _store().delete(mapping_id)
+    except ValueError:
+        deleted = False
+    except StoreUnavailable as error:
+        _err(f"error: {error}")
+        raise typer.Exit(EXIT_ERROR) from None
+    if not deleted:
+        _err("error: no such mapping")
+        raise typer.Exit(EXIT_ERROR)
+    _err("deleted")
+
+
+@mappings_app.command("delete-all")
+def mappings_delete_all(
+    yes: Annotated[bool, typer.Option("--yes", help="Confirm: this cannot be undone")] = False,
+) -> None:
+    """Delete every mapping and the storage key. Analysis files written before cannot be
+    opened afterwards (run analyze again)."""
+    from engine.storage.mappings import StoreUnavailable
+
+    if not yes:
+        _err("error: this deletes every mapping and the key; confirm with --yes")
+        raise typer.Exit(EXIT_ERROR)
+    try:
+        count = _store().delete_all()
+    except StoreUnavailable as error:
+        _err(f"error: {error}")
+        raise typer.Exit(EXIT_ERROR) from None
+    _err(f"deleted {count} mapping(s) and the key")
 
 
 @app.command()

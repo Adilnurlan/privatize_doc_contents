@@ -72,11 +72,11 @@ uv run privacy-engine doctor              # everything present and verified?
 ## Use
 
 ```bash
-privacy-engine analyze contract.txt                 # -> contract.txt.analysis.json (0600)
-privacy-engine review contract.txt.analysis.json -i contract.txt   # approve / reject / edit
-privacy-engine review contract.txt.analysis.json -i contract.txt --add "Проект Сокол" --type PROJECT
-privacy-engine review contract.txt.analysis.json -i contract.txt --reject-text "React"
-privacy-engine anonymize contract.txt -a contract.txt.analysis.json  # -> contract.anonymized.txt
+privacy-engine analyze contract.txt                 # -> contract.txt.analysis (encrypted, 0600)
+privacy-engine review contract.txt.analysis -i contract.txt   # approve / reject / edit
+privacy-engine review contract.txt.analysis -i contract.txt --add "Проект Сокол" --type PROJECT
+privacy-engine review contract.txt.analysis -i contract.txt --reject-text "React"
+privacy-engine anonymize contract.txt -a contract.txt.analysis  # -> contract.anonymized.txt
 privacy-engine process contract.txt                 # analyze + anonymize, no review
 ```
 
@@ -86,7 +86,7 @@ privacy-engine process contract.txt                 # analyze + anonymize, no re
   `--reject-text` decide a value without the interactive loop.
 * Formats: plain text, CSV/TSV, DOCX, XLSX, PDF, and PNG and JPEG images. The format is
   detected from the file's content; `privacy-engine doctor` lists what is supported.
-  Analysis files from Phase 1 are refused: run `analyze` again.
+  Analysis files written before Phase 5 (unencrypted) are refused: run `analyze` again.
 * Documents with content that cannot be inspected (embedded objects, macros, an Excel
   shared-workbook change history) are refused on export unless `--allow-unsupported` is
   given; that content is kept as is.
@@ -131,8 +131,33 @@ privacy-engine process contract.txt                 # analyze + anonymize, no re
   could not be inspected, what the export changed besides the replacements, and
   verification. `--report report.json` also writes it; it holds counts and warnings
   only, no values or file names.
-* The analysis file contains the original values. Keep it private, delete it when done.
-* Anonymization is irreversible in Phase 1: no mapping back to the originals is kept.
+* The analysis file contains the original values. It is encrypted with the storage key
+  (in the macOS Keychain), so it opens only for you on this computer; delete it when
+  done. `privacy-engine doctor` names the key store.
+
+### Putting the originals back into an AI's answer
+
+```bash
+privacy-engine process contract.txt --save-mapping          # prints the mapping's id
+privacy-engine restore <id> answer.txt                      # originals back, to stdout
+pbpaste | privacy-engine restore <id> -o restored.txt       # from stdin, into a 0600 file
+privacy-engine mappings list                                # id, dates, document name
+privacy-engine mappings delete <id>
+privacy-engine mappings delete-all --yes                    # every mapping, and the key
+```
+
+* A mapping (which original each placeholder stands for) is kept only with
+  `--save-mapping`, in placeholder mode, on `anonymize` or `process`. It is never
+  written next to the output or into it.
+* It is stored in the data folder (`mappings.sqlite3`), encrypted with AES-256-GCM
+  under a key kept in the macOS Keychain; only an id and its dates are in the clear.
+  It is kept 30 days (`--keep-days 1..365`), then deleted. `delete-all` deletes the key
+  too, so even an old copy of the file cannot be opened; analysis files written before
+  cannot be opened either.
+* `restore` replaces the mapping's placeholders and leaves any other `[TYPE_NNN]` as it
+  is, naming them. A value written in several forms in the document (declensions of a
+  name) comes back in its first form: check the grammar. The restored text holds the
+  originals: do not send it to an external service.
 
 Automatic detection is never complete. Always check the output before sharing it.
 
@@ -152,8 +177,12 @@ analyses stay in the server's memory. Before sending the token, a client can che
 the engine is the one listening: `GET /api/v1/handshake?nonce=<22–128 letters, digits, -
 or _>` answers, without the token, with the HMAC-SHA256 of
 `"privacy-engine handshake v1\n" + nonce` keyed with the token. The desktop application
-always checks it. Endpoints and security: `docs/architecture/phase-3.md`; threats:
-`docs/adr/0021-threat-model.md`.
+always checks it. Mappings: `"save_mapping": true` (and `"mapping_days"`) on
+`/redact` or `/process` saves one, and the job names it (`mapping_id`);
+`GET /api/v1/mappings`, `POST /api/v1/mappings/{id}/restore` (`{"text": …}`),
+`DELETE /api/v1/mappings/{id}` and `DELETE /api/v1/mappings` (all, and the key).
+Endpoints and security: `docs/architecture/phase-3.md`; threats:
+`docs/adr/0021-threat-model.md`; mappings: `docs/adr/0022-reversible-mappings.md`.
 
 ## Desktop application
 
@@ -166,9 +195,12 @@ npm run tauri dev                         # needs Rust (rustup) and Xcode on mac
 The application starts `privacy-engine serve` from the project's `.venv` and stops it
 on exit. Drop documents on the window (or choose them) to analyse them, then review the
 detections: confirm, reject, change replacements, mark what was missed; then export a
-verified copy and read its report. Settings choose the categories, the replacement mode
-and what happens to unreviewed detections. Files are read and written only in the home
-folder, and no document is kept after the application closes.
+verified copy and read its report. At export, a mapping can be saved (placeholders
+only): the "Восстановление" screen then puts the originals back into an AI's answer.
+Settings choose the categories, the replacement mode, what happens to unreviewed
+detections, and how long mappings are kept, and delete every mapping. Files are read
+and written only in the home folder, and no document is kept after the application
+closes.
 `npm test` runs the interface's unit tests; `npm run e2e` runs the end-to-end tests
 (Playwright, in the installed Chrome, against a real engine of their own; the models
 must be installed). Status and

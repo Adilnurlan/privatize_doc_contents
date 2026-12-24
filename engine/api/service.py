@@ -38,6 +38,7 @@ from engine.core.pipeline.files import read_source, write_output
 from engine.core.pipeline.report import DocumentReport, build_document_report
 from engine.models.registry import ModelIntegrityError, ModelNotInstalledError
 from engine.parsers.base import DocumentError
+from engine.storage.mappings import MappingStore, StoreUnavailable
 
 __all__ = [
     "AnalyzerFactory",
@@ -87,6 +88,7 @@ class Job:
     # Of an export: whether verification passed and the output was written.
     verified: bool | None = None
     written: bool | None = None
+    mapping_id: UUID | None = None
     created: float = field(default_factory=time.time)
     finished: float | None = None
 
@@ -98,6 +100,8 @@ class ExportRequest:
     pending: PendingPolicy
     allow_unsupported: bool
     overwrite: bool
+    save_mapping: bool = False
+    mapping_days: int = 30
 
 
 @dataclass
@@ -124,6 +128,7 @@ class Engine:
         executor: Executor | None = None,
         max_documents: int = 16,
         max_jobs: int = 200,
+        mappings: MappingStore | None = None,
     ) -> None:
         self._factory = analyzer_factory or Analyzer
         self._executor = executor or ThreadPoolExecutor(1, thread_name_prefix="privacy-job")
@@ -135,6 +140,9 @@ class Engine:
         # One analyzer at a time: the models of another configuration are released.
         self._analyzer: tuple[str, Analyzer] | None = None
         self._analyzer_lock = threading.Lock()
+        # The encrypted store; its key is read from the keychain only when a mapping is
+        # saved or read.
+        self.mappings = mappings or MappingStore()
 
     def shutdown(self) -> None:
         self._executor.shutdown(wait=False, cancel_futures=True)
@@ -293,14 +301,33 @@ class Engine:
             raise ApiError(
                 422, "verification_failed", "Export verification failed: nothing was written."
             )
+        saved = None
+        if export.save_mapping:
+            # Before the output: an export asked to be reversible is written only if it is.
+            job.stage = "saving_mapping"
+            try:
+                saved = self.mappings.save(state.name, result.mapping, export.mapping_days)
+            except StoreUnavailable:
+                job.written = False
+                raise ApiError(
+                    503,
+                    "mapping_store_unavailable",
+                    "The mapping cannot be saved: the system's keychain is not available. "
+                    "Nothing was written.",
+                ) from None
         job.stage = "writing"
         try:
             write_output(export.output, result.data, overwrite=export.overwrite)
-        except FileExistsError:
-            raise ApiError(409, "output_exists", "The output file exists.") from None
-        except OSError:
+        except (FileExistsError, OSError) as error:
+            job.written = False
+            if saved is not None:
+                self.mappings.delete(saved.id)
+            if isinstance(error, FileExistsError):
+                raise ApiError(409, "output_exists", "The output file exists.") from None
             raise ApiError(500, "write_failed", "The output could not be written.") from None
         job.written = True
+        if saved is not None:
+            job.mapping_id = UUID(saved.id)
 
     def _analyzer_for(self, settings: EngineSettings) -> Analyzer:
         key = settings.model_dump_json()

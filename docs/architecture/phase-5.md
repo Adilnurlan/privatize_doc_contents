@@ -110,3 +110,34 @@ Placed in later steps:
 * native code and the network (step 4);
 * time and stream limits for hostile documents (step 3);
 * the engine started from the project (step 7).
+
+## Step 2: reversible mappings
+
+Decision and details: [ADR 0022](../adr/0022-reversible-mappings.md).
+
+| Module | Change |
+| --- | --- |
+| `engine/core/anonymization/mapping.py` | the mapping of an export (placeholder → type, originals); `restore` |
+| `engine/storage/keys.py` | the storage key in the system's key store (`keyring`, allowed backends only); a key file for tests |
+| `engine/storage/sealed.py` | AES-256-GCM sealing with a context bound to each record |
+| `engine/storage/mappings.py` | the encrypted SQLite store: save, list, entries, delete, delete all (with the key), expiry |
+| `engine/core/pipeline/files.py` | analysis files sealed with the storage key (`.analysis`); 0600 restored text |
+| `engine/api/app.py`, `service.py`, `schemas.py` | `save_mapping` and `mapping_days` on export; `/mappings` routes; `key_store` in health |
+| `engine/cli/main.py` | `--save-mapping`, `--keep-days`; `restore`; `mappings list / delete / delete-all`; the key store in `doctor` |
+| `apps/desktop` | the export checkbox; the "Восстановление" screen; retention and "delete all" in the settings |
+| `tests/conftest.py` | every test uses its own data folder and a key file; reaching the keychain fails the test |
+
+Checked:
+
+* no original in the store file, in logs, or beside the output;
+* nothing is written when the key store is unavailable;
+* a failed write takes its mapping away;
+* expiry and deletion work, and "delete all" removes the key;
+* records are bound to their id and dates;
+* unsafe backends are refused.
+
+The real macOS Keychain was checked once by hand, under a separate service name that
+was then deleted.
+
+Finding 5 of ADR 0021 (unencrypted analysis files) is fixed.
+

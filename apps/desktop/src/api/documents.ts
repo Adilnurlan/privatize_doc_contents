@@ -24,6 +24,9 @@ export interface ExportOptions {
   pending: "redact" | "fail";
   allow_unsupported: boolean;
   overwrite: boolean;
+  /** Keep the mapping in the engine's encrypted store (placeholders only). */
+  save_mapping: boolean;
+  mapping_days: number;
 }
 
 /** Export a reviewed document: anonymize, verify, write only if verification passed. */

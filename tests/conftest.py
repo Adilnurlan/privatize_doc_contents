@@ -12,8 +12,11 @@ from presidio_analyzer import LocalRecognizer, RecognizerResult
 from engine.config import EngineSettings
 from engine.core.detection.analyzer import Analyzer
 from engine.core.detection.models import DetectionMethod
+from engine.models.registry import MODELS_DIR_ENV, models_dir
 from engine.ocr import OCR_DISABLED_ENV
+from engine.paths import HOME_ENV
 from engine.recognizers.base import DETECTION_METHOD_KEY
+from engine.storage.keys import KEY_FILE_ENV
 
 
 class FakeKazakhNer(LocalRecognizer):
@@ -57,6 +60,30 @@ def _no_ocr_unless_asked(request: pytest.FixtureRequest, monkeypatch: pytest.Mon
     real OCR engine is used only by tests marked ``ocr``."""
     if request.node.get_closest_marker("ocr") is None:
         monkeypatch.setenv(OCR_DISABLED_ENV, "1")
+
+
+# The installed models, found before any test moves the data folder.
+_MODELS = models_dir()
+
+
+@pytest.fixture(autouse=True)
+def _private_data_of_the_test(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Tests never touch the user's data folder or Keychain: the data folder (token,
+    mapping store) is the test's own, and the storage key is kept in a file there. A
+    test that reaches the system's keychain fails."""
+    home = tmp_path_factory.mktemp("home")
+    monkeypatch.setenv(HOME_ENV, str(home))
+    monkeypatch.setenv(MODELS_DIR_ENV, str(_MODELS))
+    monkeypatch.setenv(KEY_FILE_ENV, str(home / "storage-key"))
+
+    import keyring
+
+    def refuse(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("a test reached the system keychain")
+
+    monkeypatch.setattr(keyring, "get_keyring", refuse)
 
 
 @pytest.fixture(scope="session")

@@ -64,7 +64,7 @@ function installBridge({ token, port }: { token: string; port: number }) {
 export class App {
   constructor(readonly page: Page) {}
 
-  async go(screen: "Главная" | "Проверка" | "Экспорт" | "Настройки") {
+  async go(screen: "Главная" | "Проверка" | "Экспорт" | "Восстановление" | "Настройки") {
     await this.page.getByRole("navigation").getByRole("button", { name: screen }).click();
   }
 
