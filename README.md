@@ -183,8 +183,9 @@ always checks it. Mappings: `"save_mapping": true` (and `"mapping_days"`) on
 `/redact` or `/process` saves one, and the job names it (`mapping_id`);
 `GET /api/v1/mappings`, `POST /api/v1/mappings/{id}/restore` (`{"text": …}`),
 `DELETE /api/v1/mappings/{id}` and `DELETE /api/v1/mappings` (all, and the key).
-A Python client on the standard library only, which checks the engine's proof before
-sending the token: `packages/python-sdk` (see its README).
+Clients that check the engine's proof before sending the token, with no dependencies:
+`packages/python-sdk` (Python, standard library only) and `packages/typescript-sdk`
+(TypeScript, for Node.js and the desktop window). See their READMEs.
 Endpoints and security: `docs/architecture/phase-3.md`; threats:
 `docs/adr/0021-threat-model.md`; mappings: `docs/adr/0022-reversible-mappings.md`.
 

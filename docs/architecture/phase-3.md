@@ -128,7 +128,7 @@ the full models, verification passed); `lsof` showed the only listening socket o
 | `src-tauri/src/engine.rs` | finding, starting and stopping the engine; reading the token |
 | `src-tauri/src/lib.rs` | the commands `engine_connection` and `engine_exit_code`; stopping the engine on exit |
 | `src-tauri/tauri.conf.json` | the window, the content security policy |
-| `src/api/client.ts` | calls to the API with the token; API errors |
+| `src/api/client.ts` | calls to the API with the token; API errors (since Phase 5: through the TypeScript SDK, [ADR 0026](../adr/0026-typescript-sdk.md)) |
 | `src/api/engine.ts` | the engine's state (starting, ready, stopped, unavailable), polled |
 | `src/components/` | the status in the header (engine, offline), the first screen |
 | `src/strings.ts` | the interface text, in Russian for now |

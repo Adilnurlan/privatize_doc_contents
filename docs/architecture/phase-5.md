@@ -228,3 +228,28 @@ Tests (`tests/sdk`):
 * the models against the API's schemas;
 * the standard library only.
 
+## Step 6: TypeScript SDK
+
+Decision: [ADR 0026](../adr/0026-typescript-sdk.md). Usage: `packages/typescript-sdk/README.md`.
+
+| Module | Change |
+| --- | --- |
+| `packages/typescript-sdk/src/client.ts` | `Client` and `Document`: the proof, reconnecting, jobs, review, export, mappings |
+| `packages/typescript-sdk/src/node.ts` | Node.js: the token file by the engine's rules, `node:http` to 127.0.0.1 |
+| `packages/typescript-sdk/src/fetch.ts` | a window: `fetch` with no redirect, cache or credentials |
+| `packages/typescript-sdk/src/proof.ts`, `errors.ts`, `types.ts` | the proof by WebCrypto; the errors by the engine's codes; the API's types |
+| `apps/desktop/src/api/*` | the window calls the API through the SDK, and checks the proof itself |
+| `packages/python-sdk/.../_http.py` | `engine_unreachable` when nothing answers, as in TypeScript |
+
+Tests:
+
+* the SDK against fake engines:
+  - an impostor gets no token;
+  - proxies are not used;
+  - a restart, and an engine that stops answering;
+  - error and job codes, batches;
+  - the token file;
+* the SDK against a real engine (sandboxed on macOS), from pytest;
+* the types against the API's schemas;
+* the window: its connection, and its end-to-end tests unchanged.
+

@@ -159,7 +159,7 @@ def test_waiting_for_a_job_has_a_limit(fake: tuple[int, type[_Fake]]) -> None:
 def test_no_engine_on_the_port() -> None:
     with pytest.raises(EngineUnavailable) as error:
         Client(free_port(), token=TOKEN).health()
-    assert error.value.code == "engine_unavailable"
+    assert error.value.code == "engine_unreachable"
 
 
 def test_only_loopback_and_real_ports() -> None:

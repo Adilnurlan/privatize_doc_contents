@@ -1,17 +1,13 @@
 // The review of one analysed document: its text, its detections, and decisions on them.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { api } from "./client";
-import type { Block, Decision, DetectedEntity } from "./types";
-
-/** At most this many decisions in one request (engine/api/schemas.py). */
-const DECISIONS_PER_REQUEST = 10_000;
+import { client } from "./client";
+import type { Decision } from "./types";
 
 export function useEntities(documentId: string | null) {
   return useQuery({
     queryKey: ["entities", documentId],
-    queryFn: async () =>
-      (await api<{ entities: DetectedEntity[] }>(`/documents/${documentId}/entities`)).entities,
+    queryFn: () => client.document(documentId!).entities(),
     enabled: documentId !== null,
     retry: false,
   });
@@ -20,7 +16,7 @@ export function useEntities(documentId: string | null) {
 export function useBlocks(documentId: string | null) {
   return useQuery({
     queryKey: ["blocks", documentId],
-    queryFn: async () => (await api<{ blocks: Block[] }>(`/documents/${documentId}/blocks`)).blocks,
+    queryFn: () => client.document(documentId!).blocks(),
     enabled: documentId !== null,
     staleTime: Infinity, // the text of an analysed document does not change
     retry: false,
@@ -40,17 +36,8 @@ function useRefresh(documentId: string) {
 export function useDecide(documentId: string) {
   const refresh = useRefresh(documentId);
   return useMutation({
-    mutationFn: async (decisions: Decision[]) => {
-      let changed = 0;
-      for (let i = 0; i < decisions.length; i += DECISIONS_PER_REQUEST) {
-        const result = await api<{ changed: number }>(`/documents/${documentId}/decisions`, {
-          method: "POST",
-          body: JSON.stringify({ decisions: decisions.slice(i, i + DECISIONS_PER_REQUEST) }),
-        });
-        changed += result.changed;
-      }
-      return changed;
-    },
+    // The SDK sends them in batches the engine accepts.
+    mutationFn: (decisions: Decision[]) => client.document(documentId).decide(decisions),
     onSettled: refresh,
   });
 }
@@ -59,13 +46,8 @@ export function useDecide(documentId: string) {
 export function useAddManual(documentId: string) {
   const refresh = useRefresh(documentId);
   return useMutation({
-    mutationFn: async (body: { value: string; entity_type: string }) =>
-      (
-        await api<{ added: number }>(`/documents/${documentId}/manual`, {
-          method: "POST",
-          body: JSON.stringify(body),
-        })
-      ).added,
+    mutationFn: (body: { value: string; entity_type: string }) =>
+      client.document(documentId).add(body.value, body.entity_type),
     onSettled: refresh,
   });
 }

@@ -1,4 +1,4 @@
-import { defineConfig } from "vite";
+import { defineConfig, searchForWorkspaceRoot } from "vite";
 import react from "@vitejs/plugin-react";
 // @ts-expect-error type error without @types/node package
 import process from "node:process";
@@ -24,6 +24,10 @@ export default defineConfig(() => ({
           port: 1421,
         }
       : undefined,
+    fs: {
+      // The engine's client is the TypeScript SDK, used from its source.
+      allow: [searchForWorkspaceRoot(process.cwd()), "../../packages/typescript-sdk/src"],
+    },
     watch: {
       // 3. tell Vite to ignore watching `src-tauri`
       ignored: ["**/src-tauri/**"],

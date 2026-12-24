@@ -125,7 +125,7 @@ test("reading order is by block, then by position", () => {
     id,
     kind: "paragraph",
     text: "",
-    origin: { page: null, part: null, sheet: null, cell: null, row: null, column: null, table: null, paragraph: null },
+    origin: { page: null, part: null, sheet: null, cell: null, row: null, column: null, table: null, paragraph: null, field: null },
   }));
   assert.deepEqual(inDocumentOrder([a, c, b], blocks).map((e) => e.id), [b.id, c.id, a.id]);
 });

@@ -2,8 +2,9 @@
 // and the engine keeps the documents themselves (also only in memory).
 import { useQuery } from "@tanstack/react-query";
 
-import { ApiError, api } from "./client";
-import type { DocumentReport, DocumentView, Job, JobAccepted } from "./types";
+import { client } from "./client";
+import { NotFound } from "./sdk";
+import type { Job, JobAccepted } from "./types";
 
 const POLL_MS = 500;
 
@@ -12,10 +13,7 @@ const POLL_MS = 500;
  * for `entities` (null: the engine's defaults).
  */
 export function analyze(path: string, entities: string[] | null): Promise<JobAccepted> {
-  return api<JobAccepted>("/analyze", {
-    method: "POST",
-    body: JSON.stringify(entities === null ? { path } : { path, entities }),
-  });
+  return client.startAnalyze(path, entities === null ? {} : { entities });
 }
 
 export interface ExportOptions {
@@ -31,18 +29,22 @@ export interface ExportOptions {
 
 /** Export a reviewed document: anonymize, verify, write only if verification passed. */
 export function redact(documentId: string, options: ExportOptions): Promise<JobAccepted> {
-  return api<JobAccepted>("/redact", {
-    method: "POST",
-    body: JSON.stringify({ document_id: documentId, ...options }),
+  return client.startRedact(documentId, options.output_path, {
+    mode: options.mode,
+    pending: options.pending,
+    allowUnsupported: options.allow_unsupported,
+    overwrite: options.overwrite,
+    saveMapping: options.save_mapping,
+    mappingDays: options.mapping_days,
   });
 }
 
 /** Forget a document in the engine; one the engine already forgot is fine. */
 export async function removeDocument(id: string): Promise<void> {
   try {
-    await api<void>(`/documents/${id}`, { method: "DELETE" });
+    await client.document(id).remove();
   } catch (error) {
-    if (!(error instanceof ApiError && error.status === 404)) throw error;
+    if (!(error instanceof NotFound)) throw error;
   }
 }
 
@@ -54,7 +56,7 @@ function finished(job: Job | undefined): boolean {
 export function useJob(id: string | null) {
   return useQuery({
     queryKey: ["job", id],
-    queryFn: () => api<Job>(`/jobs/${id}`),
+    queryFn: () => client.job(id!),
     enabled: id !== null,
     refetchInterval: (query) => (finished(query.state.data) || query.state.error ? false : POLL_MS),
     retry: false,
@@ -65,7 +67,7 @@ export function useJob(id: string | null) {
 export function useDocument(id: string | null, enabled: boolean) {
   return useQuery({
     queryKey: ["document", id],
-    queryFn: () => api<DocumentView>(`/documents/${id}`),
+    queryFn: () => client.document(id!).info(),
     enabled: id !== null && enabled,
     retry: false,
   });
@@ -75,7 +77,7 @@ export function useDocument(id: string | null, enabled: boolean) {
 export function useReport(documentId: string | null, attempt: string | null, enabled: boolean) {
   return useQuery({
     queryKey: ["report", documentId, attempt],
-    queryFn: () => api<DocumentReport>(`/documents/${documentId}/report`),
+    queryFn: () => client.document(documentId!).report(),
     enabled: documentId !== null && enabled,
     retry: false,
   });

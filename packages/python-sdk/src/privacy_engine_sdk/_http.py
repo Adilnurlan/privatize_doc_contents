@@ -53,16 +53,16 @@ class Http:
             payload = response.read()
         except (TimeoutError, ConnectionRefusedError, ConnectionResetError) as error:
             raise EngineUnavailable(
-                "engine_unavailable",
+                "engine_unreachable",
                 f"No engine answers on {HOST}:{self.port} ({type(error).__name__}).",
             ) from None
         except OSError as error:
             raise EngineUnavailable(
-                "engine_unavailable", f"The engine cannot be reached: {error.strerror or error}."
+                "engine_unreachable", f"The engine cannot be reached: {error.strerror or error}."
             ) from None
         except http.client.HTTPException as error:
             raise EngineUnavailable(
-                "engine_unavailable", f"The answer was not HTTP ({type(error).__name__})."
+                "engine_unreachable", f"The answer was not HTTP ({type(error).__name__})."
             ) from None
         finally:
             connection.close()
