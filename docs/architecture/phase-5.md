@@ -1,0 +1,112 @@
+# Phase 5: security and API
+
+Status: plan approved by the project owner on 2026-12-24; step 1 done.
+
+The core of the local API was built in Phase 3 (ADR 0011):
+
+* loopback only;
+* a token on every request;
+* Host and Origin checks;
+* restricted paths;
+* no values in logs or errors.
+
+Phase 5 adds what makes the MVP release:
+
+* reversible mappings, encrypted on the device;
+* defences against hostile documents;
+* offline behaviour checked by the operating system, not only inside the process;
+* the SDKs;
+* a packaged application.
+
+## Plan
+
+1. **Threat model.** An ADR covers four things:
+   - the assets: documents, detected values, mappings, the token;
+   - the adversaries: other users of the computer, web pages in a browser on it, hostile
+     documents, other programs of the same user;
+   - what is defended and what is not;
+   - an audit of what exists against it. Findings are fixed in this step when small, or
+     placed in a later step.
+2. **Reversible mappings, encrypted on the device.**
+   - Storage: placeholder → original in SQLite, each record sealed with AES-GCM. The
+     key is in the macOS Keychain.
+   - Main use: restore the originals in an AI service's answer that carries the
+     placeholders. Available as `restore` in the CLI, an API endpoint and a screen of
+     the application.
+   - Mappings are never part of an export, and a test checks this.
+   - Deletion: per document, all at once, and after the retention period.
+3. **Hostile documents.**
+   - Inputs: zip bombs in DOCX and XLSX, XML bombs, huge or broken PDFs, decompression
+     bombs in images, deep nesting.
+   - Limits on size, pages and time, with a clear error instead of a hang.
+   - A mutation fuzzer of our own, with no new dependency.
+   - Temporary files: their permissions, and their removal on failure.
+4. **Offline behaviour checked by the operating system.**
+   - The whole workflow runs under `sandbox-exec` with the network denied by the kernel:
+     every format, OCR, the server.
+   - `lsof` shows that the engine listens only on loopback and opens no outgoing
+     connection.
+   - The dependencies are audited for calls home (spaCy, Presidio, tokenizers,
+     onnxruntime).
+   - `scripts/verify_offline.sh` runs the checks and writes a report.
+5. **Python SDK** (`packages/python-sdk`).
+   - A client of the local API on the standard library only.
+   - Typed models; the token read from the application's file.
+   - Tests against a real server.
+6. **TypeScript SDK** (`packages/typescript-sdk`).
+   - Strict TypeScript on `fetch`, with no dependencies.
+   - The desktop application moves to it, so the API has one client.
+   - Tests against a real server.
+7. **Packaging and the MVP release.**
+   - The engine becomes a self-contained Tauri sidecar on python-build-standalone,
+     with no `uv` and no project checkout.
+   - Models (about 2.5 GB) are not in the installer. They are downloaded in a separate
+     step with the user's consent and checked against checksums; after that everything
+     works offline.
+   - `.app` and `.dmg` builds, without signing for now.
+   - The security tests and the offline check run again on the built application.
+8. **Closing.**
+   - A report of the security tests and a release checklist.
+   - The results in this document; the README.
+
+## Decisions of the plan
+
+* Mappings are saved only when the user ticks it at export; off by default. This
+  agrees with Phase 3's "no history".
+* The key is in the macOS Keychain through `keyring` (MIT), and records are sealed with
+  `cryptography` (Apache-2.0 / BSD). Both are new dependencies, and their licenses and
+  their own dependencies are checked before they are added.
+* Retention: 30 days by default, changeable in the settings, and "delete all".
+* Packaging is in Phase 5. The build is not signed or notarized (that needs an Apple
+  Developer account): macOS asks for confirmation on the first start.
+* Order: 1 to 8 as above.
+
+## Step 1: threat model and audit
+
+Decision, the model and every finding: [ADR 0021](../adr/0021-threat-model.md).
+
+| Module | Change |
+| --- | --- |
+| `engine/api/security.py` | `GET /api/v1/handshake`: the server's proof of the token; `new_token`; the data folder must be private |
+| `engine/api/server.py`, `engine/cli/main.py` | a new token at each start, once the port is held |
+| `engine/safe_logging.py` | a library's message withheld; tracebacks without exception messages; warnings without their text; MuPDF silent |
+| `engine/offline.py` | datagrams and every name lookup blocked |
+| `apps/desktop/src-tauri/src/engine.rs` | the proof checked (HMAC-SHA256 on the build's `sha2`, a random nonce) before the window gets the token |
+| `apps/desktop/src/api/client.ts` | the connection asked for again after the engine stopped answering or refused the token |
+
+The Rust crates used for the proof (`sha2`, `getrandom`, `serde_json`) were already in
+the application's build; they are now direct dependencies, and nothing was downloaded.
+
+Fixed:
+
+* another user posing as the engine on its port;
+* values in the log through library tracebacks;
+* gaps in the network guard;
+* a data folder others could write to.
+
+Placed in later steps:
+
+* analysis files with originals (step 2);
+* native code and the network (step 4);
+* time and stream limits for hostile documents (step 3);
+* the engine started from the project (step 7).

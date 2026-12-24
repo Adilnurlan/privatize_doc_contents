@@ -19,7 +19,7 @@ import uvicorn
 from fastapi import FastAPI
 
 from engine.api.app import create_app
-from engine.api.security import DEFAULT_ORIGINS, PathPolicy, load_or_create_token
+from engine.api.security import DEFAULT_ORIGINS, PathPolicy, new_token
 from engine.api.service import AnalyzerFactory, Engine
 
 __all__ = ["DEFAULT_PORT", "HOST", "bind", "serve", "server_config"]
@@ -72,8 +72,14 @@ def serve(
 ) -> None:
     """``exit_with``: a stream the parent holds open (the desktop application's pipe to
     stdin); the server stops when it is closed, also when the parent crashed."""
-    token, _ = load_or_create_token(token_dir)
     sock = bind(port)
+    # A new token once the port is ours: if it is taken (an engine already runs there),
+    # that engine's token stays valid.
+    try:
+        token, _ = new_token(token_dir)
+    except BaseException:
+        sock.close()
+        raise
     bound = sock.getsockname()[1]
     engine = Engine(analyzer_factory)
     paths = PathPolicy(tuple(roots)) if roots else PathPolicy()

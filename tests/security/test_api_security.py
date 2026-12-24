@@ -19,8 +19,10 @@ from engine.api.security import (
     TokenFileError,
     check_origins,
     load_or_create_token,
+    new_token,
+    server_proof,
 )
-from engine.api.server import bind, server_config
+from engine.api.server import bind, serve, server_config
 from engine.api.service import Engine
 from tests.api.helpers import AUTH, TOKEN, VALUES, Api, deterministic, make_api
 
@@ -81,6 +83,65 @@ def test_the_scheme_is_case_insensitive(api: Api) -> None:
 def test_no_interactive_docs(api: Api) -> None:
     assert api.client.get("/docs", headers=AUTH).status_code == 404
     assert api.client.get("/redoc", headers=AUTH).status_code == 404
+
+
+# --- the server proves itself --------------------------------------------------------
+
+NONCE = "n0nce-of-the-client_0123456789"
+
+
+def test_the_handshake_proves_the_token_without_asking_for_it(api: Api) -> None:
+    response = api.client.get(f"/api/v1/handshake?nonce={NONCE}")
+    assert response.status_code == 200
+    assert response.json() == {"proof": server_proof(TOKEN, NONCE)}
+    assert response.headers["cache-control"] == "no-store"
+    # The proof depends on the token and on the nonce.
+    assert server_proof(TOKEN + "x", NONCE) != server_proof(TOKEN, NONCE)
+    assert server_proof(TOKEN, NONCE + "x") != server_proof(TOKEN, NONCE)
+    assert TOKEN not in response.text
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "",
+        "nonce=",
+        "nonce=short",
+        f"nonce={'a' * 129}",
+        "nonce=a%20b" + "c" * 30,
+        f"nonce={NONCE}&nonce={NONCE}",
+    ],
+)
+def test_the_handshake_needs_one_proper_nonce(api: Api, query: str) -> None:
+    response = api.client.get(f"/api/v1/handshake?{query}")
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "bad_nonce"
+
+
+def test_the_proof_is_the_one_the_application_checks() -> None:
+    # The same value is pinned in apps/desktop/src-tauri/src/engine.rs.
+    assert server_proof(TOKEN, NONCE) == (
+        "b0297bbdd50f03f9d0ba4617c28f9234a7d9f27a30ade169043501789894265f"
+    )
+
+
+def test_the_handshake_is_get_only_and_checks_host_and_origin(api: Api) -> None:
+    assert api.client.post(f"/api/v1/handshake?nonce={NONCE}").status_code == 405
+    other_host = api.client.get(f"/api/v1/handshake?nonce={NONCE}", headers={"Host": "evil"})
+    assert other_host.status_code == 400
+    page = api.client.get(
+        f"/api/v1/handshake?nonce={NONCE}", headers={"Origin": "https://evil.example"}
+    )
+    assert page.status_code == 403
+    app = api.client.get(
+        f"/api/v1/handshake?nonce={NONCE}", headers={"Origin": "tauri://localhost"}
+    )
+    assert app.headers["access-control-allow-origin"] == "tauri://localhost"
+
+
+def test_only_the_handshake_is_served_without_the_token(api: Api) -> None:
+    assert api.client.get(f"/api/v1/handshake/x?nonce={NONCE}").status_code == 401
+    assert api.client.get(f"/api/v1/health?nonce={NONCE}").status_code == 401
 
 
 # --- host and origin --------------------------------------------------------------------
@@ -277,6 +338,49 @@ def test_an_unsafe_token_file_is_refused(tmp_path: Path) -> None:
     os.chmod(path, 0o600)
     with pytest.raises(TokenFileError, match="damaged"):
         load_or_create_token(tmp_path / "home")
+
+
+def test_a_new_token_replaces_the_old_one(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    first, path = load_or_create_token(home)
+    second, again = new_token(home)
+    assert again == path
+    assert second != first
+    assert load_or_create_token(home)[0] == second
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert [p.name for p in home.iterdir()] == ["api-token"]  # no temporary file left
+    # A link in its place is replaced, never written through.
+    target = tmp_path / "elsewhere"
+    target.write_text("kept")
+    path.unlink()
+    path.symlink_to(target)
+    new_token(home)
+    assert target.read_text() == "kept"
+    assert not path.is_symlink()
+
+
+def test_a_data_folder_others_can_write_to_is_refused(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    os.chmod(home, 0o777)  # noqa: S103 - the unsafe folder under test
+    with pytest.raises(TokenFileError, match="writable by others"):
+        new_token(home)
+    with pytest.raises(TokenFileError, match="writable by others"):
+        load_or_create_token(home)
+
+
+@pytest.mark.enable_socket
+def test_the_token_is_kept_when_the_port_is_taken(tmp_path: Path) -> None:
+    """An engine already on the port keeps working: its token is not replaced."""
+    home = tmp_path / "home"
+    token, _ = new_token(home)
+    held = bind(0)
+    try:
+        with pytest.raises(OSError, match="in use"):
+            serve(port=held.getsockname()[1], token_dir=home, analyzer_factory=deterministic)
+    finally:
+        held.close()
+    assert load_or_create_token(home)[0] == token
 
 
 # --- telemetry and the real server -------------------------------------------------------

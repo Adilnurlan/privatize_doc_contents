@@ -3,15 +3,22 @@
 //! The application starts `privacy-engine serve` from the project's virtual environment
 //! (Phase 3; a packaged engine is Phase 5), holds the child's standard input open, and
 //! closes it on exit: the engine stops when its stdin closes, also when the application
-//! crashed. The engine creates the per-install token; the application reads it from the
-//! engine's data folder and hands it to its own window only.
+//! crashed. The engine makes a new token each time it starts; the application reads it
+//! from the engine's data folder and hands it to its own window only.
+//!
+//! Before that, the engine must prove it holds the token. Another user of the computer
+//! can listen on the port while the engine is not running, and a window that sent the
+//! token there would give it away. The application asks `GET /api/v1/handshake?nonce=…`
+//! (no token needed) and checks the answer: an HMAC-SHA256 of its random nonce keyed with
+//! the token (`engine/api/security.py`, `server_proof`).
 //!
 //! Nothing here goes over the network: the engine listens on 127.0.0.1 only, and the
 //! virtual environment is used as it is (no `uv run`, which may sync packages).
 
 use std::env;
 use std::fs;
-use std::io;
+use std::io::{self, Read, Write};
+use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::Mutex;
@@ -24,6 +31,10 @@ pub const DEV_ORIGIN: &str = "http://localhost:1420";
 const TOKEN_FILE: &str = "api-token";
 const TOKEN_WAIT: Duration = Duration::from_secs(30);
 const STOP_WAIT: Duration = Duration::from_secs(5);
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
+const PROOF_CONTEXT: &[u8] = b"privacy-engine handshake v1\n";
+/// The longest answer to the handshake that is read.
+const MAX_ANSWER: u64 = 4096;
 
 /// Where the engine keeps its per-user files: the same rule as `engine/paths.py`.
 pub fn app_data_dir() -> Option<PathBuf> {
@@ -59,7 +70,10 @@ pub fn project_dir() -> PathBuf {
 /// The `privacy-engine` entry point of the project's virtual environment.
 pub fn engine_executable(project: &Path) -> PathBuf {
     if cfg!(target_os = "windows") {
-        project.join(".venv").join("Scripts").join("privacy-engine.exe")
+        project
+            .join(".venv")
+            .join("Scripts")
+            .join("privacy-engine.exe")
     } else {
         project.join(".venv").join("bin").join("privacy-engine")
     }
@@ -100,6 +114,93 @@ pub fn read_token(path: &Path) -> io::Result<String> {
     Ok(token)
 }
 
+/// HMAC-SHA256 (RFC 2104) over the SHA-256 the build already has.
+pub fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    const BLOCK: usize = 64;
+    let mut block = [0u8; BLOCK];
+    if key.len() > BLOCK {
+        block[..32].copy_from_slice(&Sha256::digest(key));
+    } else {
+        block[..key.len()].copy_from_slice(key);
+    }
+    let mut inner = Sha256::new();
+    inner.update(block.map(|b| b ^ 0x36));
+    inner.update(message);
+    let mut outer = Sha256::new();
+    outer.update(block.map(|b| b ^ 0x5c));
+    outer.update(inner.finalize());
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&outer.finalize());
+    out
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// What the program on the port answered to the handshake.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Proof {
+    /// The engine with this token.
+    Valid,
+    /// Something answered, without the proof for this token.
+    Invalid,
+}
+
+/// The proof the engine must give for `nonce`.
+pub fn expected_proof(token: &str, nonce: &str) -> String {
+    let mut message = PROOF_CONTEXT.to_vec();
+    message.extend_from_slice(nonce.as_bytes());
+    hex(&hmac_sha256(token.as_bytes(), &message))
+}
+
+/// Ask the program on the port to prove it holds `token`. An error: nothing listens, or
+/// it did not answer in time.
+pub fn handshake(port: u16, token: &str) -> io::Result<Proof> {
+    let mut random = [0u8; 32];
+    getrandom::fill(&mut random).map_err(|e| io::Error::other(e.to_string()))?;
+    let nonce = hex(&random);
+    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    let mut stream = TcpStream::connect_timeout(&address, HANDSHAKE_TIMEOUT)?;
+    stream.set_read_timeout(Some(HANDSHAKE_TIMEOUT))?;
+    stream.set_write_timeout(Some(HANDSHAKE_TIMEOUT))?;
+    write!(
+        stream,
+        "GET /api/v1/handshake?nonce={nonce} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\
+         Connection: close\r\n\r\n"
+    )?;
+    let mut answer = Vec::new();
+    stream.take(MAX_ANSWER).read_to_end(&mut answer)?;
+    Ok(check_answer(&answer, &expected_proof(token, &nonce)))
+}
+
+/// Whether an HTTP answer is a 200 whose JSON body carries `expected` as its proof.
+pub fn check_answer(answer: &[u8], expected: &str) -> Proof {
+    let text = String::from_utf8_lossy(answer);
+    let Some((head, body)) = text.split_once("\r\n\r\n") else {
+        return Proof::Invalid;
+    };
+    let status_ok = head.lines().next().is_some_and(|line| {
+        let mut parts = line.split_whitespace();
+        parts.next().is_some_and(|v| v.starts_with("HTTP/1.")) && parts.next() == Some("200")
+    });
+    if !status_ok {
+        return Proof::Invalid;
+    }
+    let proof = serde_json::from_str::<serde_json::Value>(body.trim())
+        .ok()
+        .and_then(|v| v.get("proof").and_then(|p| p.as_str()).map(str::to_owned));
+    match proof {
+        Some(proof) if constant_time_eq(proof.as_bytes(), expected.as_bytes()) => Proof::Valid,
+        _ => Proof::Invalid,
+    }
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
 #[derive(Default)]
 struct Running {
     child: Option<Child>,
@@ -120,7 +221,10 @@ pub struct Connection {
 
 impl Engine {
     pub fn new() -> Self {
-        Self { running: Mutex::new(Running::default()), start_error: Mutex::new(None) }
+        Self {
+            running: Mutex::new(Running::default()),
+            start_error: Mutex::new(None),
+        }
     }
 
     /// Start the engine. When the port is taken (an engine the user started himself with
@@ -158,7 +262,8 @@ impl Engine {
         *self.start_error.lock().expect("engine state") = Some(message.to_string());
     }
 
-    /// The base URL and the token; waits for the engine to write the token.
+    /// The base URL and the token, once the engine on the port has proved it holds the
+    /// token. Waits for the engine to start and to write its new token.
     pub fn connection(&self) -> Result<Connection, String> {
         if let Some(error) = self.start_error.lock().expect("engine state").clone() {
             return Err(error);
@@ -167,22 +272,35 @@ impl Engine {
             .ok_or("The engine's data folder is unknown.")?
             .join(TOKEN_FILE);
         let deadline = Instant::now() + TOKEN_WAIT;
+        let mut answered_without_proof = false;
         loop {
             match read_token(&path) {
-                Ok(token) => {
-                    return Ok(Connection {
-                        base_url: format!("http://127.0.0.1:{PORT}/api/v1"),
-                        token,
-                    });
-                }
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                    if Instant::now() >= deadline {
-                        return Err("The engine did not start in time.".to_string());
+                Ok(token) => match handshake(PORT, &token) {
+                    Ok(Proof::Valid) => {
+                        return Ok(Connection {
+                            base_url: format!("http://127.0.0.1:{PORT}/api/v1"),
+                            token,
+                        });
                     }
-                    thread::sleep(Duration::from_millis(200));
-                }
+                    // The engine may not have written its new token yet: read it again.
+                    Ok(Proof::Invalid) => answered_without_proof = true,
+                    Err(_) => answered_without_proof = false, // not listening yet
+                },
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                 Err(error) => return Err(format!("The engine's token cannot be used: {error}.")),
             }
+            if Instant::now() >= deadline {
+                return Err(if answered_without_proof {
+                    format!(
+                        "Another program answers on the engine's port {PORT} and cannot prove \
+                         it is the engine. Nothing was sent to it. Close that program, or \
+                         restart the computer, then open the application again."
+                    )
+                } else {
+                    "The engine did not start in time.".to_string()
+                });
+            }
+            thread::sleep(Duration::from_millis(200));
         }
     }
 
@@ -226,7 +344,10 @@ mod tests {
 
     #[test]
     fn serve_args_listen_on_the_port_and_exit_with_stdin() {
-        assert_eq!(serve_args(8765, false), ["serve", "--port", "8765", "--exit-with-stdin"]);
+        assert_eq!(
+            serve_args(8765, false),
+            ["serve", "--port", "8765", "--exit-with-stdin"]
+        );
         let dev = serve_args(8765, true);
         assert_eq!(&dev[4..], ["--allow-origin", DEV_ORIGIN]);
     }
@@ -243,6 +364,112 @@ mod tests {
         let project = project_dir();
         assert!(project.join("pyproject.toml").exists());
         assert!(project.join("engine").join("api").exists());
+    }
+
+    #[test]
+    fn hmac_matches_rfc_4231() {
+        // Test cases 1, 2 and 6 (a key longer than a block).
+        assert_eq!(
+            hex(&hmac_sha256(&[0x0b; 20], b"Hi There")),
+            "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"
+        );
+        assert_eq!(
+            hex(&hmac_sha256(b"Jefe", b"what do ya want for nothing?")),
+            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+        );
+        assert_eq!(
+            hex(&hmac_sha256(
+                &[0xaa; 131],
+                b"Test Using Larger Than Block-Size Key - Hash Key First"
+            )),
+            "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"
+        );
+    }
+
+    #[test]
+    fn the_proof_is_the_engines() {
+        // The same value as engine.api.security.server_proof("t" * 43, "n0nce-…").
+        let token = "t".repeat(43);
+        assert_eq!(
+            expected_proof(&token, "n0nce-of-the-client_0123456789"),
+            "b0297bbdd50f03f9d0ba4617c28f9234a7d9f27a30ade169043501789894265f"
+        );
+    }
+
+    #[test]
+    fn only_a_200_with_the_right_proof_is_valid() {
+        let ok = |body: &str| format!("HTTP/1.1 200 OK\r\ncontent-type: x\r\n\r\n{body}");
+        assert_eq!(
+            check_answer(ok(r#"{"proof":"abc"}"#).as_bytes(), "abc"),
+            Proof::Valid
+        );
+        assert_eq!(
+            check_answer(ok(r#"{"proof":"abd"}"#).as_bytes(), "abc"),
+            Proof::Invalid
+        );
+        assert_eq!(
+            check_answer(ok(r#"{"proof":"ab"}"#).as_bytes(), "abc"),
+            Proof::Invalid
+        );
+        assert_eq!(
+            check_answer(ok("not json").as_bytes(), "abc"),
+            Proof::Invalid
+        );
+        assert_eq!(check_answer(ok("{}").as_bytes(), "abc"), Proof::Invalid);
+        let refused = "HTTP/1.1 401 Unauthorized\r\n\r\n{\"proof\":\"abc\"}";
+        assert_eq!(check_answer(refused.as_bytes(), "abc"), Proof::Invalid);
+        assert_eq!(check_answer(b"garbage", "abc"), Proof::Invalid);
+    }
+
+    #[test]
+    fn a_program_without_the_token_is_not_the_engine() {
+        // A stand-in on a free port that answers like the engine, with another token.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                // The whole request, as a server reads it, before answering.
+                let mut request = Vec::new();
+                let mut byte = [0u8; 1];
+                while !request.ends_with(b"\r\n\r\n") && stream.read(&mut byte).unwrap() == 1 {
+                    request.push(byte[0]);
+                }
+                let line = String::from_utf8_lossy(&request).to_string();
+                let nonce = line
+                    .split("nonce=")
+                    .nth(1)
+                    .unwrap()
+                    .split(' ')
+                    .next()
+                    .unwrap();
+                let proof = expected_proof("the-real-token-of-this-stand-in-0123456789", nonce);
+                let body = format!("{{\"proof\":\"{proof}\"}}");
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        let token = "the-real-token-of-this-stand-in-0123456789";
+        assert_eq!(handshake(port, token).unwrap(), Proof::Valid);
+        assert_eq!(handshake(port, &"x".repeat(43)).unwrap(), Proof::Invalid);
+        server.join().unwrap();
+    }
+
+    /// Against a real engine: `PRIVACY_ENGINE_TEST_PORT` and `PRIVACY_ENGINE_HOME` of a
+    /// running `privacy-engine serve`. Run with `cargo test -- --ignored`.
+    #[test]
+    #[ignore = "needs a running engine"]
+    fn a_running_engine_proves_its_token() {
+        let port: u16 = env::var("PRIVACY_ENGINE_TEST_PORT")
+            .unwrap()
+            .parse()
+            .unwrap();
+        let token = read_token(&app_data_dir().unwrap().join(TOKEN_FILE)).unwrap();
+        assert_eq!(handshake(port, &token).unwrap(), Proof::Valid);
+        assert_eq!(handshake(port, &"x".repeat(43)).unwrap(), Proof::Invalid);
     }
 
     #[cfg(unix)]

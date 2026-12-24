@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 
-import { ApiError, api, engineExitCode } from "./client";
+import { ApiError, api, engineExitCode, forgetConnection } from "./client";
 import type { Health } from "./types";
 
 export type EngineState =
@@ -10,12 +10,15 @@ export type EngineState =
   | { kind: "unavailable"; message: string };
 
 async function engineState(): Promise<EngineState> {
+  // While the engine this application started is not running, whatever listens on the
+  // port proves itself again at each poll: another user's program may have taken it.
+  const exitCode = await engineExitCode().catch(() => null);
+  if (exitCode !== null) forgetConnection();
   try {
     return { kind: "ready", health: await api<Health>("/health") };
   } catch (error) {
     // The engine we started may have stopped (a port taken by another program, a
     // missing model folder); an engine started by hand on the port still answers above.
-    const exitCode = await engineExitCode().catch(() => null);
     if (exitCode !== null) return { kind: "stopped", exitCode };
     if (error instanceof ApiError && error.code === "engine_unavailable") {
       return { kind: "unavailable", message: error.message };

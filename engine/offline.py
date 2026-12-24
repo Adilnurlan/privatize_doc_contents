@@ -2,8 +2,13 @@
 
 The engine must never reach the network while processing documents. Model loading is
 already configured to use local files only; this guard is defence in depth: it makes any
-outbound connection or DNS lookup from this process fail loudly instead of silently
-leaking data or downloading something.
+outbound connection, datagram or name lookup from Python code in this process fail
+loudly instead of silently leaking data or downloading something.
+
+It works on Python's ``socket`` module. Native code (a library's own C or Rust) and
+other programs are outside it: the operating system's sandbox covers those (Phase 5).
+Sockets of the local families (Unix domain) are allowed; listening on loopback, as the
+local API does, is not an outbound connection.
 """
 
 from __future__ import annotations
@@ -47,6 +52,21 @@ def _guarded_connect(original: Callable[..., Any]) -> Callable[..., Any]:
     return connect
 
 
+def _guarded_send(original: Callable[..., Any], address_at: int) -> Callable[..., Any]:
+    """``sendto`` and ``sendmsg`` with an address: a datagram needs no ``connect``."""
+
+    def send(self: socket.socket, *args: Any) -> Any:
+        if self.family in _LOCAL_FAMILIES or len(args) <= address_at:
+            return original(self, *args)
+        return _deny()
+
+    return send
+
+
+# Name lookups other than getaddrinfo: each can send a DNS query.
+_LOOKUPS = ("gethostbyname", "gethostbyname_ex", "gethostbyaddr", "getnameinfo")
+
+
 def is_network_blocked() -> bool:
     return bool(_originals)
 
@@ -61,10 +81,20 @@ def block_network() -> None:
     _originals["connect_ex"] = socket.socket.connect_ex
     _originals["create_connection"] = socket.create_connection
     _originals["getaddrinfo"] = socket.getaddrinfo
+    _originals["sendto"] = socket.socket.sendto
+    _originals["sendmsg"] = socket.socket.sendmsg
+    for name in _LOOKUPS:
+        _originals[name] = getattr(socket, name)
     socket.socket.connect = _guarded_connect(_originals["connect"])  # type: ignore[method-assign]
     socket.socket.connect_ex = _guarded_connect(_originals["connect_ex"])  # type: ignore[method-assign]
+    # sendto(data, address) / sendto(data, flags, address); sendmsg(buffers, ancdata,
+    # flags, address).
+    socket.socket.sendto = _guarded_send(_originals["sendto"], 1)  # type: ignore[method-assign]
+    socket.socket.sendmsg = _guarded_send(_originals["sendmsg"], 3)  # type: ignore[method-assign]
     socket.create_connection = _deny
     socket.getaddrinfo = _deny
+    for name in _LOOKUPS:
+        setattr(socket, name, _deny)
 
 
 def unblock_network() -> None:
@@ -73,8 +103,12 @@ def unblock_network() -> None:
         return
     socket.socket.connect = _originals.pop("connect")  # type: ignore[method-assign]
     socket.socket.connect_ex = _originals.pop("connect_ex")  # type: ignore[method-assign]
+    socket.socket.sendto = _originals.pop("sendto")  # type: ignore[method-assign]
+    socket.socket.sendmsg = _originals.pop("sendmsg")  # type: ignore[method-assign]
     socket.create_connection = _originals.pop("create_connection")
     socket.getaddrinfo = _originals.pop("getaddrinfo")
+    for name in _LOOKUPS:
+        setattr(socket, name, _originals.pop(name))
 
 
 @contextmanager

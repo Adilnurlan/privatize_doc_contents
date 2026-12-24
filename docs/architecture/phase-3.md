@@ -60,7 +60,8 @@ screen needs them, and going around the API would make a second route to the eng
 * **Token.** `api-token` in the application data folder (`PRIVACY_ENGINE_HOME`, or
   `~/Library/Application Support/privacy-engine` on macOS): 43 random URL-safe
   characters, mode 0600, created without following links; a file others can read, a
-  link, or a file of another user is refused. `Authorization: Bearer <token>` on every
+  link, or a file of another user is refused. (Since Phase 5, step 1: a new token at
+  each start, and the server proves it holds it with `GET /handshake`; ADR 0021.) `Authorization: Bearer <token>` on every
   request, unknown paths included, compared in constant time; never from the query.
 * **Host and Origin.** Only `127.0.0.1:<port>` and `localhost:<port>` are served (DNS
   rebinding: a page that points its own name at 127.0.0.1 still sends its name). A

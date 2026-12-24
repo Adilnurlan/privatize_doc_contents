@@ -37,7 +37,10 @@ pub fn run() {
             app.state::<Engine>().start();
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![engine_connection, engine_exit_code])
+        .invoke_handler(tauri::generate_handler![
+            engine_connection,
+            engine_exit_code
+        ])
         .build(tauri::generate_context!())
         .expect("error while building the application");
     app.run(|handle, event| {

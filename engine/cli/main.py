@@ -616,24 +616,16 @@ def serve(
 ) -> None:
     """Run the local API on 127.0.0.1 (never on another address). Every request needs the
     token from the token file; nothing about documents is logged."""
-    from engine.api.security import (
-        DEFAULT_ORIGINS,
-        TokenFileError,
-        check_origins,
-        load_or_create_token,
-    )
+    from engine.api.security import DEFAULT_ORIGINS, TokenFileError, check_origins, token_path
     from engine.api.server import serve as run
 
     try:
         origins = check_origins((*DEFAULT_ORIGINS, *(allow_origin or ())))
     except ValueError as error:
         raise typer.BadParameter(str(error), param_hint="--allow-origin") from None
-    try:
-        _, token_file = load_or_create_token()
-    except (TokenFileError, OSError) as error:
-        _err(f"error: {error}")
-        raise typer.Exit(EXIT_ERROR) from None
-    _err(f"local API on http://127.0.0.1:{port}/api/v1 (token in {token_file})")
+    _err(
+        f"local API on http://127.0.0.1:{port}/api/v1 (a new token in {token_path()} at each start)"
+    )
     try:
         run(
             port=port,
@@ -641,6 +633,9 @@ def serve(
             origins=origins,
             exit_with=sys.stdin.buffer if exit_with_stdin else None,
         )
+    except TokenFileError as error:
+        _err(f"error: {error}")
+        raise typer.Exit(EXIT_ERROR) from None
     except OSError as error:
         _err(f"error: cannot listen on 127.0.0.1:{port}: {error.strerror}")
         raise typer.Exit(EXIT_ERROR) from None

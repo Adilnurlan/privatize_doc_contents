@@ -145,10 +145,15 @@ TOKEN=$(cat ~/Library/Application\ Support/privacy-engine/api-token)   # macOS
 curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8765/api/v1/health
 ```
 
-Every request needs the per-install token; only absolute paths inside the allowed
-folders (default: your home folder, without hidden folders) are read or written;
-documents and analyses stay in the server's memory. Endpoints and security:
-`docs/architecture/phase-3.md`.
+Every request needs the token, which the server makes anew each time it starts (read
+the file again after a restart). Only absolute paths inside the allowed folders are read
+or written (default: your home folder, without hidden folders), and documents and
+analyses stay in the server's memory. Before sending the token, a client can check that
+the engine is the one listening: `GET /api/v1/handshake?nonce=<22–128 letters, digits, -
+or _>` answers, without the token, with the HMAC-SHA256 of
+`"privacy-engine handshake v1\n" + nonce` keyed with the token. The desktop application
+always checks it. Endpoints and security: `docs/architecture/phase-3.md`; threats:
+`docs/adr/0021-threat-model.md`.
 
 ## Desktop application
 

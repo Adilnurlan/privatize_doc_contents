@@ -1,9 +1,15 @@
 """Security of the local API: the token, the request guard, and the file path policy.
 
-* **Token.** One random token per install, in ``api-token`` in the application data
-  directory, created with mode 0600 in a 0700 directory. A token file that others can
-  read, or that another user owns, is refused. Every request carries it as
+* **Token.** A random token in ``api-token`` in the application data directory, mode
+  0600 in a 0700 directory, made anew each time the server starts (once it holds its
+  port). A token file that others can read, or that another user owns, is refused, and
+  so is a data directory others can write to. Every request carries the token as
   ``Authorization: Bearer <token>``; it is compared in constant time.
+* **The server proves itself.** Another user of the computer can listen on the port
+  while the engine is not running. A client that sent the token there would give it
+  away. So before it sends anything, a client asks ``GET /api/v1/handshake?nonce=…``.
+  This needs no token, and the answer is an HMAC of its nonce with the token
+  (:func:`server_proof`), which only a holder of the token can compute.
 * **Guard.** Only ``Host: 127.0.0.1:<port>`` or ``localhost:<port>`` is served (a web
   page that rebinds its own domain to 127.0.0.1 sends its own host name), only listed
   ``Origin`` values are accepted (a page in a browser always sends one), and request
@@ -21,6 +27,7 @@ Error messages never contain a path or a value: a path may hold a person's name.
 from __future__ import annotations
 
 import hmac
+import json
 import os
 import re
 import secrets
@@ -29,6 +36,7 @@ import sys
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import parse_qs
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -37,6 +45,7 @@ from engine.paths import app_data_dir
 
 __all__ = [
     "DEFAULT_ORIGINS",
+    "HANDSHAKE_PATH",
     "MAX_BODY_BYTES",
     "TOKEN_FILE",
     "PathPolicy",
@@ -44,6 +53,9 @@ __all__ = [
     "TokenFileError",
     "check_origins",
     "load_or_create_token",
+    "new_token",
+    "server_proof",
+    "token_path",
 ]
 
 TOKEN_FILE = "api-token"  # noqa: S105 - a file name, not a secret
@@ -75,10 +87,13 @@ class TokenFileError(RuntimeError):
     """The token file exists but is unsafe or unreadable."""
 
 
+def token_path(directory: Path | None = None) -> Path:
+    return (directory or app_data_dir()) / TOKEN_FILE
+
+
 def load_or_create_token(directory: Path | None = None) -> tuple[str, Path]:
     """The install's token and its file, created on first use."""
-    directory = directory or app_data_dir()
-    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    directory = _private_directory(directory or app_data_dir())
     path = directory / TOKEN_FILE
     try:
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW, 0o600)
@@ -90,7 +105,50 @@ def load_or_create_token(directory: Path | None = None) -> tuple[str, Path]:
     return token, path
 
 
+def new_token(directory: Path | None = None) -> tuple[str, Path]:
+    """A new token in the token file, replacing the old one: a token that leaked (sent to
+    a program that held the port) stops working when the engine starts again."""
+    directory = _private_directory(directory or app_data_dir())
+    path = directory / TOKEN_FILE
+    token = secrets.token_urlsafe(32)
+    temporary = directory / f".{TOKEN_FILE}.{secrets.token_hex(8)}"
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="ascii") as handle:
+            handle.write(token + "\n")
+        os.replace(temporary, path)  # replaces a link itself, never what it points to
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+    return token, path
+
+
+def _private_directory(directory: Path) -> Path:
+    """The data directory, created 0700; refused if another user owns it or others may
+    write to it (they could put their own token file there)."""
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if sys.platform != "win32":
+        info = os.stat(directory)
+        if info.st_uid != os.getuid():
+            raise TokenFileError("the data folder belongs to another user")
+        if info.st_mode & 0o022:
+            raise TokenFileError("the data folder is writable by others")
+    return directory
+
+
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+
+
+# --- the server's proof -----------------------------------------------------------------
+
+HANDSHAKE_PATH = "/api/v1/handshake"
+_PROOF_CONTEXT = b"privacy-engine handshake v1\n"
+_NONCE = re.compile(r"[A-Za-z0-9_-]{22,128}")
+
+
+def server_proof(token: str, nonce: str) -> str:
+    """HMAC-SHA256 of the client's nonce, keyed with the token, in hex."""
+    return hmac.new(token.encode(), _PROOF_CONTEXT + nonce.encode(), "sha256").hexdigest()
 
 
 def _read_token(path: Path) -> str:
@@ -159,6 +217,10 @@ class RequestGuard:
             await _preflight(send, origin)
             return
 
+        if scope["path"] == HANDSHAKE_PATH:
+            await self._handshake(scope, send, origin)
+            return
+
         authorizations = headers.get(b"authorization", [])
         if len(authorizations) != 1 or not _bearer_matches(authorizations[0], self.token):
             await _respond(send, 401, "unauthorized", "A valid token is required.", origin)
@@ -186,6 +248,31 @@ class RequestGuard:
             await send(message)
 
         await self.app(scope, limited_receive, send_with_cors)
+
+    async def _handshake(self, scope: Scope, send: Send, origin: bytes | None) -> None:
+        """The proof for the client's nonce; no token needed, nothing else answered."""
+        if scope["method"] != "GET":
+            await _respond(send, 405, "method_not_allowed", "Use GET.", origin)
+            return
+        nonces = parse_qs(scope.get("query_string", b"").decode("latin-1")).get("nonce", [])
+        if len(nonces) != 1 or not _NONCE.fullmatch(nonces[0]):
+            await _respond(
+                send,
+                400,
+                "bad_nonce",
+                "A nonce of 22 to 128 characters (letters, digits, - and _) is required.",
+                origin,
+            )
+            return
+        body = json.dumps({"proof": server_proof(self.token.decode(), nonces[0])}).encode()
+        headers = [
+            (b"content-type", b"application/json"),
+            (b"content-length", str(len(body)).encode()),
+            (b"cache-control", b"no-store"),
+            *(_cors_headers(origin) if origin else []),
+        ]
+        await send({"type": "http.response.start", "status": 200, "headers": headers})
+        await send({"type": "http.response.body", "body": body})
 
 
 def _bearer_matches(header: bytes, token: bytes) -> bool:
