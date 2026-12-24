@@ -217,18 +217,28 @@ class OoxmlPackage:
 
     # --- writing ---------------------------------------------------------------------
 
-    def rebuild(self, changed: set[str], removed: frozenset[str] = frozenset()) -> bytes:
-        """The package with the cached trees of ``changed`` parts serialized anew."""
+    def rebuild(
+        self,
+        changed: set[str],
+        removed: frozenset[str] = frozenset(),
+        replaced: dict[str, bytes] | None = None,
+    ) -> bytes:
+        """The package with the cached trees of ``changed`` parts serialized anew and the
+        ``replaced`` binary parts written with their new bytes."""
+        replaced = replaced or {}
         output = io.BytesIO()
         with zipfile.ZipFile(output, "w") as archive:
             for info in self.infos:
                 if info.filename in removed:
                     continue
-                data = (
-                    serialize_xml(self._trees[info.filename], self._declarations[info.filename])
-                    if info.filename in changed
-                    else self.read(info.filename)
-                )
+                if info.filename in replaced:
+                    data = replaced[info.filename]
+                elif info.filename in changed:
+                    data = serialize_xml(
+                        self._trees[info.filename], self._declarations[info.filename]
+                    )
+                else:
+                    data = self.read(info.filename)
                 copy = zipfile.ZipInfo(info.filename, date_time=info.date_time)
                 copy.compress_type = info.compress_type
                 copy.external_attr = info.external_attr

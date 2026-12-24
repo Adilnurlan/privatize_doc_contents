@@ -33,6 +33,10 @@ from engine.core.document_ir.models import (
     DocumentIR,
     TextBlock,
 )
+from engine.ocr.base import OcrSource
+from engine.ocr.image_text import ImageCounts, metadata_warning, read_image
+from engine.ocr.images import image_format
+from engine.ocr.layout import OcrBlock
 from engine.parsers.base import DocumentError, SourceFile
 from engine.parsers.ooxml.package import CONTENT_TYPES, REL_NS, OoxmlPackage, parse_xml
 
@@ -47,6 +51,7 @@ __all__ = [
     "RELS_TYPE",
     "THUMBNAIL_REL",
     "Block",
+    "ImageBlock",
     "OoxmlModel",
     "Segment",
     "Slot",
@@ -61,11 +66,12 @@ __all__ = [
     "is_font",
     "is_media",
     "iso_to_text",
-    "media_warning",
+    "media_warnings",
     "read_app",
     "read_core",
     "read_custom",
     "read_drawing",
+    "read_media",
     "read_other_xml",
     "read_relationships",
     "serial_to_text",
@@ -279,11 +285,23 @@ class Block:
     origin: BlockOrigin
 
 
+@dataclass(frozen=True, slots=True)
+class ImageBlock:
+    """An OCR paragraph of an image part (ADR 0019)."""
+
+    id: str
+    part: str
+    block: OcrBlock
+
+
 @dataclass
 class OoxmlModel:
     package: OoxmlPackage
     slots: list[Slot] = field(default_factory=list)
     blocks: list[Block] = field(default_factory=list)
+    image_blocks: dict[str, ImageBlock] = field(default_factory=dict)
+    rasters: list[str] = field(default_factory=list)  # PNG and JPEG parts
+    image_counts: ImageCounts = field(default_factory=ImageCounts)
     warnings: list[ProcessingWarning] = field(default_factory=list)
     thumbnails: list[str] = field(default_factory=list)
     _slot_ids: dict[tuple[etree._Element, str | None], int] = field(
@@ -576,13 +594,25 @@ def is_vml(package: OoxmlPackage, name: str) -> bool:
     return name.lower().endswith(".vml") or package.content_type(name).endswith("vmlDrawing")
 
 
-def media_warning(count: int) -> ProcessingWarning:
-    return ProcessingWarning(
-        code="images_not_inspected",
-        count=count,
-        message=f"{count} image(s) were not inspected: text in images is not detected (OCR "
-        "is not available yet). Check them yourself.",
-    )
+def read_media(model: OoxmlModel, name: str, ocr: OcrSource | None) -> None:
+    """Read an image part with OCR (PNG and JPEG; other formats are counted as not
+    inspected). Every PNG and JPEG part loses its metadata on export."""
+    data = model.package.read(name)
+    raster = image_format(data) is not None
+    if raster:
+        model.rasters.append(name)
+    engine = ocr() if raster and ocr is not None else None
+    for block in read_image(data, engine, model.image_counts) or ():
+        if block.text.strip():
+            block_id = f"{name}#ocr{block.number}"
+            model.image_blocks[block_id] = ImageBlock(block_id, name, block)
+
+
+def media_warnings(model: OoxmlModel) -> list[ProcessingWarning]:
+    warnings = model.image_counts.warnings()
+    if model.rasters:
+        warnings.append(metadata_warning(len(model.rasters)))
+    return warnings
 
 
 def embedded_warning(count: int) -> ProcessingWarning:
@@ -645,7 +675,16 @@ def to_document(
         format=document_format,
         source_name=source.name,
         source_sha256=source.sha256,
-        blocks=tuple(
-            TextBlock(id=b.id, kind=b.kind, text=b.text, origin=b.origin) for b in model.blocks
+        blocks=(
+            *(TextBlock(id=b.id, kind=b.kind, text=b.text, origin=b.origin) for b in model.blocks),
+            *(
+                TextBlock(
+                    id=b.id,
+                    kind=BlockKind.IMAGE_TEXT,
+                    text=b.block.text,
+                    origin=BlockOrigin(part=b.part),
+                )
+                for b in model.image_blocks.values()
+            ),
         ),
     )

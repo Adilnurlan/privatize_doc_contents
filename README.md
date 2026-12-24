@@ -55,7 +55,8 @@ uv sync                                   # dependencies and spaCy pipelines
 uv sync --group export
 uv run --no-sync python scripts/export_kazakh_ner.py
 uv sync                                   # drop the export-only packages again
-# OCR of scanned pages (optional; without it scans refuse the export):
+# OCR of scanned pages and images (optional; without it scans and image files refuse
+# the export, and images in documents are reported as not inspected):
 brew install tesseract
 uv run --no-sync python scripts/install_ocr_models.py   # kaz/rus/eng models, ~38 MB
 uv run privacy-engine doctor              # everything present and verified?
@@ -76,8 +77,8 @@ privacy-engine process contract.txt                 # analyze + anonymize, no re
   text and type, or the same normalized value: `12.08.1992` and `12 августа 1992`,
   `87011234567` and `+7 701 123 4567`); `a1` / `r1` decide one occurrence only. `--approve-text` and
   `--reject-text` decide a value without the interactive loop.
-* Formats: plain text, CSV/TSV, DOCX, XLSX and PDF. The format is detected from the
-  file's content; `privacy-engine doctor` lists what is supported.
+* Formats: plain text, CSV/TSV, DOCX, XLSX, PDF, and PNG and JPEG images. The format is
+  detected from the file's content; `privacy-engine doctor` lists what is supported.
   Analysis files from Phase 1 are refused: run `analyze` again.
 * Documents with content that cannot be inspected (embedded objects, macros, an Excel
   shared-workbook change history) are refused on export unless `--allow-unsupported` is
@@ -88,6 +89,13 @@ privacy-engine process contract.txt                 # analyze + anonymize, no re
   pages OCR is unsure of refuse the export until you confirm (`--allow-unsupported`).
   Without OCR, scanned pages and text that cannot be read refuse the export. Check the
   pages named in a `pdf_layout_changed` warning.
+* Images (PNG and JPEG files; PNG and JPEG images in DOCX, XLSX and on PDF pages with
+  text) are read with OCR when it is installed: values found in them are removed from
+  the pixels (a placeholder is drawn there, or the area is filled black) and the output's
+  images are read again. Every image is written without its metadata (EXIF with the
+  location, XMP, comments). Images OCR is unsure of refuse the export until you confirm;
+  icons are skipped, and images in other formats (EMF, WMF, SVG, GIF, TIFF) are reported
+  as not inspected. Check images yourself: OCR misreads and misses text.
 * XLSX: a value found in a sheet name, defined name or table name refuses the export
   (formulas refer to those names): rename it in Excel, or reject that detection. So
   does a date in a pivot table's cache (it must stay a date: leave the column out of the

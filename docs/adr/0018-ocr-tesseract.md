@@ -1,6 +1,7 @@
 # 0018. OCR of scanned PDF pages: Tesseract 5, values removed from the image pixels
 
-Status: accepted, 2026-12-24 (Phase 4, step 6). Changes 0008 for scanned pages.
+Status: accepted, 2026-12-24 (Phase 4, step 6). Changes 0008 for scanned pages. Extended
+by 0019 (images in documents, image files, unsure words read again).
 
 ## Context
 
@@ -75,6 +76,9 @@ first reads Kazakh letters best.
 
 ## Figures (`scripts/benchmark_ocr.py`, 50 documents per split, clean and poor scan)
 
+As measured for this decision; with unsure words read a second time (ADR 0019) the
+figures barely change and a page takes about 0.4 s longer.
+
 | | Held-out clean | Held-out scan | Dev clean | Dev scan |
 | --- | --- | --- | --- | --- |
 | Character errors | 5.3 % | 7.4 % | 5.2 % | 5.4 % |
@@ -101,5 +105,5 @@ inside values and between labels and values.
   scan can grow.
 * Verification costs a second OCR pass per scanned page (about a second each).
 * A processed scan read again later is a page with text (the placeholders): its image is
-  then reported as not inspected rather than read again.
-* Images inside pages that have text, DOCX and XLSX images and image files are step 7.
+  then read as an image on a page with text (ADR 0019).
+* Images inside pages that have text, DOCX and XLSX images and image files: ADR 0019.

@@ -48,7 +48,10 @@ from engine.exporters.ooxml import (
     remove_thumbnails,
     removed_values_warning,
     replacement_edits,
+    rewrite_media,
+    text_replacements,
 )
+from engine.ocr.base import OcrSource
 from engine.parsers.base import DocumentError, SourceFile
 from engine.parsers.ooxml.model import Block, serial_to_text
 from engine.parsers.xlsx import (
@@ -69,13 +72,18 @@ _XML_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
 
 
 class XlsxExporter:
+    """``ocr`` must give the engine the parser used (images are read again)."""
+
+    def __init__(self, ocr: OcrSource | None = None) -> None:
+        self._ocr = ocr
+
     def export(
         self, source: SourceFile, document: DocumentIR, plan: ReplacementPlan
     ) -> ExportResult:
-        model = read_xlsx(source.data)
+        model = read_xlsx(source.data, self._ocr)
         blocks = check_matches(model, document)
         by_block: dict[str, list[SlotEdit]] = defaultdict(list)
-        for replacement in plan.replacements:
+        for replacement in text_replacements(model, plan):
             what = model.identifiers.get(replacement.block_id)
             if what is not None:
                 raise DocumentError(_UNCHANGEABLE.get(what, _NAME_MESSAGE).format(what=what))
@@ -115,7 +123,8 @@ class XlsxExporter:
                     "references and functions are unchanged.",
                 )
             )
-        return ExportResult(model.package.rebuild(changed, removed), warnings)
+        media, drawn = rewrite_media(model, plan)
+        return ExportResult(model.package.rebuild(changed, removed, media), warnings + drawn)
 
 
 _NAME_MESSAGE = (

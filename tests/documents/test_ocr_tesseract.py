@@ -12,7 +12,8 @@ import pytest
 
 from engine.core.anonymization.models import AnonymizationMode
 from engine.core.detection.analyzer import Analyzer
-from engine.core.pipeline.documents import export_document, load_document
+from engine.core.document_ir.models import BlockKind
+from engine.core.pipeline.documents import LoadedDocument, export_document, load_document
 from engine.models.registry import ModelIntegrityError, ModelNotInstalledError
 from engine.ocr import CachingOcr, default_ocr, ocr_status
 from engine.ocr.base import OcrError, OcrPage, OcrWord
@@ -192,3 +193,87 @@ def test_engine_finds_tesseract() -> None:
     engine = default_ocr()
     assert engine is not None
     assert "kaz" in engine.name
+
+
+def form_png() -> bytes:
+    """A picture of the text in colour, cropped to it, as a photo or screenshot of a form."""
+    original = pymupdf.open()
+    page = original.new_page(width=420, height=40 + 24 * len(TEXT))
+    page.insert_font(fontname="F0", fontfile="/System/Library/Fonts/Supplemental/Arial.ttf")
+    for number, line in enumerate(TEXT):
+        page.insert_text(
+            (20, 30 + 24 * number), line, fontname="F0", fontsize=12, color=(0.1, 0.1, 0.4)
+        )
+    return bytes(page.get_pixmap(dpi=200).tobytes("png"))
+
+
+def assert_read_and_removed(loaded: LoadedDocument, analyzer: Analyzer) -> None:
+    images = [b for b in loaded.document.blocks if b.kind is BlockKind.IMAGE_TEXT]
+    text = "\n".join(b.text for b in images)
+    for value in (IIN, EMAIL):
+        assert value in text, value
+    assert any(w.code == "images_ocr" for w in loaded.warnings)
+    analysis = analyzer.analyze(loaded.document)
+    assert {IIN, EMAIL} <= {e.original_text for e in analysis.entities}
+    outcome = export_document(loaded, analysis, AnonymizationMode.PLACEHOLDER)
+    # Verification read the output's image again with OCR and found none of the values.
+    assert outcome.report.verification.passed
+    again = load_document(SourceFile(loaded.source.name, outcome.data))
+    output_text = "\n".join(b.text for b in again.document.blocks)
+    for value in (IIN, EMAIL):
+        assert value not in output_text
+
+
+@pytest.mark.ocr
+@pytest.mark.models
+@pytest.mark.usefixtures("real_ocr")
+def test_image_file_is_read_anonymized_and_checked(analyzer: Analyzer) -> None:
+    assert_read_and_removed(load_document(SourceFile("form.png", form_png())), analyzer)
+
+
+@pytest.mark.ocr
+@pytest.mark.models
+@pytest.mark.usefixtures("real_ocr")
+def test_pdf_image_on_a_text_page_is_read_anonymized_and_checked(analyzer: Analyzer) -> None:
+    document = pymupdf.open()
+    page = document.new_page()
+    page.insert_text((72, 72), "Attachment 1: the applicant's form, as received by e-mail.")
+    page.insert_image(pymupdf.Rect(72, 100, 450, 260), stream=form_png())
+    loaded = load_document(SourceFile("letter.pdf", document.tobytes()))
+    assert not any(w.code == "pdf_ocr_pages" for w in loaded.warnings)  # not a scan
+    assert_read_and_removed(loaded, analyzer)
+
+
+def test_unsure_words_are_read_again_but_stay_unsure() -> None:
+    """A word read again on its own takes the better reading's text; the page keeps the
+    first reading's confidence, so it still goes to review."""
+    engine = object.__new__(TesseractOcr)
+    engine.languages = ("kaz", "rus", "eng")
+    engine.reread = True
+    image = pymupdf.Pixmap(pymupdf.csGRAY, pymupdf.IRect(0, 0, 400, 100), 0)
+    image.clear_with(255)
+    first = OcrPage(
+        400,
+        100,
+        (
+            OcrWord("Почта:", (10, 40, 90, 60), 0.95, 1, 1),
+            OcrWord("ехатрlе", (100, 40, 220, 60), 0.5, 1, 1),
+        ),
+    )
+    calls: list[tuple[str, ...]] = []
+
+    def run(data: bytes, languages: tuple[str, ...]) -> OcrPage:
+        calls.append(tuple(languages))
+        if len(calls) == 1:
+            return first
+        crop = pymupdf.Pixmap(data)
+        word = OcrWord("example", (20, 10, crop.width - 20, 30), 0.92, 1, 1)
+        return OcrPage(crop.width, crop.height, (word,))
+
+    engine._run = run  # type: ignore[method-assign]
+    page = engine.recognize(image.tobytes("png"))
+    assert [w.text for w in page.words] == ["Почта:", "example"]
+    assert page.words[1].confidence == 0.5
+    assert page.words[1].box == (100, 40, 220, 60)
+    assert page.unsure
+    assert calls == [("kaz", "rus", "eng"), ("eng",)]  # confident in English: no third run

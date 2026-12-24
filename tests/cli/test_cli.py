@@ -178,7 +178,8 @@ def test_unknown_entity_type(runner: CliRunner, doc: Path) -> None:
     [
         ("broken.pdf", b"%PDF-1.7\n", "not a readable PDF"),
         ("report.docx", "просто текст".encode(), "not a DOCX file"),
-        ("photo.txt", b"\x89PNG\r\n\x1a\n\x00\x00", "binary"),
+        ("photo.txt", b"\x89PNG\r\n\x1a\n\x00\x00", "image cannot be decoded"),
+        ("notes.txt", b"\x00\x01\x02\x03binary\x00\xff\xfe", "binary"),
     ],
 )
 def test_unsupported_files_are_refused_without_output(

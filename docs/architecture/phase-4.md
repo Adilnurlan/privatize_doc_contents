@@ -1,6 +1,6 @@
 # Phase 4: multilingual support
 
-Status: plan approved by the project owner on 2026-12-23; steps 1 to 6 done.
+Status: plan approved by the project owner on 2026-12-23; steps 1 to 7 done.
 
 The order is measurement first, improvements after: every change is backed by numbers
 per language and per entity type. The existing text corpus (216 annotations, 100 %) was
@@ -295,3 +295,44 @@ Kazakh scan (`tests/documents/test_ocr_tesseract.py`).
 Held-out: values found after OCR 85.4 % (clean) and 81.5 % (poor scans) against 88.8 % on
 the true text; Kazakh letters 99.1 % and 95.7 %; 0.9 to 1.4 s per page.
 
+## Step 7: OCR of images inside documents and of image files
+
+Decision: [ADR 0019](../adr/0019-text-in-images.md). What is read:
+
+* PNG and JPEG files, a new format (`image`);
+* PNG and JPEG parts of DOCX and XLSX;
+* image objects on PDF pages that have text.
+
+Each OCR paragraph is an `image_text` block. Values are removed from the pixels: in a
+DOCX or XLSX the image part is replaced, and in a PDF the image object is rewritten
+before the page redaction. Every image is written without its metadata. No new
+dependency: PyMuPDF decodes and draws, numpy edits the pixels.
+
+| Module | Change |
+| --- | --- |
+| `engine/ocr/images.py` | new: decoding as shown (EXIF orientation, transparency, CMYK), OCR of a picture, cutting values out, encoding, lossless metadata removal |
+| `engine/ocr/layout.py` | new: OCR words as blocks with a box per character, and a value's areas (shared by scans and images) |
+| `engine/ocr/image_text.py` | new: one image into blocks, the counts and warnings, rewriting an image |
+| `engine/ocr/tesseract.py` | unsure words cut out and read again (`eng`, then all languages) |
+| `engine/parsers/image.py`, `engine/exporters/image.py` | new: image files |
+| `engine/parsers/ooxml/model.py`, `engine/exporters/ooxml.py`, DOCX and XLSX parsers and exporters | image parts read; parts replaced on export |
+| `engine/parsers/pdf_images.py` | new: PDF image objects read with their soft mask, rewritten in place, metadata removed |
+| `engine/parsers/pdf.py`, `engine/exporters/pdf.py` | images on pages with text read once each; rewritten before the page redaction |
+| `engine/formats.py`, `engine/core/document_ir/models.py` | the `image` format, the `image_text` block kind |
+| `engine/core/pipeline/report.py`, `apps/desktop/src/*` | the new warnings, PNG and JPEG in the file dialog, the block label |
+
+Tests:
+
+* `tests/documents/test_images.py` uses an OCR stand-in that reads a word only while its
+  pixels look as they did in the source. It covers:
+  - orientation, metadata removal, blackout on transparent images and placeholders;
+  - image files, DOCX, XLSX and PDF images;
+  - the order of image rewriting and page redaction;
+  - verification by reading the output again.
+* `tests/documents/test_ocr_tesseract.py` runs the real engine on a coloured form, as a
+  PNG file and inside a PDF page with text: it reads the form, anonymizes it and checks
+  the output again.
+
+OCR benchmark run again (unsure words are now read a second time). Held-out: values found
+85.0 % (clean) and 81.7 % (poor scans), against 85.4 % and 81.5 % before; the same 12 %
+of pages are flagged; 1.2 to 1.8 s a page instead of 0.9 to 1.4.

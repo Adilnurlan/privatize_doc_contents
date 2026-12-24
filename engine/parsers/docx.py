@@ -29,7 +29,8 @@ A block is a sequence of *segments*, each the whole text of one XML text node or
 attribute ("slot"), joined by virtual separators for tabs and breaks. The exporter maps
 replacements back onto slots.
 
-Not inspected: images (reported, OCR is Phase 4) and binary embedded content - OLE
+Images: PNG and JPEG parts are read with OCR (ADR 0019); other image formats are
+reported as not inspected. Not inspected: binary embedded content - OLE
 objects, embedded files, ActiveX, macros. The latter is a *blocking* warning: export is
 refused unless explicitly allowed (decision 5).
 """
@@ -43,6 +44,7 @@ from lxml import etree
 
 from engine.core.detection.models import ProcessingWarning
 from engine.core.document_ir.models import BlockKind, BlockOrigin, DocumentFormat
+from engine.ocr.base import OcrSource
 from engine.parsers.base import DocumentError, ParseResult, SourceFile
 from engine.parsers.ooxml.model import (
     APP_TYPE,
@@ -60,11 +62,12 @@ from engine.parsers.ooxml.model import (
     find_thumbnails,
     is_font,
     is_media,
-    media_warning,
+    media_warnings,
     read_app,
     read_core,
     read_custom,
     read_drawing,
+    read_media,
     read_other_xml,
     read_relationships,
     short_name,
@@ -118,7 +121,7 @@ class DocxModel(OoxmlModel):
     main_part: str = ""
 
 
-def read_docx(data: bytes) -> DocxModel:
+def read_docx(data: bytes, ocr: OcrSource | None = None) -> DocxModel:
     package = OoxmlPackage.open(data)
     model = DocxModel(package)
     main = [name for name in package.names if package.content_type(name) in MAIN_TYPES]
@@ -128,7 +131,6 @@ def read_docx(data: bytes) -> DocxModel:
     if package.xml(model.main_part).getroot().tag != w("document"):
         raise DocumentError("Strict Open XML or unknown Word format: not supported")
 
-    media = 0
     embedded = 0
     model.thumbnails = find_thumbnails(package)
     for name in package.names:
@@ -175,12 +177,12 @@ def read_docx(data: bytes) -> DocxModel:
                 # Styles and numbering keep formatting revisions (w:rPrChange) too.
                 _read_revisions(model, name, root)
         elif is_media(package, name):
-            media += 1
+            read_media(model, name, ocr)
         elif is_font(package, name):
             pass
         else:
             embedded += 1
-    _warnings(model, media, embedded)
+    _warnings(model, embedded)
     return model
 
 
@@ -388,7 +390,7 @@ def _read_settings(model: DocxModel, part: str) -> None:
             )
 
 
-def _warnings(model: DocxModel, media: int, embedded: int) -> None:
+def _warnings(model: DocxModel, embedded: int) -> None:
     package = model.package
     stories = [n for n in package.names if package.content_type(n) in STORY_KINDS]
     tracked = hidden = comments = False
@@ -424,8 +426,7 @@ def _warnings(model: DocxModel, media: int, embedded: int) -> None:
                 "authors are replaced by 'Author'.",
             )
         )
-    if media:
-        add(media_warning(media))
+    model.warnings.extend(media_warnings(model))
     if embedded:
         add(embedded_warning(embedded))
     if model.thumbnails:
@@ -443,14 +444,23 @@ def _warnings(model: DocxModel, media: int, embedded: int) -> None:
 
 
 class DocxParser:
+    """``ocr`` gives the OCR engine for images, or None (images are then not inspected)."""
+
+    def __init__(self, ocr: OcrSource | None = None) -> None:
+        self._ocr = ocr
+
     def parse(self, source: SourceFile) -> ParseResult:
-        model = read_docx(source.data)
+        model = read_docx(source.data, self._ocr)
         return ParseResult(to_document(source, model, DocumentFormat.DOCX), list(model.warnings))
 
     def surfaces(self, source: SourceFile) -> list[str]:
         _check_opens(source.data)
-        model = read_docx(source.data)
-        return [*(b.text for b in model.blocks), *all_xml_text(model.package)]
+        model = read_docx(source.data, self._ocr)
+        return [
+            *(b.text for b in model.blocks),
+            *(b.block.text for b in model.image_blocks.values()),
+            *all_xml_text(model.package),
+        ]
 
 
 def _check_opens(data: bytes) -> None:

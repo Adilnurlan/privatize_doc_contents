@@ -1,7 +1,8 @@
-"""Local OCR for scanned pages (ADR 0018).
+"""Local OCR for scanned pages and images (ADR 0018, 0019).
 
 :func:`default_ocr` gives the installed engine, or None when Tesseract or its models are
-missing (scanned pages then stay blocking, as before). Results are cached in memory by
+missing (scanned pages and image files then stay blocking, images in documents are
+reported as not inspected). Results are cached in memory by
 the image's hash: the exporter reads a page again and must get exactly the reading the
 user reviewed, and verification reads unchanged pages of the output for free.
 """

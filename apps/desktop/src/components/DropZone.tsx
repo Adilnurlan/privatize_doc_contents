@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { t } from "../strings";
 
-const EXTENSIONS = ["pdf", "docx", "xlsx", "csv", "txt"];
+const EXTENSIONS = ["pdf", "docx", "xlsx", "csv", "txt", "png", "jpg", "jpeg"];
 
 interface Props {
   disabled: boolean;

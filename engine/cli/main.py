@@ -279,11 +279,11 @@ def doctor() -> None:
     from engine.ocr import ocr_status
 
     available, message = ocr_status()
-    # OCR is optional: without it scanned pages are reported and block export.
+    # OCR is optional: without it scanned pages and image files block export.
     typer.echo(
         f"OCR: {message}"
         if available
-        else f"OCR: not available ({message}); scanned pages block export"
+        else f"OCR: not available ({message}); scanned pages and image files block export"
     )
     typer.echo(f"model store: {models_dir()}")
     if not ok:

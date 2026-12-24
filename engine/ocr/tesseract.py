@@ -18,10 +18,11 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 
 from engine.models.registry import verify_model_dir
-from engine.ocr.base import OcrError, OcrPage, OcrUnavailableError, OcrWord
+from engine.ocr.base import WORD_CONFIDENCE, OcrError, OcrPage, OcrUnavailableError, OcrWord
 
 __all__ = ["LANGUAGES", "MODEL_DIRECTORY", "TesseractOcr", "find_tesseract"]
 
@@ -30,6 +31,10 @@ MODEL_DIRECTORY = "tesseract-best"
 # language where several read a word equally well.
 LANGUAGES = ("kaz", "rus", "eng")
 TIMEOUT_SECONDS = 300
+# Unsure words read again on their own (ADR 0019): at most this many per image, with
+# English alone and then with every language.
+REREAD_LIMIT = 40
+REREAD_LANGUAGES = ("eng",)
 # Where the binary is looked for besides PATH (an app started from the Dock gets a
 # minimal PATH).
 _KNOWN_PLACES = ("/opt/homebrew/bin/tesseract", "/usr/local/bin/tesseract", "/usr/bin/tesseract")
@@ -60,6 +65,7 @@ class TesseractOcr:
         binary: Path | None = None,
         languages: Sequence[str] = LANGUAGES,
         threads: int = 4,
+        reread: bool = True,
     ) -> None:
         found = binary or find_tesseract()
         if found is None:
@@ -72,6 +78,7 @@ class TesseractOcr:
         self.model_dir = model_dir
         self.languages = tuple(languages)
         self.threads = threads
+        self.reread = reread
         self.sandboxed = _sandbox_works()
 
     @property
@@ -80,12 +87,58 @@ class TesseractOcr:
         return f"Tesseract ({'+'.join(self.languages)}{sandbox})"
 
     def recognize(self, image: bytes) -> OcrPage:
+        """Read the page, then read again, on its own, each word it was unsure of."""
+        page = self._run(image, self.languages)
+        unsure = [i for i, w in enumerate(page.words) if w.confidence < WORD_CONFIDENCE]
+        if not unsure or not self.reread:
+            return page
+        return self._reread(image, page, unsure[:REREAD_LIMIT])
+
+    def _reread(self, image: bytes, page: OcrPage, unsure: list[int]) -> OcrPage:
+        """A second look at unsure words: a short Latin word inside Cyrillic text (an
+        e-mail address) is often read with the Cyrillic models as Cyrillic look-alikes;
+        cut out on its own, it is read right. The most confident reading's text is kept,
+        in the word's original box, with the first reading's confidence: a word OCR was
+        unsure of keeps the page under review (on the benchmark, a confident second
+        reading was not a more accurate one)."""
+        import pymupdf
+
+        try:
+            source = pymupdf.Pixmap(image)
+        except Exception as error:  # MuPDF raises its own error types
+            raise OcrError("the image cannot be decoded") from error
+        words = list(page.words)
+        for index in unsure:
+            word = words[index]
+            x0, y0, x1, y1 = word.box
+            height = y1 - y0
+            clip = pymupdf.IRect(
+                max(int(x0 - height), 0),
+                max(int(y0 - height / 2), 0),
+                min(int(x1 + height), source.width),
+                min(int(y1 + height / 2), source.height),
+            )
+            if clip.is_empty:
+                continue
+            crop = pymupdf.Pixmap(source, source.width, source.height, clip)
+            inside = (x0 - clip.x0, x1 - clip.x0)
+            best = word.confidence
+            for languages in (REREAD_LANGUAGES, self.languages):
+                again = _match(self._run(crop.tobytes("png"), languages), inside)
+                if again is not None and again.confidence > best:
+                    best = again.confidence
+                    words[index] = replace(word, text=again.text)
+                if best >= WORD_CONFIDENCE:
+                    break
+        return OcrPage(page.width, page.height, tuple(words))
+
+    def _run(self, image: bytes, languages: Sequence[str]) -> OcrPage:
         command = [
             str(self.binary),
             "stdin",
             "stdout",
             "-l",
-            "+".join(self.languages),
+            "+".join(languages),
             "--tessdata-dir",
             str(self.model_dir),
             "--psm",
@@ -110,6 +163,17 @@ class TesseractOcr:
             # stderr names files and options, never recognized text.
             raise OcrError(f"Tesseract failed with exit code {completed.returncode}")
         return parse_tsv(completed.stdout.decode("utf-8", errors="replace"))
+
+
+def _match(page: OcrPage, span: tuple[float, float]) -> OcrWord | None:
+    """The word of a re-read crop that covers most of the original word's width."""
+    start, end = span
+    best, best_overlap = None, 0.5 * (end - start)
+    for word in page.words:
+        overlap = min(end, word.box[2]) - max(start, word.box[0])
+        if overlap > best_overlap:
+            best, best_overlap = word, overlap
+    return best
 
 
 def _sandbox_works() -> bool:

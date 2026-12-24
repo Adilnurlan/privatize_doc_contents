@@ -23,6 +23,12 @@ of each line of a value, grown by a margin because OCR boxes are tight and appro
 is removed from the image pixels by the same applied redaction, and the placeholder or
 bar is drawn there. The check for moved characters skips such text.
 
+Text read by OCR from an image on a page with text (ADR 0019) is removed from the
+pixels of the image object itself, before the page redaction, so the text around it is
+not touched; the placeholder is drawn into the pixels, or the area filled black. The
+image is stored anew, without its metadata; other images lose their metadata (XMP,
+JPEG EXIF) losslessly.
+
 Values outside the page text (annotations, form fields, links, bookmarks, alternate
 text, document information) are rewritten. Identity: the author is emptied,
 annotation authors become "Author", XMP metadata and page thumbnails are removed. The
@@ -40,7 +46,10 @@ from engine.core.anonymization.anonymizer import Replacement, ReplacementPlan
 from engine.core.detection.models import ProcessingWarning
 from engine.core.document_ir.models import DocumentIR
 from engine.exporters.base import ExportResult
+from engine.exporters.image import drawing_warnings
 from engine.exporters.ooxml import apply_to_value
+from engine.ocr.image_text import ImageEdit, rewrite_picture
+from engine.ocr.images import ImageError
 from engine.parsers.base import DocumentError, SourceFile
 from engine.parsers.pdf import (
     OcrSource,
@@ -51,6 +60,7 @@ from engine.parsers.pdf import (
     open_pdf,
     read_pdf,
 )
+from engine.parsers.pdf_images import PdfImage, load_picture, remove_metadata, write_picture
 
 __all__ = ["PdfExporter"]
 
@@ -92,9 +102,12 @@ class PdfExporter:
                     edits = [(r.start, r.end, r.text) for r in replacements]
                     block.setter(apply_to_value(block.text, edits))
             _remove_identity(model)
+            blackout = plan.mode.value == "blackout"
+            # Before the page redaction: it blanks image pixels under removed page text,
+            # which writing the image afterwards would bring back.
+            in_images = _rewrite_images(model, by_block, blackout)
 
             expected = _kept_characters(model, by_block, _source_marks(model))
-            blackout = plan.mode.value == "blackout"
             areas: dict[int, list[Any]] = defaultdict(list)
             drawings: dict[int, list[_Drawing]] = defaultdict(list)
             for block_id, replacements in by_block.items():
@@ -131,7 +144,43 @@ class PdfExporter:
             model.document.close()
 
         warnings = _warnings(small, undrawable, _changed_pages(data, expected))
+        warnings.extend(drawing_warnings(*in_images))
         return ExportResult(data, warnings)
+
+
+# --- images on pages with text -------------------------------------------------------
+
+
+def _rewrite_images(
+    model: PdfModel, by_block: dict[str, list[Replacement]], blackout: bool
+) -> tuple[int, int]:
+    """Remove values from the image objects they were read from, and the metadata of
+    the others; returns placeholders (drawn small, not drawn)."""
+    blocks = model.block_map()
+    images: dict[int, PdfImage] = {}
+    edits: dict[int, list[ImageEdit]] = defaultdict(list)
+    for block_id, replacements in by_block.items():
+        block = blocks[block_id]
+        if block.image is None or block.ocr is None:
+            continue
+        images[block.image.xref] = block.image
+        edits[block.image.xref].extend(
+            ImageEdit(block.ocr, r.start, r.end, r.text) for r in replacements
+        )
+    small = undrawable = 0
+    for xref, image in images.items():
+        try:
+            picture = load_picture(model.document, image)
+        except ImageError as error:  # it was decoded when read
+            raise DocumentError("an image of the file cannot be decoded again") from error
+        drawn_small, not_drawn = rewrite_picture(picture, edits[xref], blackout)
+        write_picture(model.document, image, picture)
+        small += drawn_small
+        undrawable += not_drawn
+    for xref, image in model.image_metadata.items():
+        if xref not in images:
+            remove_metadata(model.document, image)
+    return small, undrawable
 
 
 # --- redaction -----------------------------------------------------------------------

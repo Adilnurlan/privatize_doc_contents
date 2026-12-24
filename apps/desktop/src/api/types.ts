@@ -1,6 +1,6 @@
 // Bodies of the engine's API (engine/api/schemas.py).
 
-export type DocumentFormat = "text" | "csv" | "docx" | "xlsx" | "pdf";
+export type DocumentFormat = "text" | "csv" | "docx" | "xlsx" | "pdf" | "image";
 
 export interface Health {
   status: string;

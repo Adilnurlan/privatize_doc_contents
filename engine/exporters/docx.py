@@ -20,7 +20,10 @@ from engine.exporters.ooxml import (
     remove_thumbnails,
     removed_values_warning,
     replacement_edits,
+    rewrite_media,
+    text_replacements,
 )
+from engine.ocr.base import OcrSource
 from engine.parsers.base import SourceFile
 from engine.parsers.docx import (
     PEOPLE_TYPE,
@@ -39,14 +42,19 @@ INITIALS = "A"
 
 
 class DocxExporter:
+    """``ocr`` must give the engine the parser used (images are read again)."""
+
+    def __init__(self, ocr: OcrSource | None = None) -> None:
+        self._ocr = ocr
+
     def export(
         self, source: SourceFile, document: DocumentIR, plan: ReplacementPlan
     ) -> ExportResult:
-        model = read_docx(source.data)
+        model = read_docx(source.data, self._ocr)
         blocks = check_matches(model, document)
         edits = [
             edit
-            for replacement in plan.replacements
+            for replacement in text_replacements(model, plan)
             for edit in replacement_edits(blocks[replacement.block_id], replacement, model)
         ]
         changed = apply_edits(model, edits)
@@ -54,7 +62,8 @@ class DocxExporter:
         changed |= _remove_authors(model)
         removed = remove_thumbnails(model, changed)
         warnings = removed_values_warning("docx", model, (edit[0] for edit in edits))
-        return ExportResult(model.package.rebuild(changed, removed), warnings)
+        media, drawn = rewrite_media(model, plan)
+        return ExportResult(model.package.rebuild(changed, removed, media), warnings + drawn)
 
 
 def _remove_authors(model: DocxModel) -> set[str]:

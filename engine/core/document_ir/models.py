@@ -50,6 +50,7 @@ class DocumentFormat(StrEnum):
     DOCX = "docx"
     XLSX = "xlsx"
     PDF = "pdf"
+    IMAGE = "image"  # PNG, JPEG
 
 
 class BlockKind(StrEnum):
@@ -79,6 +80,8 @@ class BlockKind(StrEnum):
     # they can be the date of birth (a newborn's record made that day). One that gets a
     # replacement is removed on export: a placeholder is no date.
     TIMESTAMP = "timestamp"
+    # Text read with OCR from an image (an image file, or an image in a document).
+    IMAGE_TEXT = "image_text"
     # Text found in a part the parser has no specific model for.
     OTHER_TEXT = "other_text"
 

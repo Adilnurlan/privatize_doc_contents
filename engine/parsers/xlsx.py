@@ -34,7 +34,8 @@ that formulas refer to: a replacement in one refuses the export (renaming them i
 in Phase 2). So do the dates of a pivot cache (``<d v="1998-03-13T00:00:00"/>``,
 ``minDate``): they must stay dates for Excel to open the file.
 
-Not inspected: images (OCR is Phase 4); embedded objects, macros and shared-workbook
+Images: PNG and JPEG parts are read with OCR (ADR 0019). Not inspected: other image
+formats; embedded objects, macros and shared-workbook
 revision logs, which are blocking warnings (decision 5).
 """
 
@@ -50,6 +51,7 @@ from lxml import etree
 
 from engine.core.detection.models import ProcessingWarning
 from engine.core.document_ir.models import BlockKind, BlockOrigin, DocumentFormat
+from engine.ocr.base import OcrSource
 from engine.parsers.base import DocumentError, ParseResult, SourceFile
 from engine.parsers.ooxml.model import (
     APP_TYPE,
@@ -71,11 +73,12 @@ from engine.parsers.ooxml.model import (
     is_font,
     is_media,
     is_vml,
-    media_warning,
+    media_warnings,
     read_app,
     read_core,
     read_custom,
     read_drawing,
+    read_media,
     read_other_xml,
     read_relationships,
     short_name,
@@ -230,7 +233,6 @@ class XlsxModel(OoxmlModel):
 
 @dataclass
 class _Counts:
-    media: int = 0
     embedded: int = 0
     printer_settings: int = 0
     revisions: int = 0
@@ -241,7 +243,7 @@ class _Counts:
     comments: int = 0
 
 
-def read_xlsx(data: bytes) -> XlsxModel:
+def read_xlsx(data: bytes, ocr: OcrSource | None = None) -> XlsxModel:
     package = OoxmlPackage.open(data)
     model = XlsxModel(package)
     workbooks = [n for n in package.names if package.content_type(n) in WORKBOOK_TYPES]
@@ -315,7 +317,7 @@ def read_xlsx(data: bytes) -> XlsxModel:
         elif content_type == PRINTER_SETTINGS_TYPE:
             counts.printer_settings += 1
         elif is_media(package, name):
-            counts.media += 1
+            read_media(model, name, ocr)
         elif is_font(package, name):
             pass
         else:
@@ -920,8 +922,7 @@ def _warnings(model: XlsxModel, counts: _Counts) -> None:
                 blocking=True,
             )
         )
-    if counts.media:
-        add(media_warning(counts.media))
+    model.warnings.extend(media_warnings(model))
     if counts.embedded:
         add(embedded_warning(counts.embedded))
     if model.thumbnails:
@@ -939,14 +940,23 @@ def _warnings(model: XlsxModel, counts: _Counts) -> None:
 
 
 class XlsxParser:
+    """``ocr`` gives the OCR engine for images, or None (images are then not inspected)."""
+
+    def __init__(self, ocr: OcrSource | None = None) -> None:
+        self._ocr = ocr
+
     def parse(self, source: SourceFile) -> ParseResult:
-        model = read_xlsx(source.data)
+        model = read_xlsx(source.data, self._ocr)
         return ParseResult(to_document(source, model, DocumentFormat.XLSX), list(model.warnings))
 
     def surfaces(self, source: SourceFile) -> list[str]:
         _check_opens(source.data)
-        model = read_xlsx(source.data)
-        return [*(b.text for b in model.blocks), *all_xml_text(model.package)]
+        model = read_xlsx(source.data, self._ocr)
+        return [
+            *(b.text for b in model.blocks),
+            *(b.block.text for b in model.image_blocks.values()),
+            *all_xml_text(model.package),
+        ]
 
 
 def _check_opens(data: bytes) -> None:

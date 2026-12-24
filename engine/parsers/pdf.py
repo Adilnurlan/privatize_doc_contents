@@ -19,9 +19,14 @@ installed (ADR 0018): the page is rendered, its words become blocks whose charac
 carry boxes on the page, so the exporter removes the image pixels under a value like
 it removes text. Pages OCR is unsure about need the user's review (blocking warning).
 
+Images on pages with text are read with OCR one by one, at their own resolution, and
+values are removed from the image objects themselves (ADR 0019, :mod:`pdf_images`).
+Their metadata (XMP, JPEG EXIF) is removed on export.
+
 Not inspected, and blocking (decision 5 and 6): scanned pages when no OCR engine is
 installed, text whose font has no character mapping (it extracts as U+FFFD), embedded
-files, JavaScript, multimedia. Other images are reported as not inspected.
+files, JavaScript, multimedia. Images OCR does not read (masks, images too large, or
+no OCR engine) are reported as not inspected.
 """
 
 from __future__ import annotations
@@ -39,10 +44,14 @@ from engine.core.document_ir.models import (
     DocumentIR,
     TextBlock,
 )
-from engine.ocr.base import OcrEngine, OcrError, OcrWord
+from engine.ocr.base import OcrEngine, OcrError, OcrSource, OcrWord
+from engine.ocr.image_text import ImageCounts, metadata_warning, read_picture
+from engine.ocr.images import ImageError, small_size
+from engine.ocr.layout import OcrBlock
 from engine.parsers.base import DocumentError, ParseResult, SourceFile
+from engine.parsers.pdf_images import PdfImage, has_metadata, load_picture, page_images
 
-__all__ = ["PdfModel", "PdfParser", "TextChar", "open_pdf", "read_pdf"]
+__all__ = ["OcrSource", "PdfModel", "PdfParser", "TextChar", "open_pdf", "read_pdf"]
 
 MAX_PAGES = 5000
 # A page with fewer extracted characters than this and with images is a scan.
@@ -61,10 +70,6 @@ REPLACEMENT_CHAR = "\ufffd"
 OCR_DPI = 300
 # Larger pages are rendered at a lower resolution, to bound memory (A2 at 300 dpi).
 OCR_MAX_PIXELS = 35_000_000
-# A word below this confidence is unsure; a page with more than OCR_UNSURE_SHARE of its
-# letters and digits in unsure words is shown for review (thresholds: ADR 0018).
-OCR_WORD_CONFIDENCE = 0.6
-OCR_UNSURE_SHARE = 0.1
 # When the output is checked, a page whose images cover this share of it is read with
 # OCR even if it has text: a processed scan carries the drawn placeholders.
 SCAN_COVERAGE = 0.5
@@ -108,6 +113,10 @@ class _Block:
     chars: list[TextChar | None] = field(default_factory=list)  # None for separators
     setter: Setter | None = None  # for values: writes the new value
     author: bool = False
+    # Text read with OCR from an image object of a page with text: the image and the
+    # OCR paragraph, whose boxes are in the image's pixels.
+    image: PdfImage | None = None
+    ocr: OcrBlock | None = None
 
 
 @dataclass
@@ -117,7 +126,12 @@ class PdfModel:
     warnings: list[ProcessingWarning] = field(default_factory=list)
     # Layer configuration as found: (on, off) lists of OCG xrefs, restored on save.
     layers: tuple[list[int], list[int]] | None = None
+    image_counts: ImageCounts = field(default_factory=ImageCounts)
+    # Images whose metadata is removed on export, by xref.
+    image_metadata: dict[int, PdfImage] = field(default_factory=dict)
     _ids: set[str] = field(default_factory=set, repr=False)
+    _images_read: set[int] = field(default_factory=set, repr=False)
+    _metadata_checked: set[int] = field(default_factory=set, repr=False)
 
     def block_map(self) -> dict[str, _Block]:
         return {block.id: block for block in self.blocks}
@@ -162,9 +176,6 @@ def open_pdf(data: bytes) -> Any:
     return document
 
 
-OcrSource = Callable[[], OcrEngine | None]
-
-
 def read_pdf(data: bytes, ocr: OcrSource | None = None, *, output: bool = False) -> PdfModel:
     """Read a PDF; scanned pages are read with the engine ``ocr`` gives, if any (it is
     asked only when there is a scanned page).
@@ -189,7 +200,6 @@ def read_pdf(data: bytes, ocr: OcrSource | None = None, *, output: bool = False)
 
 @dataclass
 class _Counts:
-    images: int = 0
     scanned: list[int] = field(default_factory=list)  # not read: no OCR engine
     ocr_pages: list[int] = field(default_factory=list)
     ocr_unsure: list[int] = field(default_factory=list)
@@ -278,23 +288,62 @@ def _read_page(
                 chars=chars,
             )
         )
-    images = len(page.get_images(full=True))
-    scanned = total < SCANNED_MAX_CHARS and images > 0
+    images = page_images(page)
+    for image in images:
+        if image.xref not in model._metadata_checked:
+            model._metadata_checked.add(image.xref)
+            if has_metadata(model.document, image):
+                model.image_metadata[image.xref] = image
+    scanned = total < SCANNED_MAX_CHARS and bool(images)
     if output and not scanned and images:
         scanned = _image_coverage(page) >= SCAN_COVERAGE
     engine = ocr() if scanned and ocr is not None else None
     if engine is not None:
         _read_ocr(model, page, index, engine, counts)
+    elif scanned:
+        counts.scanned.append(number)
     else:
-        counts.images += images
-        if scanned:
-            counts.scanned.append(number)
+        _read_images(model, images, number, ocr)
     if _unreadable(total, unreadable, letters):
         counts.unreadable.append(number)
     counts.invisible |= bool(invisible)
     _read_annotations(model, page, number, counts)
     _read_widgets(model, page, number, counts)
     _read_links(model, page, number)
+
+
+def _read_images(
+    model: PdfModel, images: list[PdfImage], number: int, ocr: OcrSource | None
+) -> None:
+    """Read each image object once with OCR; its paragraphs become image text blocks."""
+    counts = model.image_counts
+    for image in images:
+        if image.xref in model._images_read:
+            continue
+        model._images_read.add(image.xref)
+        if small_size(image.width, image.height):
+            counts.small += 1
+            continue
+        engine = ocr() if ocr is not None else None
+        if engine is None:
+            counts.not_read += 1
+            continue
+        try:
+            picture = load_picture(model.document, image)
+        except ImageError:
+            counts.not_read += 1
+            continue
+        for block in read_picture(picture, engine, counts) or ():
+            model.add(
+                _Block(
+                    f"img{image.xref}#ocr{block.number}",
+                    BlockKind.IMAGE_TEXT,
+                    block.text,
+                    BlockOrigin(page=number),
+                    image=image,
+                    ocr=block,
+                )
+            )
 
 
 def _image_coverage(page: Any) -> float:
@@ -335,7 +384,7 @@ def _read_ocr(model: PdfModel, page: Any, index: int, ocr: OcrEngine, counts: _C
         if not _blank(pixmap.samples):
             counts.ocr_unsure.append(number)
         return
-    if result.low_confidence_share(OCR_WORD_CONFIDENCE) > OCR_UNSURE_SHARE:
+    if result.unsure:
         counts.ocr_unsure.append(number)
     scale_x = page.rect.width / result.width
     scale_y = page.rect.height / result.height
@@ -753,15 +802,9 @@ def _warnings(model: PdfModel, counts: _Counts) -> None:
                 blocking=True,
             )
         )
-    if counts.images:
-        add(
-            ProcessingWarning(
-                code="images_not_inspected",
-                count=counts.images,
-                message=f"{counts.images} image(s) were not inspected: text in images on "
-                "pages that also have text is not read yet. Check them yourself.",
-            )
-        )
+    model.warnings.extend(model.image_counts.warnings())
+    if model.image_metadata:
+        add(metadata_warning(len(model.image_metadata)))
     if counts.invisible:
         add(
             ProcessingWarning(

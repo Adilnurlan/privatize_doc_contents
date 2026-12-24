@@ -15,13 +15,16 @@ from engine.core.document_ir.models import DocumentFormat
 from engine.exporters.base import Exporter
 from engine.exporters.delimited import CsvExporter
 from engine.exporters.docx import DocxExporter
+from engine.exporters.image import ImageExporter
 from engine.exporters.pdf import PdfExporter
 from engine.exporters.text import TextExporter
 from engine.exporters.xlsx import XlsxExporter
 from engine.ocr import default_ocr
+from engine.ocr.images import image_format
 from engine.parsers.base import Parser, SourceFile, UnsupportedFormatError
 from engine.parsers.delimited import CsvParser
 from engine.parsers.docx import DocxParser
+from engine.parsers.image import ImageParser
 from engine.parsers.pdf import PdfParser
 from engine.parsers.text import TextParser
 from engine.parsers.xlsx import XlsxParser
@@ -48,6 +51,9 @@ _BY_SUFFIX = {
     ".xltx": DocumentFormat.XLSX,
     ".csv": DocumentFormat.CSV,
     ".tsv": DocumentFormat.CSV,
+    ".png": DocumentFormat.IMAGE,
+    ".jpg": DocumentFormat.IMAGE,
+    ".jpeg": DocumentFormat.IMAGE,
 }
 _TEXT_FORMATS = {DocumentFormat.TEXT, DocumentFormat.CSV}
 
@@ -64,10 +70,17 @@ class FormatHandler:
 _HANDLERS: dict[DocumentFormat, FormatHandler] = {
     DocumentFormat.TEXT: FormatHandler(DocumentFormat.TEXT, TextParser(), TextExporter(), ".txt"),
     DocumentFormat.CSV: FormatHandler(DocumentFormat.CSV, CsvParser(), CsvExporter(), ".csv"),
-    DocumentFormat.DOCX: FormatHandler(DocumentFormat.DOCX, DocxParser(), DocxExporter(), ".docx"),
-    DocumentFormat.XLSX: FormatHandler(DocumentFormat.XLSX, XlsxParser(), XlsxExporter(), ".xlsx"),
+    DocumentFormat.DOCX: FormatHandler(
+        DocumentFormat.DOCX, DocxParser(default_ocr), DocxExporter(default_ocr), ".docx"
+    ),
+    DocumentFormat.XLSX: FormatHandler(
+        DocumentFormat.XLSX, XlsxParser(default_ocr), XlsxExporter(default_ocr), ".xlsx"
+    ),
     DocumentFormat.PDF: FormatHandler(
         DocumentFormat.PDF, PdfParser(default_ocr), PdfExporter(default_ocr), ".pdf"
+    ),
+    DocumentFormat.IMAGE: FormatHandler(
+        DocumentFormat.IMAGE, ImageParser(default_ocr), ImageExporter(default_ocr), ".png"
     ),
 }
 
@@ -106,6 +119,8 @@ def handler_for(document_format: DocumentFormat) -> FormatHandler:
 def _sniff(data: bytes) -> DocumentFormat:
     if _PDF_HEADER in data[:1024]:
         return DocumentFormat.PDF
+    if image_format(data) is not None:
+        return DocumentFormat.IMAGE
     if data.startswith(_CFB_HEADER):
         raise UnsupportedFormatError(
             "legacy Office file (.doc/.xls) or password-protected document: not supported. "

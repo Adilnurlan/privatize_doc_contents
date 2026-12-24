@@ -12,9 +12,11 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Iterable, Iterator
 
-from engine.core.anonymization.anonymizer import Replacement
+from engine.core.anonymization.anonymizer import Replacement, ReplacementPlan
 from engine.core.detection.models import ProcessingWarning
 from engine.core.document_ir.models import DocumentIR
+from engine.exporters.image import drawing_warnings
+from engine.ocr.image_text import ImageEdit, rewrite_image
 from engine.parsers.base import DocumentError
 from engine.parsers.ooxml.model import (
     APP_IDENTITY_FIELDS,
@@ -39,6 +41,8 @@ __all__ = [
     "remove_thumbnails",
     "removed_values_warning",
     "replacement_edits",
+    "rewrite_media",
+    "text_replacements",
 ]
 
 Edit = tuple[int, int, str]  # start, end, text: characters of one slot
@@ -46,12 +50,47 @@ SlotEdit = tuple[int, int, int, str]  # slot index, start, end, text
 
 
 def check_matches(model: OoxmlModel, document: DocumentIR) -> dict[str, Block]:
-    """The model's blocks, after checking the analyzed document was read from this file."""
+    """The model's blocks, after checking the analyzed document was read from this file
+    (text blocks and the OCR blocks of its images)."""
     blocks = model.block_map()
     for ir_block in document.blocks:
-        if ir_block.id not in blocks or blocks[ir_block.id].text != ir_block.text:
+        image = model.image_blocks.get(ir_block.id)
+        text = (
+            image.block.text
+            if image
+            else (blocks[ir_block.id].text if ir_block.id in blocks else None)
+        )
+        if text != ir_block.text:
             raise DocumentError("the file changed since it was parsed")
     return blocks
+
+
+def text_replacements(model: OoxmlModel, plan: ReplacementPlan) -> list[Replacement]:
+    """The replacements in XML text; those in images go to :func:`rewrite_media`."""
+    return [r for r in plan.replacements if r.block_id not in model.image_blocks]
+
+
+def rewrite_media(
+    model: OoxmlModel, plan: ReplacementPlan
+) -> tuple[dict[str, bytes], list[ProcessingWarning]]:
+    """New bytes of every PNG and JPEG part: values removed from the pixels where found,
+    metadata removed from all (ADR 0019)."""
+    edits: dict[str, list[ImageEdit]] = defaultdict(list)
+    for replacement in plan.replacements:
+        image = model.image_blocks.get(replacement.block_id)
+        if image is not None:
+            edits[image.part].append(
+                ImageEdit(image.block, replacement.start, replacement.end, replacement.text)
+            )
+    blackout = plan.mode.value == "blackout"
+    replaced = {}
+    small = undrawable = 0
+    for part in model.rasters:
+        data, (s, u) = rewrite_image(model.package.read(part), edits.get(part, []), blackout)
+        replaced[part] = data
+        small += s
+        undrawable += u
+    return replaced, drawing_warnings(small, undrawable)
 
 
 def replacement_edits(

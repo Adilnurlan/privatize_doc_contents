@@ -37,7 +37,7 @@ export const t = {
     choose: "Выбрать файлы",
     dialogTitle: "Выберите документы",
     filterName: "Документы",
-    formats: "PDF, DOCX, XLSX, CSV, TXT",
+    formats: "PDF, DOCX, XLSX, CSV, TXT, PNG, JPEG",
     waitEngine: "Дождитесь запуска движка.",
     session:
       "Список хранится только до закрытия приложения; документы не сохраняются на диск.",
@@ -150,6 +150,7 @@ export const t = {
       metadata: "Свойства файла",
       author: "Автор",
       chart_text: "Текст диаграммы",
+      image_text: "Текст на изображении (OCR)",
       timestamp: "Дата в свойствах файла",
       other_text: "Прочий текст",
     } as Record<string, string>,

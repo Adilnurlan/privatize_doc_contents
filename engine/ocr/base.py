@@ -7,16 +7,26 @@ parser maps them to its own coordinates.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
 
 __all__ = [
+    "UNSURE_SHARE",
+    "WORD_CONFIDENCE",
     "OcrEngine",
     "OcrError",
     "OcrPage",
+    "OcrSource",
     "OcrUnavailableError",
     "OcrWord",
 ]
+
+
+# A word below this confidence is unsure; a page or image with more than UNSURE_SHARE of
+# its letters and digits in unsure words is shown for review (thresholds: ADR 0018).
+WORD_CONFIDENCE = 0.6
+UNSURE_SHARE = 0.1
 
 
 class OcrError(RuntimeError):
@@ -51,6 +61,11 @@ class OcrPage:
             low += size if word.confidence < threshold else 0
         return low / total if total else 0.0
 
+    @property
+    def unsure(self) -> bool:
+        """Whether OCR is unsure enough of this text that a person must check it."""
+        return self.low_confidence_share(WORD_CONFIDENCE) > UNSURE_SHARE
+
 
 class OcrEngine(Protocol):
     """Recognizes the text of one page image (PNG bytes)."""
@@ -59,3 +74,7 @@ class OcrEngine(Protocol):
     def name(self) -> str: ...
 
     def recognize(self, image: bytes) -> OcrPage: ...
+
+
+# Gives the installed engine, or None; asked only when a document has something to read.
+OcrSource = Callable[[], OcrEngine | None]

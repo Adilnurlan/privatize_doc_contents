@@ -61,7 +61,10 @@ class WarningKind(StrEnum):
 WARNING_KINDS: dict[str, WarningKind] = {
     # not inspected
     "embedded_content": WarningKind.NOT_INSPECTED,
+    "image_file_not_read": WarningKind.NOT_INSPECTED,
     "images_not_inspected": WarningKind.NOT_INSPECTED,
+    "images_ocr_failed": WarningKind.NOT_INSPECTED,
+    "images_too_small": WarningKind.NOT_INSPECTED,
     "pdf_javascript": WarningKind.NOT_INSPECTED,
     "pdf_ocr_failed": WarningKind.NOT_INSPECTED,
     "pdf_scanned_pages": WarningKind.NOT_INSPECTED,
@@ -75,6 +78,8 @@ WARNING_KINDS: dict[str, WarningKind] = {
     "encoding_cp1251": WarningKind.LIMITED,
     "kk_ner_unavailable": WarningKind.LIMITED,
     # read with OCR: detection is as good as the reading
+    "images_ocr": WarningKind.LIMITED,
+    "images_ocr_low_confidence": WarningKind.LIMITED,
     "pdf_ocr_pages": WarningKind.LIMITED,
     "pdf_ocr_low_confidence": WarningKind.LIMITED,
     "ru_ner_fallback": WarningKind.LIMITED,
@@ -99,6 +104,9 @@ WARNING_KINDS: dict[str, WarningKind] = {
     "docx_identity_removed": WarningKind.CHANGED,
     "docx_thumbnail_removed": WarningKind.CHANGED,
     "docx_values_removed": WarningKind.CHANGED,
+    "image_placeholder_small": WarningKind.CHANGED,
+    "image_replacement_not_drawn": WarningKind.CHANGED,
+    "images_metadata_removed": WarningKind.CHANGED,
     "pdf_identity_removed": WarningKind.CHANGED,
     "pdf_layout_changed": WarningKind.CHANGED,
     "pdf_placeholder_small": WarningKind.CHANGED,
