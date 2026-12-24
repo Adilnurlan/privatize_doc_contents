@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from functools import cache
 from importlib import metadata
 from pathlib import Path
+from typing import Literal
 
 from engine.core.document_ir.models import Language
 from engine.paths import app_data_dir
@@ -24,7 +25,9 @@ __all__ = [
     "KazakhNerSpec",
     "ModelIntegrityError",
     "ModelNotInstalledError",
+    "ModelState",
     "SpacyModelSpec",
+    "model_state",
     "models_dir",
     "spacy_model_version",
     "verify_model_dir",
@@ -32,6 +35,8 @@ __all__ = [
 
 MODELS_DIR_ENV = "PRIVACY_ENGINE_MODELS_DIR"
 MANIFEST = "manifest.json"
+
+ModelState = Literal["verified", "missing", "damaged"]
 
 
 class ModelNotInstalledError(RuntimeError):
@@ -130,3 +135,14 @@ def verify_model_dir(path: Path) -> dict[str, object]:
         if _sha256(file_path) != expected:
             raise ModelIntegrityError(f"{name} in {path} does not match its manifest hash")
     return manifest
+
+
+def model_state(path: Path) -> ModelState:
+    """``verified``, ``missing`` or ``damaged``: the model directory against its manifest."""
+    try:
+        verify_model_dir(path)
+    except ModelNotInstalledError:
+        return "missing"
+    except (ModelIntegrityError, ValueError, OSError):
+        return "damaged"
+    return "verified"

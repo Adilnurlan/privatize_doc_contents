@@ -19,7 +19,18 @@ export interface Health {
   network_attempts: Record<string, number>;
   /** Whether the operating system's sandbox closes the network for the engine. */
   sandboxed: boolean;
+  /** The models outside the engine's packages (the model pack). Without `ner` the
+   * engine refuses analysis (`model_missing`). */
+  models: {
+    /** XLM-R: Kazakh and Russian names. */
+    ner: ModelState;
+    ocr: ModelState;
+    /** The OCR program is installed. */
+    tesseract: boolean;
+  };
 }
+
+export type ModelState = "verified" | "missing" | "damaged";
 
 export interface ApiErrorBody {
   code: string;

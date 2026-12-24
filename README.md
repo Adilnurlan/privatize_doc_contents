@@ -71,6 +71,13 @@ uv run --no-sync python scripts/install_ocr_models.py   # kaz/rus/eng models, ~3
 uv run privacy-engine doctor              # everything present and verified?
 ```
 
+On another computer, the models come as one file (no download, ADR 0027):
+
+```bash
+uv run privacy-engine models pack privacy-engine-models.tar      # where they are installed
+uv run privacy-engine models install privacy-engine-models.tar   # every file checked
+```
+
 ## Use
 
 ```bash
@@ -197,8 +204,9 @@ cd apps/desktop && npm install
 npm run tauri dev                         # needs Rust (rustup) and Xcode on macOS
 ```
 
-The application starts `privacy-engine serve` from the project's `.venv` and stops it
-on exit. On macOS it starts it in the kernel's sandbox (`sandbox-exec` with
+In development the application starts `privacy-engine serve` from the project's
+`.venv`; a built application starts its own packaged engine (below). It stops the
+engine on exit. On macOS it starts it in the kernel's sandbox (`sandbox-exec` with
 `ENGINE_PROFILE` from `engine/sandbox.py`): the engine may only listen and answer on
 loopback. The header's offline status says when the sandbox is on, and turns into a
 warning if the engine's guard ever refused a network attempt. Drop documents on the window (or choose them) to analyse them, then review the
@@ -213,6 +221,22 @@ closes.
 (Playwright, in the installed Chrome, against a real engine of their own; the models
 must be installed). Status and
 design: `docs/architecture/phase-3.md`.
+
+### Building the application (macOS, Apple silicon)
+
+```bash
+uv run --no-sync python scripts/build_engine_bundle.py   # the packaged engine, offline
+cd apps/desktop && npm run release                       # .app and .dmg in src-tauri/target/release/bundle
+cd ../.. && scripts/verify_offline.sh --app "apps/desktop/src-tauri/target/release/bundle/macos/Privacy Engine.app"
+```
+
+The packaged engine is the project's Python with the locked packages, and needs neither
+`uv` nor the project (`docs/adr/0027-packaging.md`). The models are not in the
+installer: install a model pack in "Настройки → Модели". OCR also needs
+`brew install tesseract`. The application is ad-hoc signed, not notarized: on another
+Mac, open it once through System Settings → Privacy & Security → "Open Anyway".
+Before giving it to anyone, settle PyMuPDF's licence (AGPL-3.0 or commercial,
+`docs/adr/0007-pymupdf-redaction.md`).
 
 ## Development
 

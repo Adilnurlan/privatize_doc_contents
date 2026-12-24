@@ -33,6 +33,7 @@ from uuid import UUID
 from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from fastapi.telemetry import TelemetryConfig
 
 from engine import __version__
 from engine.api.errors import ApiError
@@ -53,6 +54,7 @@ from engine.api.schemas import (
     ManualEntityResult,
     MappingsView,
     MappingView,
+    ModelsView,
     ProcessRequest,
     RedactRequest,
     RestoreRequest,
@@ -70,6 +72,8 @@ from engine.core.pipeline.documents import LoadedDocument
 from engine.core.pipeline.report import DocumentReport
 from engine.core.pipeline.review import add_manual_entity, set_status, set_status_everywhere
 from engine.formats import supported_formats
+from engine.models.registry import KAZAKH_NER, model_state, models_dir
+from engine.ocr.tesseract import MODEL_DIRECTORY, find_tesseract
 from engine.offline import blocked_attempts, is_network_blocked
 from engine.sandbox import process_sandboxed
 from engine.storage.mappings import (
@@ -85,7 +89,7 @@ logger = logging.getLogger(__name__)
 
 PREFIX = "/api/v1"
 _NO_STORE = {"Cache-Control": "no-store"}
-_TELEMETRY_OFF = {
+_TELEMETRY_OFF: TelemetryConfig = {
     "tracing": False,
     "metrics": False,
     "logs": False,
@@ -110,7 +114,7 @@ def create_app(
         docs_url=None,
         redoc_url=None,
         openapi_url=f"{PREFIX}/openapi.json",
-        telemetry=_TELEMETRY_OFF,  # type: ignore[arg-type]
+        telemetry=_TELEMETRY_OFF,
     )
     app.add_middleware(RequestGuard, token=token, port=port, origins=tuple(origins))
 
@@ -146,6 +150,11 @@ def create_app(
             key_store=engine.mappings.key_store,
             network_attempts=blocked_attempts(),
             sandboxed=process_sandboxed(),
+            models=ModelsView(
+                ner=model_state(models_dir() / KAZAKH_NER.directory),
+                ocr=model_state(models_dir() / MODEL_DIRECTORY),
+                tesseract=find_tesseract() is not None,
+            ),
         )
 
     @app.post(f"{PREFIX}/analyze", status_code=202)

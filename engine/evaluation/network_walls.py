@@ -117,7 +117,7 @@ def _loopback() -> tuple[tuple[bool, str], tuple[bool, str]]:
 
 def _child() -> tuple[bool, str]:
     code = subprocess.run(  # noqa: S603 (this interpreter, fixed code)
-        [sys.executable, "-I", "-c", _CHILD],
+        [sys.executable, "-I", "-B", "-c", _CHILD],
         check=False,
         timeout=30,
         capture_output=True,

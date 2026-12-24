@@ -35,3 +35,42 @@ test("the export starts from the settings", async ({ app }) => {
   await expect(app.page.getByRole("radio", { name: /Закрашивать/ })).toBeChecked();
   await expect(app.page.getByRole("radio", { name: "Не экспортировать" })).toBeChecked();
 });
+
+test("the models card says what is installed and installs a pack", async ({ app }) => {
+  const page = app.page;
+  await app.drop(join(DOCUMENTS, "contract.txt"));
+  await expect(page.getByTestId("documents")).toContainText("contract.txt");
+  await app.go("Настройки");
+  const card = page.getByTestId("settings-models");
+  await expect(card).toContainText("Распознавание имён (XLM-R)");
+  await page.evaluate(() => {
+    (window as unknown as Record<string, unknown>).__openReply = "/models/pack.tar";
+  });
+  await card.getByRole("button", { name: "Установить из файла…" }).click();
+  await expect(card).toContainText("движок перезапустится");
+  await card.getByRole("button", { name: "Установить", exact: true }).click();
+  await expect(page.getByTestId("settings-models-result")).toHaveText(
+    "Модели установлены, движок перезапущен.",
+  );
+  const asked = await page.evaluate(() => (window as unknown as Record<string, unknown>).__installAsked);
+  expect(asked).toBe("/models/pack.tar");
+  // The restarted engine has forgotten the session's documents: so has the window.
+  await app.go("Главная");
+  await expect(page.getByTestId("documents")).toHaveCount(0);
+});
+
+test("a refused pack is reported", async ({ app }) => {
+  const page = app.page;
+  await app.go("Настройки");
+  await page.evaluate(() => {
+    const w = window as unknown as Record<string, unknown>;
+    w.__openReply = "/models/other.tar";
+    w.__installError = "error: the models were not installed: the pack is incomplete";
+  });
+  const card = page.getByTestId("settings-models");
+  await card.getByRole("button", { name: "Установить из файла…" }).click();
+  await card.getByRole("button", { name: "Установить", exact: true }).click();
+  await expect(page.getByTestId("settings-models-result")).toContainText(
+    "Модели не установлены: error: the models were not installed: the pack is incomplete",
+  );
+});

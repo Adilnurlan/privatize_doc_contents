@@ -36,6 +36,7 @@ const HEALTH = {
   key_store: "file",
   network_attempts: {},
   sandboxed: false,
+  models: { ner: "verified", ocr: "missing", tesseract: false },
 };
 
 type Route = (request: IncomingMessage, body: string) => [number, unknown];

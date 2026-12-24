@@ -9,11 +9,15 @@ import Radio from "@mui/joy/Radio";
 import RadioGroup from "@mui/joy/RadioGroup";
 import Stack from "@mui/joy/Stack";
 import Typography from "@mui/joy/Typography";
+import { useQueryClient } from "@tanstack/react-query";
+import { open } from "@tauri-apps/plugin-dialog";
 import { useState } from "react";
 
 import { errorBody } from "../../api/client";
+import { installModels } from "../../api/engine";
 import { deleteAllMappings, useRefreshMappings } from "../../api/mappings";
 import type { Health } from "../../api/types";
+import { modelLines } from "../../models";
 import { mappingDays, type Mode, type PendingPolicy, type Settings } from "../../settings";
 import { entityName, errorText, t } from "../../strings";
 
@@ -22,9 +26,10 @@ interface Props {
   onChange: (change: Partial<Settings>) => void;
   health: Health | null;
   types: string[]; // the categories a person can choose
+  onEngineRestarted: () => void; // the engine forgot this session's documents
 }
 
-export function SettingsScreen({ settings, onChange, health, types }: Props) {
+export function SettingsScreen({ settings, onChange, health, types, onEngineRestarted }: Props) {
   const [empty, setEmpty] = useState(false);
   const chosen = new Set(settings.entities ?? health?.default_entity_types ?? []);
 
@@ -97,6 +102,8 @@ export function SettingsScreen({ settings, onChange, health, types }: Props) {
       </Card>
 
       <Mappings settings={settings} onChange={onChange} health={health} />
+
+      <Models health={health} onEngineRestarted={onEngineRestarted} />
 
       <Card variant="soft">
         <Typography level="title-md">{t.settings.languages}</Typography>
@@ -198,6 +205,87 @@ function Mappings({ settings, onChange, health }: MappingsProps) {
           level="body-sm"
           color={result.ok ? "success" : "danger"}
           data-testid="settings-mappings-result"
+        >
+          {result.text}
+        </Typography>
+      )}
+    </Card>
+  );
+}
+
+interface ModelsProps {
+  health: Health | null;
+  onEngineRestarted: () => void;
+}
+
+function Models({ health, onEngineRestarted }: ModelsProps) {
+  const queries = useQueryClient();
+  const [chosen, setChosen] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const choose = async () => {
+    setResult(null);
+    const path = await open({
+      title: t.models.dialogTitle,
+      multiple: false,
+      directory: false,
+      filters: [{ name: t.models.filterName, extensions: ["tar"] }],
+    });
+    if (path !== null) setChosen(path);
+  };
+
+  const install = (path: string) => {
+    setBusy(true);
+    installModels(path)
+      .then(
+        () => setResult({ ok: true, text: t.models.installed }),
+        (error: unknown) => setResult({ ok: false, text: t.models.failed(String(error)) }),
+      )
+      .finally(() => {
+        setBusy(false);
+        setChosen(null);
+        // Restarted or not, what the window knew of the engine is asked for again.
+        onEngineRestarted();
+        void queries.invalidateQueries();
+      });
+  };
+
+  return (
+    <Card variant="outlined" data-testid="settings-models">
+      <Typography level="title-md">{t.models.title}</Typography>
+      <Typography level="body-sm">{t.models.text}</Typography>
+      {health !== null &&
+        modelLines(health.models).map((line) => (
+          <Typography key={line.text} level="body-sm" color={line.color}>
+            {line.text}
+          </Typography>
+        ))}
+      {chosen !== null ? (
+        <Stack spacing={1}>
+          <Typography level="body-sm">{t.models.confirm}</Typography>
+          <Stack direction="row" spacing={1}>
+            <Button size="sm" loading={busy} onClick={() => install(chosen)}>
+              {t.models.confirmYes}
+            </Button>
+            <Button size="sm" variant="plain" disabled={busy} onClick={() => setChosen(null)}>
+              {t.settings.cancel}
+            </Button>
+          </Stack>
+          {busy && <Typography level="body-xs">{t.models.installing}</Typography>}
+        </Stack>
+      ) : (
+        <Stack direction="row">
+          <Button size="sm" variant="outlined" disabled={health === null} onClick={() => void choose()}>
+            {t.models.install}
+          </Button>
+        </Stack>
+      )}
+      {result !== null && (
+        <Typography
+          level="body-sm"
+          color={result.ok ? "success" : "danger"}
+          data-testid="settings-models-result"
         >
           {result.text}
         </Typography>

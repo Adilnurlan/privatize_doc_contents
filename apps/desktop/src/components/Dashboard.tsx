@@ -3,6 +3,7 @@ import Stack from "@mui/joy/Stack";
 import Typography from "@mui/joy/Typography";
 
 import type { EngineState } from "../api/engine";
+import { modelsReady } from "../models";
 import { t } from "../strings";
 import { DocumentCard, type Upload } from "./DocumentCard";
 import { DropZone } from "./DropZone";
@@ -23,6 +24,9 @@ export function Dashboard({ state, uploads, onFiles, onRemove, onReview, onExpor
       <Typography level="body-md">{t.dashboard.lead}</Typography>
       {state.kind === "stopped" && <Alert color="danger">{t.dashboard.stoppedHint}</Alert>}
       {state.kind === "unavailable" && <Alert color="danger">{state.message}</Alert>}
+      {state.kind === "ready" && !modelsReady(state.health.models) && (
+        <Alert color="warning" data-testid="models-missing">{t.models.dashboardMissing}</Alert>
+      )}
       <DropZone disabled={state.kind !== "ready"} onFiles={onFiles} />
       <Typography level="title-lg">{t.upload.title}</Typography>
       <Typography level="body-xs">{t.upload.session}</Typography>

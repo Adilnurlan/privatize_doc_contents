@@ -1,6 +1,10 @@
 """A real engine for the SDK's tests: ``privacy-engine serve`` in a child process, with
 its own data folder and a test key file, in the engine's sandbox on macOS (as the
-desktop application starts it). Values in the documents are invented."""
+desktop application starts it). Values in the documents are invented.
+
+``PRIVACY_ENGINE_TEST_PYTHON`` names another interpreter for that engine: the packaged
+engine of a built application (``…/Resources/engine/bin/python3``, ADR 0027), so the
+SDKs are tested against what ships."""
 
 from __future__ import annotations
 
@@ -20,7 +24,7 @@ from engine.ocr import OCR_DISABLED_ENV
 from engine.sandbox import ENGINE_PROFILE, SANDBOX_EXEC
 from engine.storage.keys import KEY_FILE_ENV
 
-ENGINE = Path(sys.executable).with_name("privacy-engine")
+ENGINE_PYTHON = Path(os.environ.get("PRIVACY_ENGINE_TEST_PYTHON") or sys.executable)
 
 
 @dataclass(frozen=True)
@@ -40,7 +44,12 @@ def free_port() -> int:
 
 def start_engine(home: Path, documents: Path, port: int) -> subprocess.Popen[bytes]:
     command = [
-        str(ENGINE),
+        # As the desktop application starts the packaged engine.
+        str(ENGINE_PYTHON),
+        "-I",
+        "-B",
+        "-m",
+        "engine.cli.main",
         "serve",
         "--port",
         str(port),
@@ -58,7 +67,7 @@ def start_engine(home: Path, documents: Path, port: int) -> subprocess.Popen[byt
         KEY_FILE_ENV: str(home / "storage-key"),
         OCR_DISABLED_ENV: "1",
     }
-    return subprocess.Popen(  # noqa: S603 (the project's engine, fixed arguments)
+    return subprocess.Popen(  # noqa: S603 (the engine's interpreter, fixed arguments)
         command,
         env=env,
         stdin=subprocess.PIPE,

@@ -124,6 +124,7 @@ def test_the_child_gets_neither_the_name_nor_the_environment(
     assert not any("Иванов" in part or "Петров" in part for part in command)
     assert command[-2:] == ["pdf", ""]  # the format, and no suffix that is not plain
     assert "-I" in command
+    assert "-B" in command  # nothing written next to the engine's code
     assert seen["env"] == {"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8"}
     assert seen["stderr"] is probe_module.subprocess.DEVNULL
     if sandbox_available():

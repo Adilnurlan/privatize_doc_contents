@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
     "preview": "vite preview",
     "tauri": "tauri",
+    "release": "tauri build --bundles app,dmg --config src-tauri/tauri.release.conf.json",
     "test": "node --test \"src/**/*.test.ts\"",
     "e2e": "playwright test"
   },

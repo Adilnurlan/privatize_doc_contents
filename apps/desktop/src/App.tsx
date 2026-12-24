@@ -140,6 +140,10 @@ export default function App() {
               onChange={changeSettings}
               health={engine.kind === "ready" ? engine.health : null}
               types={types}
+              onEngineRestarted={() => {
+                setUploads([]);
+                setCurrent(null);
+              }}
             />
           ) : (
             <Dashboard

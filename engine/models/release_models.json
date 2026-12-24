@@ -1,0 +1,45 @@
+{
+  "format": 1,
+  "directories": {
+    "kk-xlmr-large-kaznerd-int8": {
+      "MODEL_CARD.md": {
+        "sha256": "f35c9bf3a7d388e2fe2848ff05d8245664854eb3167069fa4a92dad0b9835c7f",
+        "size": 7821
+      },
+      "labels.json": {
+        "sha256": "63fd9804bdb2c9ee13ddb31c60823cb2935eda21ae451aaa49d1de4cfab54d0c",
+        "size": 1165
+      },
+      "manifest.json": {
+        "sha256": "8f686ab587c115ad15cb41a3949c0ae59aaddbe6af1a81e05de726544af90bb5",
+        "size": 679
+      },
+      "model.onnx": {
+        "sha256": "cf50b64c1a6bd8d7a50132eec1e2a8657e72ef4f818f1fdd287c38ea8da4160f",
+        "size": 560700944
+      },
+      "tokenizer.json": {
+        "sha256": "f2c509a525eb51aebb33fb59c24ee923c1d4c1db23c3ae81fe05ccf354084f7b",
+        "size": 17082758
+      }
+    },
+    "tesseract-best": {
+      "eng.traineddata": {
+        "sha256": "8280aed0782fe27257a68ea10fe7ef324ca0f8d85bd2fd145d1c2b560bcb66ba",
+        "size": 15400601
+      },
+      "kaz.traineddata": {
+        "sha256": "34cbd9204b1ff3cc813d50b29e3c0ae3752bcc201f261a4a393ceca3895aea9d",
+        "size": 7528853
+      },
+      "manifest.json": {
+        "sha256": "23c6aefacc5c6e6840c17908613db445736c19b174d49a045d5e3654c9063860",
+        "size": 440
+      },
+      "rus.traineddata": {
+        "sha256": "b617eb6830ffabaaa795dd87ea7fd251adfe9cf0efe05eb9a2e8128b7728d6b6",
+        "size": 15301764
+      }
+    }
+  }
+}

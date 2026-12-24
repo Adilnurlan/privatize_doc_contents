@@ -1,6 +1,6 @@
 """Check, with the operating system's help, that the engine does not use the network.
 
-    scripts/verify_offline.sh [--quick] [--report FILE]
+    scripts/verify_offline.sh [--app PATH.app] [--quick] [--report FILE]
 
 macOS only (ADR 0024). The engine runs in the kernel's sandbox with the profile the
 desktop application uses (``ENGINE_PROFILE``), and this checks four things:
@@ -24,6 +24,12 @@ It also reports which runtime packages carry network code (the reviewed list,
 not loaded. Documents are invented; everything is written in a private temporary
 folder, removed at the end. The report (Markdown) goes to standard output, or to
 ``--report FILE``. Exit code 1 when a check failed.
+
+``--engine-python`` (``--app`` in the shell script) runs the engine with another
+interpreter: the packaged engine (ADR 0027), ``…/Resources/engine/bin/python3`` of the
+built application. The sandboxed run, the local API and the package audit then use that
+engine's own code and packages, and its ``bundle.json`` digest is checked again at the
+end: nothing in the packaged engine may have changed.
 """
 
 from __future__ import annotations
@@ -50,7 +56,10 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+if "--inside" not in sys.argv:
+    # Inside the sandbox the engine is the one of the interpreter running this (the
+    # project's, or the packaged one), not the project folder's.
+    sys.path.insert(0, str(ROOT))
 
 NETWORK_LIST = ROOT / "docs" / "security" / "network-code.toml"
 LSOF = "/usr/sbin/lsof"
@@ -140,6 +149,9 @@ def _inside(work: Path) -> int:
     result["events"] = dict(recorder.events)
     result["binds"] = dict(recorder.binds)
     result["modules"] = sorted({name.split(".")[0] for name in sys.modules})
+    result["engine"] = {"python": sys.version.split()[0], "prefix": sys.prefix}
+    # The packages of this interpreter: the packaged engine's own when it runs this.
+    result["audit"] = _audit(set(result["modules"]))
     (work / "inside.json").write_text(json.dumps(result), encoding="utf-8")
     return 0
 
@@ -346,9 +358,9 @@ def _sandboxed(command: list[str]) -> list[str]:
     return [str(SANDBOX_EXEC), "-p", ENGINE_PROFILE, *command]
 
 
-def _run_inside(work: Path, env: dict[str, str], sampler: Sampler) -> dict[str, Any]:
-    child = subprocess.Popen(  # noqa: S603 (this interpreter, this script)
-        _sandboxed([sys.executable, "-I", str(Path(__file__).resolve()), "--inside", str(work)]),
+def _run_inside(work: Path, env: dict[str, str], sampler: Sampler, python: Path) -> dict[str, Any]:
+    child = subprocess.Popen(  # noqa: S603 (the engine's interpreter, this script)
+        _sandboxed([str(python), "-I", "-B", str(Path(__file__).resolve()), "--inside", str(work)]),
         env=env,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
@@ -399,14 +411,18 @@ def _free_port() -> int:
         return port
 
 
-def _run_server(work: Path, env: dict[str, str], sampler: Sampler) -> dict[str, Any]:
+def _run_server(work: Path, env: dict[str, str], sampler: Sampler, python: Path) -> dict[str, Any]:
     port = _free_port()
-    engine = Path(sys.executable).with_name("privacy-engine")
     docs = work / "docs"
-    server = subprocess.Popen(  # noqa: S603 (the project's engine, fixed arguments)
+    server = subprocess.Popen(  # noqa: S603 (the engine's interpreter, fixed arguments)
         _sandboxed(
             [
-                str(engine),
+                # As the desktop application starts the packaged engine.
+                str(python),
+                "-I",
+                "-B",
+                "-m",
+                "engine.cli.main",
                 "serve",
                 "--port",
                 str(port),
@@ -505,7 +521,7 @@ def _run_server(work: Path, env: dict[str, str], sampler: Sampler) -> dict[str, 
     return result
 
 
-def _audit(inside: dict[str, Any]) -> dict[str, Any]:
+def _audit(loaded: set[str]) -> dict[str, Any]:
     import importlib.metadata as metadata
 
     from engine.evaluation.network_audit import network_code, runtime_distributions
@@ -520,7 +536,6 @@ def _audit(inside: dict[str, Any]) -> dict[str, Any]:
         or not code.functions <= set(reviewed.get(name, {}).get("functions", ()))
     )
     tops = metadata.packages_distributions()
-    loaded = set(inside["modules"])
     imported_anyway = sorted(
         name
         for name, entry in reviewed.items()
@@ -541,11 +556,30 @@ def _norm(name: str) -> str:
 
 
 def _report(
-    inside: dict[str, Any], server: dict[str, Any], sampler: Sampler, audit: dict[str, Any]
+    inside: dict[str, Any],
+    server: dict[str, Any],
+    sampler: Sampler,
+    bundle: dict[str, Any] | None,
 ) -> tuple[bool, str]:
     from engine import __version__
 
+    audit = inside["audit"]
     checks: list[tuple[str, bool, str]] = []
+    if bundle is not None:
+        checks.append(
+            (
+                "the packaged engine ran (not the project's)",
+                Path(inside["engine"]["prefix"]).resolve() == Path(bundle["path"]).resolve(),
+                f"Python {inside['engine']['python']}",
+            )
+        )
+        checks.append(
+            (
+                "nothing in the packaged engine changed",
+                bundle["after"] == bundle["digest"],
+                f"{bundle['files']} files, digest {bundle['digest'][:16]}…",
+            )
+        )
     walls = inside["walls"]
     checks.append(("the engine's process is in the sandbox", inside["sandboxed"], ""))
     checks.extend((f"sandbox: {name}", passed, detail) for name, passed, detail in walls)
@@ -639,8 +673,14 @@ def _report(
         "# Offline verification",
         "",
         f"- Date: {datetime.now(UTC):%Y-%m-%d %H:%M} UTC",
-        f"- Engine {__version__}, Python {platform.python_version()}, "
+        f"- Engine {__version__}, Python {inside['engine']['python']}, "
         f"macOS {platform.mac_ver()[0]} ({platform.machine()})",
+        "- Engine run: "
+        + (
+            f"the packaged engine (bundle {bundle['digest'][:12]}, {bundle['files']} files)"
+            if bundle is not None
+            else "the project's virtual environment"
+        ),
         f"- Models: {', '.join(f'{k}: {v}' for k, v in workflow['models'].items())}",
         f"- OCR: {workflow['ocr']}",
         f"- Result: **{'PASSED' if passed else 'FAILED'}**",
@@ -667,10 +707,31 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--quick", action="store_true", help="one document per format")
     parser.add_argument("--report", type=Path, help="write the report here")
+    parser.add_argument(
+        "--engine-python",
+        type=Path,
+        default=Path(sys.executable),
+        help="the engine's interpreter (the packaged engine's bin/python3)",
+    )
     parser.add_argument("--inside", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.inside:
         return _inside(args.inside)
+    from engine.evaluation.bundle import bundle_digest, bundle_of, read_manifest
+
+    python: Path = args.engine_python
+    if not python.is_file():
+        print(f"{python} is not an interpreter.", file=sys.stderr)
+        return 2
+    packaged = bundle_of(python)
+    bundle: dict[str, Any] | None = None
+    if packaged is not None:
+        manifest = read_manifest(packaged)
+        bundle = {"path": str(packaged), "digest": manifest["bundle_digest"]}
+        bundle["before"], bundle["files"] = bundle_digest(packaged)
+        if bundle["before"] != bundle["digest"]:
+            print("The packaged engine differs from its bundle.json.", file=sys.stderr)
+            return 1
 
     from engine.models.registry import models_dir
     from engine.sandbox import process_sandboxed, sandbox_available
@@ -695,13 +756,14 @@ def main() -> int:
         thread = sampler.start()
         try:
             print("sandboxed run: walls, workflow without the guard, CLI…", file=sys.stderr)
-            inside = _run_inside(work, env, sampler)
+            inside = _run_inside(work, env, sampler, python)
             print("sandboxed local API…", file=sys.stderr)
-            server = _run_server(work, env, sampler)
+            server = _run_server(work, env, sampler, python)
         finally:
             sampler.stop(thread)
-        audit = _audit(inside)
-        passed, report = _report(inside, server, sampler, audit)
+        if bundle is not None and packaged is not None:
+            bundle["after"], _ = bundle_digest(packaged)
+        passed, report = _report(inside, server, sampler, bundle)
     finally:
         shutil.rmtree(work, ignore_errors=True)
     if args.report:

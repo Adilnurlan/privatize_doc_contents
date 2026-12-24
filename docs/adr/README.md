@@ -32,3 +32,4 @@ not by editing it. Phase write-ups (`docs/architecture/`) describe what was buil
 | [0024](0024-offline-checked-by-the-os.md) | Offline behaviour checked by the operating system: the engine in macOS's sandbox, a check script, reviewed network code | Accepted |
 | [0025](0025-python-sdk.md) | The Python SDK: the standard library only, loopback only, the server's proof before the token | Accepted |
 | [0026](0026-typescript-sdk.md) | The TypeScript SDK: one client for Node.js and the window, with no dependencies | Accepted |
+| [0027](0027-packaging.md) | Packaging: the engine inside the application, the models as a checked file | Accepted |

@@ -9,7 +9,7 @@ import { ENGINE_PORT, HOME, WEB_ORIGIN } from "./environment";
 
 /**
  * Stands in for what the Rust side gives the window: the engine's connection, its exit
- * code, the event plugin (file drops) and the two dialogs. Anything else is an error,
+ * code, the event plugin (file drops), the two dialogs and the model installer. Anything else is an error,
  * so a new command the window starts using cannot go unnoticed.
  */
 function installBridge({ token, port }: { token: string; port: number }) {
@@ -47,6 +47,12 @@ function installBridge({ token, port }: { token: string; port: number }) {
           return null;
         case "plugin:dialog|open":
           return w.__openReply ?? null;
+        case "install_models":
+          // The engine's installer and the restart are the application's (tested in
+          // Rust and Python); here only what the window asks and shows.
+          w.__installAsked = args.path;
+          if (w.__installError) throw w.__installError;
+          return "installed";
         case "plugin:dialog|save":
           w.__saveAsked = args.options;
           return w.__saveReply ?? null;

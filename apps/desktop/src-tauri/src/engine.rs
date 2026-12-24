@@ -1,9 +1,11 @@
 //! The privacy engine as a child process of the application.
 //!
-//! The application starts `privacy-engine serve` from the project's virtual environment
-//! (Phase 3; a packaged engine is Phase 5), holds the child's standard input open, and
-//! closes it on exit: the engine stops when its stdin closes, also when the application
-//! crashed. The engine makes a new token each time it starts; the application reads it
+//! The application starts the engine's `serve`, holds the child's standard input open,
+//! and closes it on exit: the engine stops when its stdin closes, also when the
+//! application crashed. The engine is the one packaged in the application
+//! (`Resources/engine`, built by `scripts/build_engine_bundle.py`, ADR 0027), run as
+//! `engine/bin/python3 -I -B -m engine.cli.main`; a development build without it uses
+//! the project's virtual environment. A release build never looks for another Python. The engine makes a new token each time it starts; the application reads it
 //! from the engine's data folder and hands it to its own window only.
 //!
 //! Before that, the engine must prove it holds the token. Another user of the computer
@@ -14,6 +16,10 @@
 //!
 //! Nothing here goes over the network: the engine listens on 127.0.0.1 only, and the
 //! virtual environment is used as it is (no `uv run`, which may sync packages).
+//!
+//! The models that do not ship with the application come as a model pack, installed by
+//! the engine's own `models install` (it checks every file against this release's
+//! hashes); the engine then restarts to use them.
 //!
 //! On macOS the engine runs in the kernel's sandbox (`sandbox-exec`, ADR 0024): it may
 //! listen and answer on loopback, and every other network operation is denied, the
@@ -34,6 +40,11 @@ pub const PORT: u16 = 8765;
 /// The origin of the Vite development server, allowed by the engine in debug builds.
 pub const DEV_ORIGIN: &str = "http://localhost:1420";
 const TOKEN_FILE: &str = "api-token";
+/// The packaged engine's folder in the application's resources.
+pub const BUNDLE: &str = "engine";
+/// How the packaged engine is run: isolated from the user's Python settings and folders
+/// (`-I`), writing no bytecode into the signed application (`-B`).
+const BUNDLE_ARGS: [&str; 4] = ["-I", "-B", "-m", "engine.cli.main"];
 const TOKEN_WAIT: Duration = Duration::from_secs(30);
 const STOP_WAIT: Duration = Duration::from_secs(5);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -81,6 +92,63 @@ pub fn project_dir() -> PathBuf {
     }
     // apps/desktop/src-tauri -> the repository root
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
+}
+
+/// The engine to start: a program, the arguments before the command, and its folder.
+#[derive(Debug, PartialEq, Eq)]
+pub struct EngineProgram {
+    pub executable: PathBuf,
+    pub prefix: Vec<String>,
+    pub cwd: PathBuf,
+}
+
+impl EngineProgram {
+    /// The program's full arguments for an engine command (`serve`, `models install`).
+    pub fn args(&self, command: Vec<String>) -> Vec<String> {
+        let mut args = self.prefix.clone();
+        args.extend(command);
+        args
+    }
+}
+
+/// The packaged engine's interpreter in the application's resources.
+pub fn bundled_python(resources: &Path) -> PathBuf {
+    resources.join(BUNDLE).join("bin").join("python3")
+}
+
+/// The packaged engine when the application has one; otherwise, in a development build
+/// only, the project's virtual environment.
+pub fn locate_engine(resources: Option<&Path>, debug: bool) -> Result<EngineProgram, String> {
+    if let Some(resources) = resources {
+        let python = bundled_python(resources);
+        if python.is_file() {
+            return Ok(EngineProgram {
+                executable: python,
+                prefix: BUNDLE_ARGS.iter().map(|a| a.to_string()).collect(),
+                cwd: resources.join(BUNDLE),
+            });
+        }
+    }
+    if !debug {
+        return Err(
+            "The application's engine is missing or damaged: install the application again."
+                .to_string(),
+        );
+    }
+    let project = project_dir();
+    let executable = engine_executable(&project);
+    if !executable.exists() {
+        return Err(
+            "The engine is not installed in the project: run `uv sync` in the project \
+             folder, then start the application again."
+                .to_string(),
+        );
+    }
+    Ok(EngineProgram {
+        executable,
+        prefix: Vec::new(),
+        cwd: project,
+    })
 }
 
 /// The `privacy-engine` entry point of the project's virtual environment.
@@ -252,8 +320,10 @@ struct Running {
 
 /// The engine process and what the window needs to talk to it.
 pub struct Engine {
+    resources: Option<PathBuf>,
     running: Mutex<Running>,
     start_error: Mutex<Option<String>>,
+    installing: Mutex<()>,
 }
 
 #[derive(serde::Serialize)]
@@ -263,34 +333,36 @@ pub struct Connection {
 }
 
 impl Engine {
-    pub fn new() -> Self {
+    /// `resources`: the application's resource folder, where a packaged engine is.
+    pub fn new(resources: Option<PathBuf>) -> Self {
         Self {
+            resources,
             running: Mutex::new(Running::default()),
             start_error: Mutex::new(None),
+            installing: Mutex::new(()),
         }
+    }
+
+    fn program(&self) -> Result<EngineProgram, String> {
+        locate_engine(self.resources.as_deref(), cfg!(debug_assertions))
     }
 
     /// Start the engine. When the port is taken (an engine the user started himself with
     /// `privacy-engine serve`), the child exits and the window still finds that engine
     /// with the same token.
     pub fn start(&self) {
-        let project = project_dir();
-        let executable = engine_executable(&project);
-        if !executable.exists() {
-            self.fail(
-                "The engine is not installed in the project: run `uv sync` in the project \
-                 folder, then start the application again.",
-            );
-            return;
-        }
-        let (program, args) = engine_command(
-            &executable,
-            serve_args(PORT, cfg!(debug_assertions)),
+        let program = match self.program() {
+            Ok(program) => program,
+            Err(error) => return self.fail(&error),
+        };
+        let (executable, args) = engine_command(
+            &program.executable,
+            program.args(serve_args(PORT, cfg!(debug_assertions))),
             sandbox_launcher(),
         );
-        let spawned = Command::new(&program)
+        let spawned = Command::new(&executable)
             .args(args)
-            .current_dir(&project)
+            .current_dir(&program.cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::inherit())
@@ -304,6 +376,52 @@ impl Engine {
             }
             Err(error) => self.fail(&format!("The engine could not be started: {error}.")),
         }
+    }
+
+    /// Stop the engine and start it again (it then reads the model store anew). What it
+    /// held in memory, the open documents, is gone.
+    pub fn restart(&self) {
+        self.stop();
+        *self.start_error.lock().expect("engine state") = None;
+        self.start();
+    }
+
+    /// Install a model pack with the engine's own installer, in the engine's sandbox,
+    /// then restart the engine. The answer is the installer's last line.
+    pub fn install_models(&self, pack: &Path) -> Result<String, String> {
+        let _installing = self
+            .installing
+            .try_lock()
+            .map_err(|_| "The models are being installed already.".to_string())?;
+        let program = self.program()?;
+        let command = vec![
+            "models".to_string(),
+            "install".to_string(),
+            pack.to_string_lossy().into_owned(),
+        ];
+        let (executable, args) = engine_command(
+            &program.executable,
+            program.args(command),
+            sandbox_launcher(),
+        );
+        let output = Command::new(&executable)
+            .args(args)
+            .current_dir(&program.cwd)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .output()
+            .map_err(|error| format!("The installer could not be started: {error}."))?;
+        let message = last_line(&output.stderr);
+        if !output.status.success() {
+            return Err(if message.is_empty() {
+                "The models were not installed.".to_string()
+            } else {
+                message
+            });
+        }
+        self.restart();
+        Ok(message)
     }
 
     fn fail(&self, message: &str) {
@@ -382,8 +500,19 @@ impl Engine {
 
 impl Default for Engine {
     fn default() -> Self {
-        Self::new()
+        Self::new(None)
     }
+}
+
+/// The last non-empty line of a program's output, at most 500 characters.
+pub fn last_line(output: &[u8]) -> String {
+    let text = String::from_utf8_lossy(output);
+    let line = text
+        .lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("");
+    line.trim().chars().take(500).collect()
 }
 
 #[cfg(test)]
@@ -424,6 +553,44 @@ mod tests {
         assert!(ENGINE_PROFILE.contains("(deny network*)"));
         assert!(ENGINE_PROFILE.contains("com.apple.dnssd.service"));
         assert!(!ENGINE_PROFILE.contains("network-outbound"));
+    }
+
+    #[test]
+    fn the_packaged_engine_comes_first() {
+        let dir = env::temp_dir().join(format!("pe-bundle-test-{}", std::process::id()));
+        let python = bundled_python(&dir);
+        fs::create_dir_all(python.parent().unwrap()).unwrap();
+        fs::write(&python, b"").unwrap();
+        for debug in [false, true] {
+            let program = locate_engine(Some(&dir), debug).unwrap();
+            assert_eq!(program.executable, python);
+            assert_eq!(program.cwd, dir.join(BUNDLE));
+            assert_eq!(
+                program.args(serve_args(8765, false))[..5],
+                ["-I", "-B", "-m", "engine.cli.main", "serve"]
+            );
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_release_without_its_engine_does_not_look_elsewhere() {
+        let empty = env::temp_dir().join(format!("pe-no-bundle-{}", std::process::id()));
+        let error = locate_engine(Some(&empty), false).unwrap_err();
+        assert!(error.contains("install the application again"));
+        assert!(locate_engine(None, false).is_err());
+        // A development build uses the project's virtual environment, run as it is.
+        if let Ok(program) = locate_engine(Some(&empty), true) {
+            assert!(program.executable.starts_with(project_dir().join(".venv")));
+            assert!(program.prefix.is_empty());
+        }
+    }
+
+    #[test]
+    fn the_installers_answer_is_its_last_line() {
+        assert_eq!(last_line(b"a\nerror: bad pack\n\n"), "error: bad pack");
+        assert_eq!(last_line(b""), "");
+        assert_eq!(last_line("x".repeat(900).as_bytes()).len(), 500);
     }
 
     #[test]

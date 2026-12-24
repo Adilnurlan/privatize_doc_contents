@@ -100,6 +100,7 @@ def _interfaces() -> dict[str, set[str]]:
 
 PAIRS: list[tuple[str, Any]] = [
     ("Health", schemas.HealthView),
+    ("Health.models", schemas.ModelsView),
     ("ApiErrorBody", schemas.ErrorView),
     ("JobAccepted", schemas.JobAccepted),
     ("Job", schemas.JobView),

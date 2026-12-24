@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { invoke } from "@tauri-apps/api/core";
 
 import { client, engineExitCode } from "./client";
 import { EngineError } from "./sdk";
@@ -37,4 +38,17 @@ export function useEngine(): EngineState {
     retry: false,
   });
   return data ?? { kind: "starting" };
+}
+
+/**
+ * Install a model pack with the engine's installer (the application runs it), which
+ * then restarts the engine. The engine forgets this session's documents; its new token
+ * is proved again before it is used.
+ */
+export async function installModels(path: string): Promise<string> {
+  try {
+    return await invoke<string>("install_models", { path });
+  } finally {
+    client.forget();
+  }
 }

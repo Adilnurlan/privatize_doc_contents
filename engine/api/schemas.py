@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from engine.core.anonymization.models import AnonymizationMode, PendingPolicy
 from engine.core.detection.models import DetectedEntity, ProcessingWarning, ReviewStatus
 from engine.core.document_ir.models import BlockKind, BlockOrigin, DocumentFormat
+from engine.models.registry import ModelState
 from engine.storage.mappings import DEFAULT_DAYS, MAX_DAYS
 
 __all__ = [
@@ -158,6 +159,18 @@ class BlocksView(BaseModel):
     blocks: list[BlockView]
 
 
+class ModelsView(BaseModel):
+    """The models outside the engine's packages (the model pack, ADR 0027), each
+    ``verified``, ``missing`` or ``damaged``."""
+
+    # XLM-R NER (Kazakh and Russian names): without it analysis is refused
+    # (model_missing) unless degraded results are asked for.
+    ner: ModelState
+    # The OCR models; OCR also needs the Tesseract program (``tesseract``).
+    ocr: ModelState
+    tesseract: bool
+
+
 class HealthView(BaseModel):
     status: str
     version: str
@@ -173,6 +186,7 @@ class HealthView(BaseModel):
     # True when the operating system's sandbox closes the network for the whole
     # engine process (macOS sandbox-exec with the engine profile).
     sandboxed: bool
+    models: ModelsView
 
 
 class MappingView(BaseModel):

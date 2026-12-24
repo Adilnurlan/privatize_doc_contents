@@ -27,6 +27,7 @@ __all__ = [
     "Job",
     "Location",
     "Mode",
+    "Models",
     "Pending",
     "ProcessingWarning",
     "Report",
@@ -83,6 +84,25 @@ class ErrorInfo:
 
 
 @dataclass(frozen=True)
+class Models:
+    """The models outside the engine's packages: each ``verified``, ``missing`` or
+    ``damaged``. Without ``ner`` the engine refuses analysis (``ModelMissing``)."""
+
+    ner: str  # XLM-R: Kazakh and Russian names
+    ocr: str  # the OCR models
+    tesseract: bool  # the OCR program is installed
+
+    @classmethod
+    def from_json(cls, data: JSON | None) -> Models:
+        data = data or {}
+        return cls(
+            ner=data.get("ner", "missing"),
+            ocr=data.get("ocr", "missing"),
+            tesseract=bool(data.get("tesseract", False)),
+        )
+
+
+@dataclass(frozen=True)
 class Health:
     status: str
     version: str
@@ -96,6 +116,7 @@ class Health:
     network_attempts: Mapping[str, int]
     # The operating system's sandbox closes the network for the engine (macOS).
     sandboxed: bool
+    models: Models
 
     @classmethod
     def from_json(cls, data: JSON) -> Health:
@@ -109,6 +130,7 @@ class Health:
             key_store=data.get("key_store", ""),
             network_attempts=dict(data.get("network_attempts") or {}),
             sandboxed=bool(data.get("sandboxed", False)),
+            models=Models.from_json(data.get("models")),
         )
 
 

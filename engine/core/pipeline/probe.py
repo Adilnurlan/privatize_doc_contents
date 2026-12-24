@@ -119,7 +119,16 @@ def probe(
 def _command(document_format: DocumentFormat, suffix: str) -> list[str]:
     # The file name is not passed on (it may name a person): only a plain suffix.
     plain = suffix if _SUFFIX.fullmatch(suffix) else ""
-    command = [sys.executable, "-I", "-m", "engine.probe_worker", document_format.value, plain]
+    # -B: nothing is written next to the engine's code (in the application it is signed).
+    command = [
+        sys.executable,
+        "-I",
+        "-B",
+        "-m",
+        "engine.probe_worker",
+        document_format.value,
+        plain,
+    ]
     return sandboxed(command) if sandbox_available() else command
 
 

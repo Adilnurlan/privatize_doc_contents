@@ -7,6 +7,7 @@
     privacy-engine process  input.txt [-o out.txt] [--save-mapping]  # no review
     privacy-engine restore  MAPPING_ID [answer.txt] [-o restored.txt]  # originals put back
     privacy-engine mappings list | delete ID | delete-all --yes
+    privacy-engine models pack FILE | install FILE   # the models that do not ship with the app
     privacy-engine serve    [--port 8765] [--allow-dir DIR]  # the local API, 127.0.0.1 only
 
 ``anonymize`` and ``process`` print a report (inspected, found, not inspected, changed,
@@ -852,6 +853,51 @@ def mappings_delete_all(
         _err(f"error: {error}")
         raise typer.Exit(EXIT_ERROR) from None
     _err(f"deleted {count} mapping(s) and the key")
+
+
+models_app = typer.Typer(
+    no_args_is_help=True,
+    help="The models outside the application (Kazakh NER, OCR) as one checked file.",
+)
+app.add_typer(models_app, name="models")
+
+
+@models_app.command("pack")
+def models_pack(
+    output: Annotated[Path, typer.Argument(help="The pack to write (a .tar file)")],
+    force: Annotated[bool, typer.Option("--force", help="Overwrite the file")] = False,
+) -> None:
+    """Write this release's models from the model store into one file, for another
+    computer. Refused when the store holds other models than this release's."""
+    from engine.models.pack import PackError, make_pack
+
+    if output.exists() and not force:
+        _err(f"error: {output} exists (use --force to overwrite)")
+        raise typer.Exit(EXIT_ERROR)
+    try:
+        size = make_pack(output)
+    except (PackError, OSError) as error:
+        _err(f"error: {error}")
+        raise typer.Exit(EXIT_ERROR) from None
+    _err(f"model pack written: {output} ({size / 1e6:.0f} MB)")
+
+
+@models_app.command("install")
+def models_install(
+    pack: Annotated[Path, typer.Argument(help="A model pack (privacy-engine models pack)")],
+) -> None:
+    """Install a model pack into the model store. Every file must be this release's
+    (its SHA-256 is fixed in the engine); otherwise nothing changes. A running engine
+    uses the new models after it restarts."""
+    from engine.models.pack import PackError, install_pack
+    from engine.models.registry import models_dir
+
+    try:
+        installed = install_pack(pack)
+    except (PackError, OSError) as error:
+        _err(f"error: the models were not installed: {error}")
+        raise typer.Exit(EXIT_ERROR) from None
+    _err(f"installed in {models_dir()}: {', '.join(installed)}")
 
 
 @app.command()

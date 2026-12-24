@@ -25,3 +25,7 @@ build/
 
 # Node
 node_modules/
+
+# The packaged engine (scripts/build_engine_bundle.py)
+apps/desktop/src-tauri/engine-bundle/
+apps/desktop/src-tauri/engine-bundle.building/

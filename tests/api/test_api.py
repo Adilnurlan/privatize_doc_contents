@@ -15,6 +15,9 @@ def test_health(api: Api) -> None:
     # Counted by kind only; whether tests before this one were refused does not matter.
     assert set(health["network_attempts"]) <= {"connect", "datagram", "lookup"}
     assert isinstance(health["sandboxed"], bool)
+    assert health["models"]["ner"] in ("verified", "missing", "damaged")
+    assert health["models"]["ocr"] in ("verified", "missing", "damaged")
+    assert isinstance(health["models"]["tesseract"], bool)
 
 
 def test_analyze_review_and_export(api: Api) -> None:

@@ -253,3 +253,74 @@ Tests:
 * the types against the API's schemas;
 * the window: its connection, and its end-to-end tests unchanged.
 
+
+## Step 7: packaging and the MVP release
+
+Decision: [ADR 0027](../adr/0027-packaging.md).
+
+**One change to the plan.** Models are not downloaded. The Kazakh NER model is our own
+ONNX export, and it has no host: the repository is private, and Hugging Face has only
+the PyTorch original. So the models travel as a **model pack**, a file. A computer that
+has them makes the pack, and the application installs it. The engine checks every
+file against the hashes this release ships with. Downloading would add network code
+and a host, for the same result. It can be added later as a separate, consented step
+that saves the same pack.
+
+| Module | Change |
+| --- | --- |
+| `scripts/build_engine_bundle.py` | the packaged engine: python-build-standalone, the locked wheels and the engine, offline; trimmed, compiled, searched for this computer's paths; `bundle.json`, `THIRD_PARTY.md` |
+| `apps/desktop/src-tauri/tauri.release.conf.json`, `npm run release` | `.app` and `.dmg`, the engine in `Resources/engine`, ad-hoc signature |
+| `apps/desktop/src-tauri/src/engine.rs` | the packaged engine first (`python3 -I -B -m engine.cli.main`), the `.venv` only in a development build; `install_models`, restart |
+| `engine/models/pack.py`, `release_models.json`, `scripts/pin_models.py` | the model pack: made from the store; installed only if every file is this release's |
+| `engine/cli/main.py` | `models pack`, `models install` |
+| `engine/api` (`/health`), both SDKs | `models`: NER and OCR models `verified`, `missing` or `damaged`; Tesseract present |
+| `apps/desktop/src` | "Настройки → Модели": the state, "Установить из файла…"; a warning on the dashboard without the NER model |
+| `engine/evaluation/bundle.py`, `scripts/verify_offline.py` | the bundle's digest; `--engine-python` / `--app` runs the offline check on the packaged engine |
+| `engine/core/pipeline/probe.py`, `network_walls.py` | `-B` for child interpreters |
+
+Results on the built application (Apple silicon, macOS 26.5):
+
+- **Size.** The `.app` is 585 MB, the `.dmg` 214 MB and the model pack 616 MB. The
+  bundle holds 85 packages and 13 904 files.
+- **The packaged engine runs alone.** `doctor` passes with an empty environment. The
+  application starts it from `Resources` in the sandbox: `/health` reports
+  `sandboxed: true` and the models `verified`, and the window connects after the
+  proof. Closing the application stops the engine.
+- **The offline check on the packaged engine passes:**
+  - 20 documents, 1 332 detections;
+  - all CLI commands;
+  - 22 of 22 API jobs;
+  - no outbound event;
+  - `lsof` saw only loopback in 408 samples of 94 processes, the probe's workers
+    included;
+  - 30 of 85 packages have network code, all of it reviewed;
+  - the bundle's digest is unchanged after the run.
+- **The SDK tests** (Python and TypeScript) pass against the packaged engine.
+- **The seal holds.** `codesign --verify --deep --strict` passes after the
+  application has run.
+- **The model pack, made by the packaged engine:**
+  - it installs into an empty store, and `doctor` then passes;
+  - a pack with one changed byte inside `model.onnx` is refused, and the store stays
+    empty.
+
+Tests:
+
+* the model pack, each case changing nothing in the store:
+  - links and folders;
+  - names not on the list, `../`, absolute paths;
+  - sizes and hashes that differ;
+  - repeated, missing and truncated files;
+  - compressed or other files;
+* the release list against the engine's model directories, and the CLI;
+* the bundle's digest and the build's checks on a small tree;
+* when they are built: the bundle's record, that it runs its own code and has no pip,
+  that it holds no path of this computer, and the application's seal;
+* Rust: the packaged engine comes first, and a release build does not look elsewhere;
+* the window: the model lines, and the models card end to end.
+
+Open, for the release (step 8's checklist):
+
+* **The PyMuPDF licence** (AGPL-3.0 or commercial) must be settled before the
+  application is given to anyone.
+* **No notarization.** Gatekeeper asks once, through "Open Anyway".
+* **OCR on another Mac** needs `brew install tesseract`.
