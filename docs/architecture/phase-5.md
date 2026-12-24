@@ -1,6 +1,7 @@
 # Phase 5: security and API
 
-Status: plan approved by the project owner on 2026-12-24; step 1 done.
+Status: plan approved by the project owner on 2026-12-24; steps 1 to 8 done (Phase 5
+complete, MVP 0.1.0).
 
 The core of the local API was built in Phase 3 (ADR 0011):
 
@@ -324,3 +325,55 @@ Open, for the release (step 8's checklist):
   application is given to anyone.
 * **No notarization.** Gatekeeper asks once, through "Open Anyway".
 * **OCR on another Mac** needs `brew install tesseract`.
+
+## Step 8: closing
+
+Documents:
+
+* the security and quality report, `docs/security/mvp-security-report.md`;
+* the release checklist, `docs/release-checklist.md`;
+* the offline check's reports, `docs/security/reports/`.
+
+The audit of steps 5 to 7 found two low issues, fixed here:
+
+* **A model pack could make the installer read a large extended tar header into
+  memory**, or wait for ever on a FIFO. Headers are now walked before `tarfile` reads
+  the pack, and only a regular file is accepted.
+* **The installer could create the data folder 0755** when it ran first. The folder is
+  now made private first.
+
+Finding 8 of ADR 0021 (the engine started from the project's `.venv`) is closed by
+step 7.
+
+## Phase 5 results
+
+Measured on 2026-12-24 on the built application. Details, and what each figure means:
+`docs/security/mvp-security-report.md`.
+
+* **The twelve security requirements of `CLAUDE.md`** are met. The kernel's network
+  sandbox is macOS's, and the release is macOS only.
+* **The offline check passes** with the project's environment and with the packaged
+  engine:
+  - 20 documents in every format, including OCR;
+  - the CLI and 22 API jobs;
+  - no outbound event, and `lsof` saw only loopback;
+  - the packaged engine was unchanged after its run.
+* **Hostile input:**
+  - the fuzzer: 1 080 cases over 18 seeds, and 2 000 more on two seeds, 0 failed;
+  - hostile model packs are refused without a change to the store.
+* **Detection quality is unchanged from Phase 4**; no rule changed:
+  - held-out: P 99.5 %, R 99.4 %;
+  - deterministic identifiers 100 %, phones 97.1 % on exact spans (100 % removed);
+  - names on FactRuEval 92.0 % exact;
+  - OCR: 86.0 % of values found on clean scans, 82.7 % on poor ones;
+  - approved values removed from exported files: 100 %.
+* **The packaged engine's speed and memory.** It answers 2.4 s after start. A document
+  takes 0.3 s to 7.4 s, depending on its format. Peak memory is 1.9 GB.
+
+Not done in Phase 5, and why:
+
+* **Downloading the models.** The model pack instead (ADR 0027).
+* **Notarization.** It needs an Apple Developer account.
+* **Intel Macs, Windows, Linux.** Not built or checked.
+* **The PyMuPDF licence.** The project owner's decision; it blocks distribution, not
+  use.

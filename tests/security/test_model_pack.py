@@ -284,3 +284,47 @@ def test_the_state_of_a_model_directory(tmp_path: Path) -> None:
     (folder / "manifest.json").write_text("{not json")
     assert model_state(folder) == "damaged"
     verify_model_dir.cache_clear()
+
+
+def test_a_huge_extended_header_is_refused_before_it_is_read(pinned: Path, tmp_path: Path) -> None:
+    header = tarfile.TarInfo("././@PaxHeader")
+    header.type = tarfile.XHDTYPE
+    header.size = 1 << 30  # tarfile would read it into memory whole
+    pack = tmp_path / "pax.tar"
+    pack.write_bytes(header.tobuf(format=tarfile.USTAR_FORMAT) + bytes(4096))
+    with pytest.raises(PackError, match="extended header"):
+        install_pack(pack, tmp_path / "target", path=pinned)
+    assert not (tmp_path / "target").exists()
+
+
+def test_a_pack_with_too_many_entries_is_refused(pinned: Path, tmp_path: Path) -> None:
+    members = [_file(f"ner/extra-{i}", b"") for i in range(100)]
+    with pytest.raises(PackError):
+        install_pack(_tar(tmp_path / "many.tar", members), tmp_path / "target", path=pinned)
+
+
+def test_a_fifo_is_not_waited_for(pinned: Path, tmp_path: Path) -> None:
+    import os
+    import threading
+
+    fifo = tmp_path / "pack.tar"
+    os.mkfifo(fifo)
+    # Opening a FIFO for reading waits for a writer: one is there, and keeps it open.
+    writer = threading.Thread(target=lambda: open(fifo, "wb").close(), daemon=True)
+    writer.start()
+    with pytest.raises(PackError, match="not a regular file"):
+        install_pack(fifo, tmp_path / "target", path=pinned)
+    writer.join(timeout=5)
+
+
+def test_the_installer_makes_a_new_data_folder_private(
+    pinned: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "new-home"
+    monkeypatch.setenv("PRIVACY_ENGINE_HOME", str(home))
+    monkeypatch.delenv(MODELS_DIR_ENV, raising=False)
+    pack = tmp_path / "models.tar"
+    make_pack(pack, _store(tmp_path / "source"), path=pinned)
+    install_pack(pack, path=pinned)
+    assert home.stat().st_mode & 0o777 == 0o700
+    assert store_matches(home / "models", pinned) == {"ner": True, "ocr": True}

@@ -26,6 +26,7 @@ import json
 import os
 import secrets
 import shutil
+import stat
 import tarfile
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -34,6 +35,7 @@ from pathlib import Path
 from typing import IO
 
 from engine.models.registry import models_dir, verify_model_dir
+from engine.paths import private_dir
 
 __all__ = [
     "PackError",
@@ -47,6 +49,11 @@ __all__ = [
 RELEASE_MODELS = Path(__file__).with_name("release_models.json")
 _CHUNK = 1 << 20
 _STAGING_PREFIX = ".installing-"
+_BLOCK = 512
+# Headers that carry data tarfile reads into memory (pax, GNU long names): a pack of
+# ours has none bigger than this.
+_EXTENDED = frozenset(b"xgLK")
+_MAX_EXTENDED = 1 << 16
 
 
 class PackError(RuntimeError):
@@ -180,8 +187,11 @@ def install_pack(
 ) -> list[str]:
     """Install a pack into the model store; returns the directories installed. Nothing in
     the store changes unless every file is this release's."""
-    store = store or models_dir()
+    if store is None:
+        private_dir()  # the data folder, made private if the installer is first
+        store = models_dir()
     expected = pinned_files(path)
+    _check_headers(pack, len(expected))
     store.mkdir(mode=0o700, parents=True, exist_ok=True)
     staging = store / f"{_STAGING_PREFIX}{secrets.token_hex(8)}"
     staging.mkdir(mode=0o700)
@@ -201,6 +211,35 @@ def install_pack(
         shutil.rmtree(staging, ignore_errors=True)
     verify_model_dir.cache_clear()
     return installed
+
+
+def _header_size(field: bytes) -> int:
+    """A tar header's size field: octal digits, or base-256 for large sizes."""
+    if field[0] & 0x80:
+        return int.from_bytes(field[1:], "big")
+    digits = field.split(b"\0", 1)[0].strip()
+    try:
+        return int(digits or b"0", 8)
+    except ValueError as error:
+        raise PackError("the file is not a model pack, or it is damaged") from error
+
+
+def _check_headers(pack: Path, files: int) -> None:
+    """Before ``tarfile`` reads the pack: it must be a regular file (not a FIFO that
+    would never end, not a device), and no extended header may be larger than a pack of
+    ours needs, since ``tarfile`` reads those into memory whole."""
+    with pack.open("rb") as handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            raise PackError("the model pack is not a regular file")
+        for _ in range(4 * files + 8):  # each file: its header, maybe a pax header
+            header = handle.read(_BLOCK)
+            if len(header) < _BLOCK or header == bytes(_BLOCK):
+                return  # the end, or a damaged file: tarfile reports which
+            size = _header_size(header[124:136])
+            if header[156] in _EXTENDED and size > _MAX_EXTENDED:
+                raise PackError("the pack has an extended header larger than a model pack's")
+            handle.seek((size + _BLOCK - 1) // _BLOCK * _BLOCK, os.SEEK_CUR)
+        raise PackError("the pack holds more entries than this release's models")
 
 
 def _stage(tar: tarfile.TarFile, staging: Path, expected: dict[str, PinnedFile]) -> set[str]:

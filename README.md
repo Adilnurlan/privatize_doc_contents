@@ -9,16 +9,23 @@ process before doing anything else, and on macOS the desktop application runs th
 engine in the operating system's sandbox, where the kernel refuses every connection
 but answers on loopback.
 
-Status: Phases 1 to 4 built:
+Status: MVP 0.1.0, Phases 1 to 5 built:
 
 * the text engine;
 * documents (TXT, CSV, DOCX, XLSX, PDF; PNG and JPEG images) and the categories below;
-* the desktop application and the core of the local API;
+* the desktop application and the local API;
 * multilingual support: Russian and Kazakh names, Kazakh in Latin letters, identifiers of
-  Kazakhstan and Russia, OCR of scans and images, languages mixed inside a sentence.
+  Kazakhstan and Russia, OCR of scans and images, languages mixed inside a sentence;
+* security: mappings encrypted on the device, defences against hostile documents, the
+  offline behaviour checked by the operating system;
+* the Python and TypeScript SDKs;
+* the packaged application for macOS on Apple silicon (`.app`, `.dmg`), with the models
+  as a separate, checked file.
 
-Phase 5 (security and API) is next. Measured quality and its limits:
-`docs/architecture/phase-4.md` ("Phase 4 results"). See `CLAUDE.md` for requirements.
+Measured security and quality, and their limits: `docs/security/mvp-security-report.md`.
+How a release is built and checked, and what still blocks giving it to others (the
+PyMuPDF licence, notarization): `docs/release-checklist.md`. See `CLAUDE.md` for
+requirements.
 
 ## What it detects
 

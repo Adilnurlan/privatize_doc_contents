@@ -111,7 +111,12 @@ the code; tests of the fixes cover them.
    detection time limit, and a fuzzer ([ADR 0023](0023-hostile-documents.md)).
 8. **The application starts the engine from the project's virtual environment**
    (`PRIVACY_ENGINE_PROJECT` can point elsewhere). Only the same user can change it,
-   which is out of scope. The packaged sidecar replaces it in step 7.
+   which is out of scope. The packaged sidecar replaces it in step 7. *Fixed in step 7:*
+   a built application runs its own packaged engine from its resources, with `-I`, and
+   never looks for another Python ([ADR 0027](0027-packaging.md)).
+
+The audit of what steps 5 to 7 added (the SDKs, the model pack, the packaged engine) is
+in `docs/security/mvp-security-report.md`.
 
 ### Accepted
 
