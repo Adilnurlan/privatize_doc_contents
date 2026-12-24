@@ -45,6 +45,7 @@ from engine.parsers.pdf import PdfParser
 FONT_DIR = Path("/System/Library/Fonts/Supplemental")
 FONTS = ("Arial", "Times New Roman", "Courier New", "Georgia", "Verdana")
 KAZAKH = set("әғқңөұүһіӘҒҚҢӨҰҮҺІ")
+OCR_LANGS = ("ru", "kk", "en", "mixed", "kk-latn")
 
 
 @dataclass
@@ -186,7 +187,8 @@ def main() -> None:
 
         analyzer = Analyzer(EngineSettings())
     rows: dict[tuple[str, str], Row] = defaultdict(Row)
-    for sample in generate(args.split, count=args.count):
+    # The languages of ADR 0018's figures, so that later runs compare with them.
+    for sample in generate(args.split, count=args.count, langs=OCR_LANGS):
         rng = random.Random(sample.id)  # noqa: S311 (reproducible test data)
         font = FONT_DIR / f"{rng.choice(FONTS)}.ttf"
         document, rendered = render(sample.text, font, rng.choice((10, 11, 12)))

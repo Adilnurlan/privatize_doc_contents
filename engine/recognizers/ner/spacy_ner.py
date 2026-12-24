@@ -19,7 +19,13 @@ from engine.recognizers.base import DETECTION_METHOD_KEY
 from engine.recognizers.common.address import COUNTRIES, KNOWN_CITIES
 from engine.recognizers.common.organization import is_legal_form
 
-__all__ = ["SpacyNerRecognizer", "refine_organization_span", "refine_person_span", "trim_span"]
+__all__ = [
+    "SpacyNerRecognizer",
+    "latin_name_forms",
+    "refine_organization_span",
+    "refine_person_span",
+    "trim_span",
+]
 
 # Characters NER models sometimes glue to the edge of a name.
 _EDGE = " \t\r\n.,;:!?\"'«»“”„()[]{}<>—–-/\\|*"
@@ -106,8 +112,65 @@ def refine_person_span(text: str, start: int, end: int) -> list[tuple[int, int]]
             continue
         if _ROLE.fullmatch(value) or value.casefold() in _PLACES:
             continue
+        possessive = _POSSESSIVE.search(value)
+        if possessive is not None and possessive.start() > 1:
+            piece_end -= len(possessive.group())
         result.append((piece_start, piece_end))
     return result
+
+
+# "Turner's", "Turner’s": the possessive ending is not part of the name.
+_POSSESSIVE = regex.compile(r"['’]s$")
+# A one-word name at the start of a line after "Surname, " ("Roberts, Mark"), and a
+# one-word name at the start of a line before ", Given" (both found as names).
+_SURNAME_FIRST = regex.compile(r"(?:^|\n)[ \t]*(\p{Lu}\p{Ll}+(?:-\p{Lu}\p{Ll}+)?),[ \t]$")
+_GIVEN_AFTER = regex.compile(r"[ \t]*(?:,|\(|$|\n)")
+# Initials next to a found Latin name: "E. Williams", "Sophie B." + "Martin".
+_INITIAL_BEFORE = regex.compile(r"(?:^|[^\p{L}.])(\p{Lu}\.[ \t]?(?:\p{Lu}\.[ \t]?)?)$")
+_MIDDLE_AFTER = regex.compile(r"^[ \t](\p{Lu}\.[ \t]\p{Lu}\p{Ll}+(?:-\p{Lu}\p{Ll}+)?)(?![\p{L}])")
+
+
+def latin_name_forms(text: str, spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """English name forms a model cuts short, for names in Latin letters: an initial
+    before the name ("E. Williams"), a middle initial and surname after a given name
+    ("Sophie" + " B. Martin"), the surname before a comma ("Roberts, Mark" in a list of
+    references). Two found names "Roberts" and "Mark" there become one."""
+    grown: list[tuple[int, int]] = []
+    for start, end in sorted(spans):
+        value = text[start:end]
+        if not value.isascii() or not value[:1].isalpha():
+            grown.append((start, end))
+            continue
+        before = _INITIAL_BEFORE.search(text, 0, start)
+        if before is not None:
+            start = before.start(1)
+        after = _MIDDLE_AFTER.match(text[end:])
+        if after is not None and " " not in value:
+            end += after.end(1)
+        if " " not in text[start:end].strip():
+            first = _SURNAME_FIRST.search(text, 0, start)
+            if first is not None and _GIVEN_AFTER.match(text, end):
+                start = first.start(1)
+                # The surname, if found as a name of its own, is part of this one now.
+                while grown and start <= grown[-1][0]:
+                    grown.pop()
+        if (
+            grown
+            and grown[-1][1] <= start
+            and regex.fullmatch(r",[ \t]", text[grown[-1][1] : start])
+        ):
+            # "Roberts" + ", " + "Mark" at the start of a line: one name, surname first.
+            previous_start = grown[-1][0]
+            line_start = text.rfind("\n", 0, previous_start) + 1
+            if (
+                not text[line_start:previous_start].strip()
+                and " " not in text[previous_start:end].replace(", ", ",")
+                and _GIVEN_AFTER.match(text, end)
+            ):
+                grown[-1] = (previous_start, end)
+                continue
+        grown.append((start, end))
+    return grown
 
 
 def refine_organization_span(text: str, start: int, end: int) -> list[tuple[int, int]]:
@@ -150,12 +213,18 @@ class SpacyNerRecognizer(LocalRecognizer):
         if nlp_artifacts is None:
             return []
         results: list[RecognizerResult] = []
+        people: list[tuple[int, int]] = []
         for entity in nlp_artifacts.entities:
             label = entity.label_
             if label not in self.ENTITIES or (entities and label not in entities):
                 continue
             for start, end in refine_span(label, text, entity.start_char, entity.end_char):
-                results.append(self._result(label, start, end))
+                if label == PERSON:
+                    people.append((start, end))
+                else:
+                    results.append(self._result(label, start, end))
+        for start, end in latin_name_forms(text, people):
+            results.append(self._result(PERSON, start, end))
         return results
 
     def _result(self, label: str, start: int, end: int) -> RecognizerResult:

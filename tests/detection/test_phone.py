@@ -42,6 +42,15 @@ def test_rejects_non_phone_numbers(recognizer: PhoneRecognizer, text: str) -> No
     assert found(recognizer, text) == []
 
 
+@pytest.mark.parametrize("region_language", ["kk", "ru", "en"])
+def test_a_dotted_date_is_not_a_phone(region_language: str) -> None:
+    # libphonenumber reads some dates with dots as valid numbers of some region.
+    recognizer = PhoneRecognizer(region_language)
+    text = "Туған күні: 13.10.1964, тел. 8 701 123 45 67"
+    assert found(recognizer, text) == ["8 701 123 45 67"]
+    assert found(recognizer, "born 3.1.64") == []
+
+
 @pytest.mark.parametrize(
     ("text", "expected"),
     [

@@ -65,6 +65,8 @@ _OTHER_LABELS = context_pattern(
         *BIK_LABELS,
     )
 )
+# A date with dots ("13.10.1964"): libphonenumber reads some as valid numbers.
+_DOTTED_DATE = regex.compile(r"(0?[1-9]|[12]\d|3[01])\.(0?[1-9]|1[0-2])\.(?:\d{2}|\d{4})")
 # One line break between digit groups, with spaces around it (not a blank line).
 _WRAP = regex.compile(r"(?<=\d[ \t]*)\r?\n(?=[ \t]*[\d(])")
 
@@ -128,6 +130,8 @@ class PhoneRecognizer(DeterministicRecognizer):
                     ):
                         continue
                     if _overlaps_taken(taken, match.start, match.end):
+                        continue
+                    if _DOTTED_DATE.fullmatch(match.raw_string):
                         continue
                     if not match.raw_string.startswith("+") and has_label_before(
                         text, match.start, _OTHER_LABELS

@@ -29,7 +29,9 @@ its four digits, so a birth year appears once in its sample.
 An organization is gold `ORGANIZATION` when it has a legal form (`ТОО «…»`, `«…» ЖШС`,
 `… Ltd`), and its name without the form elsewhere in the sample. An organization only a
 model would find (no legal form) is not gold: such suggestions are kept, not replaced,
-and the benchmark does not score them.
+and the benchmark does not score them. The dot of a form that ends a sentence or a line
+(`… with Redwood Harbor Ltd.`, a CV line ending in `Inc.`) is the sentence's, not the
+form's: the engine keeps it in the text, so it is not gold.
 
 Format (YAML): a list of samples.
 

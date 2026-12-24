@@ -1,6 +1,7 @@
 # Phase 4: multilingual support
 
-Status: plan approved by the project owner on 2026-12-23; steps 1 to 7 done.
+Status: plan approved by the project owner on 2026-12-23; steps 1 to 8 done (Phase 4
+complete). Results against the targets of `CLAUDE.md`: [Phase 4 results](#phase-4-results).
 
 The order is measurement first, improvements after: every change is backed by numbers
 per language and per entity type. The existing text corpus (216 annotations, 100 %) was
@@ -336,3 +337,114 @@ Tests:
 OCR benchmark run again (unsure words are now read a second time). Held-out: values found
 85.0 % (clean) and 81.7 % (poor scans), against 85.4 % and 81.5 % before; the same 12 %
 of pages are flagged; 1.2 to 1.8 s a page instead of 0.9 to 1.4.
+
+## Step 8: mixed documents and closing
+
+Decision and figures: [ADR 0020](../adr/0020-other-script-and-english-names.md).
+
+**Measurement first.** The generator has a sixth language, `switch`: languages change
+inside a paragraph and inside a sentence. The documents:
+
+* a Russian contract with English terms and an English-named party;
+* a Kazakh / Russian form switching in one sentence;
+* an English CV with Russian phrases ("под руководством Ж.Б. …");
+* chat lines ("[10:02] Name: Привет! Встреча с …", "Please send the NDA to …");
+* a form whose labels are in three languages.
+
+Held-out has templates of its own for `switch` (an English lease, a Russian form with
+Kazakh parts, and others). So held-out measures new phrasing here, not only new values,
+and its errors are not printed. `scripts/benchmark_ocr.py` keeps the five earlier
+languages, so its figures stay comparable.
+
+| Module | Change |
+| --- | --- |
+| `engine/core/detection/analyzer.py` | `other_script`: words of the other script inside a run read with that script's recognizers; per-result language |
+| `engine/recognizers/english/names.py` | new: middle initial, greeting, Kazakh / Russian surnames in Latin letters |
+| `engine/recognizers/ner/spacy_ner.py` | `latin_name_forms` (an initial before, a middle initial after, "Surname, Given"); the possessive trimmed |
+| `engine/core/detection/language.py` | no sentence cut after "Ж.Б." or before a small letter ("Inc. as") |
+| `engine/recognizers/common/phone.py` | a date with dots is not a phone |
+| `engine/evaluation/generator.py` | `switch` and its held-out templates; the sentence's dot outside an organization's gold |
+| `engine/recognizers/registry.py` | the English rules for English only |
+
+Held-out PERSON in English: P / R 84.0 % / 77.7 % → 98.8 % / 96.6 %; mixed 91.4 % →
+99.8 % recall; all types F1 97.9 % → 99.5 %.
+
+The first version of the step lost precision outside the generated documents. It took
+names from the English reading of Latin words in Russian sentences, and on FactRuEval
+test precision fell from 94.2 % to 89.8 %, with recall unchanged. On the devset the extra
+names were brands and titles. Now that reading only widens a name the Russian model found;
+FactRuEval is back to 94.2 % / 92.0 %. The unit tests also found two errors of the new
+rules:
+
+* the greeting pattern ignored case for the name too, so "hi thanks for the update"
+  was a name;
+* "Roberts" and "Mark" found as two names gave two overlapping spans.
+
+## Phase 4 results
+
+Measured on 2026-12-24 with the installed models:
+
+* `en_core_web_md` 3.8.0;
+* XLM-R KazNERD int8 for Russian and Kazakh;
+* Tesseract 5.5.6 with `tessdata_best`.
+
+The generated documents count 25 per language and kind (750 per split); their figures
+describe documents of this project's own templates, not real documents. Exact span match
+unless said otherwise.
+
+| Target in `CLAUDE.md` | Source | Result | Met |
+| --- | --- | --- | --- |
+| 99 %+ precision and recall, deterministic identifiers | hand-written corpus (233 values) | 100 % / 100 % | yes |
+| | generated, held-out: IIN, BIN, IBAN, card, e-mail, IP, date of birth, ID card and passport numbers, Russian identifiers | 100 % / 100 % for each type | yes |
+| | generated, held-out: phones | 97.1 % / 97.1 % exact; 100 % overlap and characters removed | no, exact spans (below) |
+| | generated, dev: every identifier | 100 % / 100 % | yes |
+| | document benchmark: values found by rules, removed (organizations with a legal form included) | 99.6 %; PDF 98.3 % | no, PDF (below) |
+| 95 %+ NER recall | generated, held-out PERSON: ru, kk, mixed, switch | 100 %, 100 %, 99.8 %, 100 % | yes |
+| | generated, held-out PERSON: kk in Latin letters, en | 99.0 %, 96.6 % | yes |
+| | KazNERD test, PERSON (the model on gold tokens, Phase 1) | 99.0 % (P 98.3 %) | yes |
+| | FactRuEval-2016 test, PERSON (news, through the engine) | 92.0 % exact, 96.5 % overlap, P 94.2 % | no, exact |
+| | generated scans, held-out (50 documents): values found after OCR | 86.0 % clean, 82.7 % poor scans; 89.2 % on the true text | no |
+| 100 % removal of approved detections from exported files | document benchmark (16 documents, 4 formats) | 100 % approved values gone; 16 of 16 verified | yes |
+| | the same, all gold values | 99.8 % (956) | no, below |
+
+Other figures of the closing run:
+
+* Addresses, held-out: 99.6 %; English 97.3 % exact, 100 % overlap.
+* Organizations with a legal form, held-out: P 99.8 %, R 100 %.
+* All types, held-out: P 99.5 %, R 99.4 %, F1 99.5 %; 99.9 % of gold characters
+  removed. Dev: 100 % / 99.8 %.
+* Placeholders, held-out: 2.2 % of people get more than one placeholder; no placeholder
+  is shared by two people.
+* Time: 108 ms of analysis per generated sample, 528 ms per FactRuEval document; 2 s per
+  document of the document benchmark (reading, analysis, export and verification); OCR
+  1.1 s per clean page and 1.5 s per poor scan.
+
+What does not meet a target, and why:
+
+* **Phones in `switch`, held-out** (exact 80 %). The span found differs from the gold
+  one, but each number is removed whole. It was found on the first held-out run and has
+  not been looked into: held-out errors are not printed, so fixing it would tune the
+  rules to held-out. A dev template with the same phrasing would have to come first.
+* **English names** (above the target, but not all found), dev, missed by the English
+  model and not covered by the rules:
+  - "Last, First" when neither part is found;
+  - a name in a subject line that the model calls an organization ("Sophie Walker's
+    report");
+  - an initial and surname alone ("D. Morgan").
+* **FactRuEval**: news, whose gold mentions include nicknames and surnames alone, unlike
+  the generated documents. The 4.5 points between exact and overlap recall are names
+  found with other boundaries; the testset is only scored, so they were not looked at.
+* **OCR**: most of the gap is not OCR. The page layout wraps lines inside values and
+  between labels and values, so the analyzer finds 89.2 % even in the true text of the
+  pages; misreading costs 3 to 6.5 points more (ADR 0018).
+  Kazakh in Latin letters is the worst: 75 % and 74 % found, because the installed models
+  have no á, ǵ, ń, ý, ú. Pages the engine is unsure of need the user's confirmation (12 % of
+  the held-out pages, most of them Kazakh in Latin letters). The output is read again
+  before export. Before step 8 the same run gave 85.0 % and 81.7 %.
+* **Document benchmark**: an organization written with its legal form after a comma
+  ("<name>, ТОО") is missed twice in the PDF outline (2 of 21 outline values). It was
+  missed before step 8 too. The export is still verified, because verification checks the
+  approved values.
+
+The product makes no claim that a document is fully anonymized: every detection is
+pending review, and the export report states what was not inspected.

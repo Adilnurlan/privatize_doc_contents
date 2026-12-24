@@ -166,11 +166,14 @@ _ABBREVIATIONS = (
     "etc",
 )
 _SENTENCE_END = regex.compile(
-    r"(?<!(?:^|[\s(«\"'])\p{L})"  # not right after a single letter (initial)
-    r"(?<!(?:^|[\s(«\"'])(?:" + "|".join(_ABBREVIATIONS) + r"))"
+    r"(?<!(?:^|[\s(«\"'.])\p{L})"  # not right after a single letter (initial, "Ж.Б.")
+    r"(?<!(?:^|[\s(«\"'])(?i:" + "|".join(_ABBREVIATIONS) + r"))"
     r"[.!?…]+[»\"')\]]*"
+    # A capital letter must follow: case is ignored only in the abbreviations (with the
+    # whole pattern case-insensitive, \p{Lu} matched small letters too, and "Inc. as"
+    # was cut in two).
     r"(?=\s+[\p{Lu}«\"'(\[])",
-    regex.IGNORECASE | regex.VERSION1,
+    regex.VERSION1,
 )
 
 

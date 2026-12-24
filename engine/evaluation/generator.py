@@ -31,6 +31,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, NamedTuple
 
+import regex
+
 from engine.core.detection.entity_types import (
     ADDRESS,
     DATE_OF_BIRTH,
@@ -62,7 +64,9 @@ Split = Literal["dev", "held-out"]
 SPLITS: tuple[Split, ...] = ("dev", "held-out")
 # "kk-latn": the Kazakh templates written in the Latin alphabet, 2021 and 2018 versions in
 # turn (Phase 4, step 4).
-LANGS = ("ru", "kk", "en", "mixed", "kk-latn")
+# "switch": languages change inside a paragraph or a sentence (Phase 4, step 8); its
+# held-out samples come from templates of their own.
+LANGS = ("ru", "kk", "en", "mixed", "kk-latn", "switch")
 LATIN = "kk-latn"
 # "ids": a personnel form with identity documents and, for Russia, tax and pension
 # numbers and bank details (Phase 4, step 5).
@@ -1398,6 +1402,172 @@ def _mixed_ids(w: _Writer, g: _Gen) -> None:
         w.line("Счёт / Account: ", g.ru_account(bik), ", БИК / BIC: ", bik)
 
 
+# --- Languages switching inside a paragraph (Phase 4, step 8) ----------------------------
+# "switch": a sentence or a line changes language midway, names stand in the other
+# script. The dev split uses the templates below; the held-out split has templates of its
+# own (``_HELD_OUT_TEMPLATES``), so its score measures phrasing the rules were not tuned to.
+
+
+def _switch_contract(w: _Writer, g: _Gen) -> None:
+    """A Russian contract with English terms and an English-speaking party."""
+    rng = g.rng
+    org, director, manager = g.ru_org(), g.person(), g.person()
+    consultant = g.en_person()
+    w.line(f"SERVICE AGREEMENT № {rng.randint(1, 300)} / ДОГОВОР ОКАЗАНИЯ УСЛУГ")
+    w.line()
+    w.line(
+        org, " (the Client), в лице директора ", P(director.ru("gen"), director), ", и ",
+        P(consultant.full(), consultant), " (the Consultant), гражданин Великобритании, "
+        "заключили настоящий Agreement о нижеследующем.",
+    )  # fmt: skip
+    w.line(
+        "Consultant обязуется provide advisory services; contact person со стороны "
+        "Client — ", P(manager.ru_ns(), manager), ", tel. ", g.kz_phone(), ", e-mail ",
+        g.email(manager.name, manager.family), ".",
+    )  # fmt: skip
+    w.line("Payment: на счёт IBAN ", g.iban(), " в течение 10 business days.")
+    w.line()
+    w.line(P(director.ru_initials(), director), " ________   ",
+           P(consultant.initial(), consultant), " ________")  # fmt: skip
+
+
+def _switch_form(w: _Writer, g: _Gen) -> None:
+    """An application that switches between Kazakh and Russian inside its sentences."""
+    rng = g.rng
+    person, mother = g.person(kazakh=True), g.person(kazakh=True, female=True)
+    w.line("Кадр бөліміне / В отдел кадров")
+    w.line(
+        "Мен, ", P(person.kk(), person), ", ЖСН ", g.iin(person),
+        f", прошу предоставить ежегодный отпуск с {_ru_date(g.contract_date(), rng)}, "
+        "өйткені анам ", P(mother.kk_ns(), mother), " ауырып жатыр.",
+    )  # fmt: skip
+    w.line("Туған күнім / дата рождения: ", _dob(person.birth.strftime("%d.%m.%Y")))
+    w.line("Байланыс / для связи: ", g.kz_phone(), ", мекенжайым: ", g.kk_address())
+    w.line(P(person.kk_initials(), person), " ________")
+
+
+def _switch_cv(w: _Writer, g: _Gen) -> None:
+    """An English CV with Russian phrases inside its sentences."""
+    person, boss, colleague = g.person(), g.person(), g.person()
+    referee = g.en_person()
+    w.line(P(person.latin(), person), " (", P(person.ru(), person), ")")
+    w.line(g.kz_phone(), " · ", g.email(person.name, person.family))
+    w.line()
+    w.line(
+        "Summary: 8 лет опыта в финансах; worked at ", g.ru_org(), " под руководством ",
+        P(boss.ru_initials("gen", before=True), boss), ", then joined ", g.en_org(),
+        " as Senior Analyst.",
+    )  # fmt: skip
+    w.line(
+        "References: ", P(referee.full(), referee), ", Senior Partner, а также ",
+        P(colleague.ru_ns(), colleague), ", тел. ", g.kz_phone(), ".",
+    )  # fmt: skip
+
+
+def _switch_letter(w: _Writer, g: _Gen) -> None:
+    """A chat: Russian lines with names in Latin letters, English lines with Cyrillic."""
+    rng = g.rng
+    first, second = g.person(), g.person()
+    guest, lawyer, caller = g.en_person(), g.person(), g.person()
+    a, b = P(first.latin(), first), P(second.latin(), second)
+    w.line(f"[10:0{rng.randint(0, 4)}] ", a, ": Привет! Встреча с ", P(guest.full(), guest),
+           " переносится на пятницу, ok?")  # fmt: skip
+    w.line(f"[10:1{rng.randint(0, 4)}] ", b, ": Ok. Please send the NDA to ",
+           P(lawyer.ru(), lawyer), ", e-mail ", g.email(lawyer.name, lawyer.family),
+           ".")  # fmt: skip
+    w.line(f"[10:2{rng.randint(0, 4)}] ", a, ": Сделаю. Also, ", P(caller.latin(), caller),
+           " просил перезвонить на ", g.kz_phone(), ".")  # fmt: skip
+
+
+def _switch_ids(w: _Writer, g: _Gen) -> None:
+    """Identity details in one line, labels in three languages."""
+    rng = g.rng
+    person = g.person(kazakh=True)
+    w.line("APPLICANT DETAILS / ӨТІНІШ БЕРУШІ")
+    w.line(
+        "Applicant / Өтініш беруші: ", P(person.latin(), person), " (", P(person.kk(), person),
+        "), удостоверение личности № ", g.kz_id_card(), ", ИИН ", g.iin(person),
+        ", born / туған күні ", _dob(person.birth.strftime("%d.%m.%Y")), ".",
+    )  # fmt: skip
+    if rng.random() < 0.6:
+        w.line("Паспорт / Passport: ", g.kz_passport())
+    w.line("Mobile / Телефон: ", g.kz_phone(), ", e-mail: ", g.email(person.name, person.family))
+
+
+# Held-out phrasing: written before the step 8 changes, scored only.
+
+
+def _switch_contract_held_out(w: _Writer, g: _Gen) -> None:
+    """An English lease with Russian and Kazakh insertions."""
+    owner, rep, agent = g.person(), g.person(kazakh=True), g.person()
+    w.line("LEASE AGREEMENT / ДОГОВОР АРЕНДЫ")
+    w.line(
+        "This Lease Agreement is concluded between ", P(owner.ru(), owner),
+        " (Арендодатель / Landlord), ИИН ", g.iin(owner), ", and ", g.kk_org(),
+        " (the Tenant), represented by ", P(rep.latin(), rep), ".",
+    )  # fmt: skip
+    w.line("Объект аренды / Premises: ", g.ru_address(), ".")
+    w.line(
+        "Rent is payable to the Landlord's account ", g.iban(),
+        "; по всем вопросам обращаться к ", P(agent.ru_ns("dat"), agent), " (", g.kz_phone(), ").",
+    )  # fmt: skip
+
+
+def _switch_form_held_out(w: _Writer, g: _Gen) -> None:
+    """A Russian application with its Kazakh parts in the same lines."""
+    rng = g.rng
+    person, proxy = g.person(kazakh=True), g.person(kazakh=True)
+    w.line(
+        "Заявитель ", P(person.ru(), person), " (қазақша: ", P(person.kk(), person),
+        "), ИИН ", g.iin(person), ", дата рождения ", *_ru_dob(person.birth, rng),
+        ", просит перерегистрировать автомобиль.",
+    )  # fmt: skip
+    w.line(
+        "Сенімхат берген / доверенность выдал: ", P(proxy.kk_sn(), proxy), ", ЖСН ",
+        g.iin(proxy), ". Байланыс телефоны: ", g.kz_phone(),
+    )  # fmt: skip
+
+
+def _switch_cv_held_out(w: _Writer, g: _Gen) -> None:
+    """A Kazakh CV with English phrases inside its sentences."""
+    person, referee = g.person(kazakh=True), g.person(kazakh=True)
+    lead, other = g.en_person(), g.person(kazakh=False)
+    w.line(P(person.kk(), person), ", ", g.email(person.name, person.family))
+    w.line(
+        "Мен ", g.kk_org(), " компаниясында Data Analyst болып жұмыс істедім, team lead — ",
+        P(lead.full(), lead), ".",
+    )  # fmt: skip
+    w.line(
+        "Ұсынымдар / References: ", P(referee.kk(), referee), ", ", g.kz_phone(), "; ",
+        P(other.latin(), other), ", ", g.en_phone(), ".",
+    )  # fmt: skip
+
+
+def _switch_letter_held_out(w: _Writer, g: _Gen) -> None:
+    """An English e-mail with Russian clauses inside its sentences."""
+    manager, client, expert = g.person(kazakh=True), g.person(), g.en_person()
+    w.line(
+        "Hi all, quick update from ", P(manager.latin(), manager), ": клиент ",
+        P(client.ru(), client), " подтвердил оплату, so please issue the invoice to ",
+        g.ru_org(), ".",
+    )  # fmt: skip
+    w.line(
+        "If anything is unclear, ask ", P(expert.full(), expert), " or write to ",
+        g.email(client.name, client.family), ".",
+    )  # fmt: skip
+    w.line("Рахмет, ", P(manager.kk(), manager))
+
+
+def _switch_ids_held_out(w: _Writer, g: _Gen) -> None:
+    """A Russian employee's details with English labels inside the sentence."""
+    person = g.person(kazakh=False)
+    w.line(
+        "Сотрудник ", P(person.ru(), person), " / employee ", P(person.latin(), person),
+        ", паспорт ", g.ru_passport(), ", SNILS ", g.snils(), ", ИНН ", g.ru_inn(),
+        ", mobile ", g.ru_phone(), ".",
+    )  # fmt: skip
+
+
 TEMPLATES: dict[tuple[str, str], Template] = {
     ("ru", "contract"): _ru_contract,
     ("ru", "form"): _ru_form,
@@ -1419,6 +1589,19 @@ TEMPLATES: dict[tuple[str, str], Template] = {
     ("kk", "ids"): _kk_ids,
     ("en", "ids"): _en_ids,
     ("mixed", "ids"): _mixed_ids,
+    ("switch", "contract"): _switch_contract,
+    ("switch", "form"): _switch_form,
+    ("switch", "cv"): _switch_cv,
+    ("switch", "letter"): _switch_letter,
+    ("switch", "ids"): _switch_ids,
+}
+# Templates the held-out split uses instead: phrasing nobody tunes rules to.
+_HELD_OUT_TEMPLATES: dict[tuple[str, str], Template] = {
+    ("switch", "contract"): _switch_contract_held_out,
+    ("switch", "form"): _switch_form_held_out,
+    ("switch", "cv"): _switch_cv_held_out,
+    ("switch", "letter"): _switch_letter_held_out,
+    ("switch", "ids"): _switch_ids_held_out,
 }
 
 
@@ -1435,7 +1618,12 @@ def generate(
     samples = []
     for lang in langs:
         for kind in kinds:
-            template = TEMPLATES[("kk" if lang == LATIN else lang, kind)]
+            key = ("kk" if lang == LATIN else lang, kind)
+            template = (
+                _HELD_OUT_TEMPLATES.get(key, TEMPLATES[key])
+                if split == "held-out"
+                else TEMPLATES[key]
+            )
             for index in range(count):
                 # Reproducible test data, not secrets.
                 rng = random.Random(f"{split}/{seed}/{lang}/{kind}/{index}")  # noqa: S311
@@ -1443,13 +1631,37 @@ def generate(
                 template(writer, _Gen(rng, split))
                 sample_id = f"{split}-{lang}-{kind}-{index:03d}"
                 text = writer.text
-                gold, people = tuple(sorted(writer.gold)), tuple(sorted(writer.people))
+                gold = tuple(sorted(_sentence_dots(text, writer.gold)))
+                people = tuple(sorted(writer.people))
                 if lang == LATIN:
                     text, gold, people = _in_latin(
                         text, gold, people, "2021" if index % 2 else "2018"
                     )
                 samples.append(Sample(sample_id, lang, kind, text, gold, people))
     return samples
+
+
+# A sentence or a line ends after the dot: spaces and a line break, the end, or spaces
+# and a capital letter.
+_ENDS_SENTENCE = regex.compile(r"(?:[^\S\r\n]*(?:[\r\n]|$)|[^\S\r\n]+\p{Lu})")
+
+
+def _sentence_dots(text: str, gold: Sequence[Span]) -> list[Span]:
+    """Gold without the dot of an organization's form that ends a sentence or a line
+    ("… Brightpath Media Inc." at the end of a CV line): the corpus convention
+    (``tests/fixtures/corpus/README.md``)."""
+    spans = []
+    for start, end, entity_type in gold:
+        value = text[start:end]
+        if (
+            entity_type == ORGANIZATION
+            and value.endswith(".")
+            and "." not in value.rsplit(" ", 1)[-1][:-1]
+            and _ENDS_SENTENCE.match(text, end)
+        ):
+            end -= 1
+        spans.append((start, end, entity_type))
+    return spans
 
 
 def _in_latin(

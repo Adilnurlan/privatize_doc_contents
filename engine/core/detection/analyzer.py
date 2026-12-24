@@ -4,7 +4,10 @@ For each block:
 1. split it into language runs (see :mod:`engine.core.detection.language`);
 2. run the Presidio analyzer on each run with that run's language: deterministic
    recognizers plus the NER model of the language;
-3. convert results to engine entities.
+3. where a run holds words in the other script, read them with the other script's
+   recognizers too (:func:`other_script`): a Russian name inside an English sentence is
+   found, a name inside a Russian one is widened ("Clark" to "M. Clark");
+4. convert results to engine entities.
 
 Then, for the whole document: add column-header hints for tables, resolve overlaps,
 propagate repeated values, link dates of birth (to each other and to IINs), assign
@@ -23,7 +26,9 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from dataclasses import dataclass
 
+import regex
 from presidio_analyzer import AnalyzerEngine, EntityRecognizer, RecognizerResult
 
 from engine import __version__
@@ -58,6 +63,7 @@ from engine.core.detection.table_hints import author_hints, column_hints
 from engine.core.document_ir.models import DocumentIR, Language
 from engine.core.kazakh_latin import is_latin_script, to_cyrillic
 from engine.models.registry import ModelIntegrityError, ModelNotInstalledError
+from engine.recognizers.base import DETECTION_METHOD_KEY
 from engine.recognizers.registry import build_registry
 from engine.safe_logging import sensitive_values
 
@@ -171,6 +177,55 @@ class Analyzer:
             self.engine, text, entities, self.settings.score_threshold
         )
 
+    def _with_other_script(
+        self,
+        text: str,
+        language: Language,
+        found: list[RecognizerResult],
+        asked: dict[Language, list[str]],
+    ) -> list[tuple[RecognizerResult, Language]]:
+        """The run's results, and names in its words of the other script found by that
+        script's recognizers.
+
+        * In an English run, Cyrillic words are read as Russian or Kazakh, and the English
+          model's results on them are dropped: it calls a Russian name in an English
+          sentence an organization.
+        * In a Russian or Kazakh run, the English reading only widens a name the run's own
+          model found ("Clark" to "M. Clark"). Out of context the English model calls
+          brands and titles in a Russian sentence names ("Depeche Mode", "Skoda Octavia"):
+          on FactRuEval, adding its names cost 4 points of precision and found none.
+        """
+        results = [(result, language) for result in found]
+        other = other_script(text, language, self.detector)
+        if other is None:
+            return results
+        if other.language is not Language.EN:
+            results = [
+                (result, lang)
+                for result, lang in results
+                if not (_is_ner(result) and other.covers(result.start, result.end))
+            ]
+            wanted = [e for e in asked.get(other.language, []) if e in _NAME_TYPES]
+        else:
+            wanted = [PERSON] if PERSON in asked.get(other.language, []) else []
+        if not wanted:
+            return results
+        names = [r for r in found if r.entity_type == PERSON]
+        for result in self.engine.analyze(
+            text=text,
+            language=other.language.value,
+            entities=wanted,
+            score_threshold=self.settings.score_threshold,
+        ):
+            if not other.covers(result.start, result.end):
+                continue
+            if other.language is Language.EN and not any(
+                r.start < result.end and result.start < r.end for r in names
+            ):
+                continue
+            results.append((result, other.language))
+        return results
+
     def analyze(self, document: DocumentIR) -> AnalysisResult:
         entities: list[DetectedEntity] = []
         runs: dict[str, list[LanguageRun]] = {}
@@ -187,7 +242,7 @@ class Analyzer:
         # analyzed once per language. Analysis is deterministic, so this changes nothing
         # but the time.
         runs_cache: dict[str, list[LanguageRun]] = {}
-        results_cache: dict[tuple[str, Language], list[RecognizerResult]] = {}
+        results_cache: dict[tuple[str, Language], list[tuple[RecognizerResult, Language]]] = {}
         for block in document.blocks:
             if block.text not in runs_cache:
                 runs_cache[block.text] = language_runs(block.text, self.detector)
@@ -205,22 +260,23 @@ class Analyzer:
                     )
                     wanted = asked.get(run.language, entity_types)
                     if run.language is Language.KK and is_latin_script(text):
-                        results_cache[key] = self._analyze_kazakh_latin(text, wanted)
+                        found = self._analyze_kazakh_latin(text, wanted)
                     else:
-                        results_cache[key] = self.engine.analyze(
+                        found = self.engine.analyze(
                             text=text,
                             language=run.language.value,
                             entities=wanted,
                             score_threshold=self.settings.score_threshold,
                             nlp_artifacts=artifacts,
                         )
-                for result in results_cache[key]:
+                    results_cache[key] = self._with_other_script(text, run.language, found, asked)
+                for result, language in results_cache[key]:
                     entity = to_entity(
                         result,
                         document=document,
                         block=block,
                         offset=run.start,
-                        language=run.language,
+                        language=language,
                     )
                     # Before propagation, so a non-name does not spread to its copies.
                     if (
@@ -332,3 +388,54 @@ def _language_at(runs: dict[str, list[LanguageRun]]) -> Callable[[str, int], Lan
         return runs[block_id][-1].language
 
     return language_at
+
+
+# --- the other script inside a run (Phase 4, step 8) ---------------------------------
+
+# Names and the models' organizations: what the other script's recognizers add.
+_NAME_TYPES = frozenset({PERSON, MODEL_ORGANIZATION})
+_CYRILLIC_STRETCH = regex.compile(
+    r"\p{Cyrillic}[\p{Cyrillic}'’-]*\.?(?:[ \t]*\p{Cyrillic}[\p{Cyrillic}'’-]*\.?)*"
+)
+_LATIN_STRETCH = regex.compile(r"[A-Za-z][A-Za-z'’-]*\.?(?:[ \t]*[A-Za-z][A-Za-z'’-]*\.?)*")
+# A word that can begin a name: a capital and a small letter ("Clark", "Ержан"), or an
+# initial ("М.").
+_NAME_START = regex.compile(r"(?<!\p{L})\p{Lu}(?:\p{Ll}|\.)")
+
+
+@dataclass(frozen=True, slots=True)
+class OtherScript:
+    """Stretches of a run written in the other script, and the language to read them in."""
+
+    language: Language
+    stretches: tuple[tuple[int, int], ...]
+
+    def covers(self, start: int, end: int) -> bool:
+        return any(s <= start and end <= e for s, e in self.stretches)
+
+
+def other_script(text: str, language: Language, detector: LanguageDetector) -> OtherScript | None:
+    """Cyrillic words in an English run (read as Russian or Kazakh), Latin words in a
+    Russian or Kazakh one (read as English), where they may hold a name. None if the run
+    has none. Kazakh in Latin letters is read through Cyrillic already."""
+    if language is Language.EN:
+        pattern = _CYRILLIC_STRETCH
+    elif language in (Language.RU, Language.KK) and not is_latin_script(text):
+        pattern = _LATIN_STRETCH
+    else:
+        return None
+    stretches = tuple(
+        m.span() for m in pattern.finditer(text) if _NAME_START.search(m.group()) is not None
+    )
+    if not stretches:
+        return None
+    if language is not Language.EN:
+        return OtherScript(Language.EN, stretches)
+    words = " ".join(text[s:e] for s, e in stretches)
+    read_as = detector.detect(words)
+    return OtherScript(Language.KK if read_as is Language.KK else Language.RU, stretches)
+
+
+def _is_ner(result: RecognizerResult) -> bool:
+    metadata = result.recognition_metadata or {}
+    return metadata.get(DETECTION_METHOD_KEY) == DetectionMethod.NER.value

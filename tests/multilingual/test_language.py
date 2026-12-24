@@ -54,6 +54,11 @@ def test_detect(text: str, expected: Language) -> None:
         ("Dear Anna Petrova,\n\nВысылаю документы.", 2),  # a blank line ends a paragraph
         ("Строка без точки\r\n\r\nследующий абзац", 2),
         ("Иванов\nИван подписал", 1),  # a single line break is a wrapped line
+        # No split after initials written together, nor before a small letter.
+        ("Работа под руководством Ж.Б. Сулейменовой. Итог ниже.", 2),
+        ("Acme Holdings Inc. as the Supplier agrees. The rest follows.", 2),
+        ("Signed by Acme Holdings Inc. The rest follows.", 2),
+        ("He left etc. and came back. Then he wrote.", 2),
     ],
 )
 def test_split_sentences(text: str, count: int) -> None:

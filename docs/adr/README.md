@@ -25,3 +25,4 @@ not by editing it. Phase write-ups (`docs/architecture/`) describe what was buil
 | [0017](0017-country-identifiers.md) | Identity documents of Kazakhstan, Russian identifiers: separate types, checksums, labels | Accepted |
 | [0018](0018-ocr-tesseract.md) | OCR of scanned PDF pages: Tesseract 5, values removed from the image pixels | Accepted |
 | [0019](0019-text-in-images.md) | Text in images: image files and images in DOCX, XLSX and PDF read with OCR | Accepted |
+| [0020](0020-other-script-and-english-names.md) | Words of the other script inside a sentence; English name forms by rules | Accepted |

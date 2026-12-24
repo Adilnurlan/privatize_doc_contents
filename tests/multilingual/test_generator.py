@@ -24,6 +24,7 @@ from engine.core.detection.entity_types import (
     KZ_ID_CARD,
     KZ_IIN,
     KZ_PASSPORT,
+    ORGANIZATION,
     PAYMENT_CARD,
     PERSON,
     PHONE_NUMBER,
@@ -39,6 +40,7 @@ from engine.evaluation.generator import (
     KINDS,
     LANGS,
     Person,
+    _sentence_dots,
     generate,
     kk_case,
     pool,
@@ -242,3 +244,24 @@ def test_a_kazakh_person_in_both_scripts() -> None:
     assert person.kk_ns("gen") == "Айгерім Сәрсенбаеваның"
     assert person.kk_initials() == "Сәрсенбаева А.Н."
     assert person.latin() == "Aygerim Sarsenbaeva"
+
+
+@pytest.mark.parametrize(
+    ("text", "kept"),
+    [
+        ("Worked at Brightpath Media Inc.\nNext line", "Brightpath Media Inc"),
+        ("Worked at Brightpath Media Inc.", "Brightpath Media Inc"),
+        ("Signed by Brightpath Media Inc. The rest follows.", "Brightpath Media Inc"),
+        # Inside a sentence the dot is the form's.
+        ("Brightpath Media Inc. as the Supplier", "Brightpath Media Inc."),
+        # A form with dots inside keeps its last dot.
+        ("Worked at Brightpath Media L.L.C.", "Brightpath Media L.L.C."),
+    ],
+)
+def test_an_organization_loses_the_dot_that_ends_a_sentence(text: str, kept: str) -> None:
+    value = kept if kept.endswith(".") else kept + "."
+    start = text.index(value)
+    gold = [(start, start + len(value), ORGANIZATION), (0, 6, PERSON)]
+    spans = _sentence_dots(text, gold)
+    assert text[spans[0][0] : spans[0][1]] == kept
+    assert spans[1] == (0, 6, PERSON)  # other types are left as they are

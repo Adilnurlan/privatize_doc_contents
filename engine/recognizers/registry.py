@@ -20,6 +20,11 @@ from engine.recognizers.common.ip_address import IpRecognizer
 from engine.recognizers.common.organization import OrganizationRecognizer
 from engine.recognizers.common.payment_card import PaymentCardRecognizer
 from engine.recognizers.common.phone import PhoneRecognizer
+from engine.recognizers.english.names import (
+    GreetingNameRecognizer,
+    LatinSurnameRecognizer,
+    MiddleInitialRecognizer,
+)
 from engine.recognizers.kazakh.bin import KzBinRecognizer
 from engine.recognizers.kazakh.iban import KzIbanRecognizer
 from engine.recognizers.kazakh.id_documents import KzIdCardRecognizer, KzPassportRecognizer
@@ -67,6 +72,14 @@ def build_registry(
         ]
         if language in (Language.RU, Language.KK):
             recognizers.append(NameInitialsRecognizer(code))
+        if language is Language.EN:
+            recognizers.extend(
+                (
+                    MiddleInitialRecognizer(code),
+                    GreetingNameRecognizer(code),
+                    LatinSurnameRecognizer(code),
+                )
+            )
         if language in spacy_languages:
             recognizers.append(SpacyNerRecognizer(code, settings.spacy_models[language]))
         if language in model_ner:
