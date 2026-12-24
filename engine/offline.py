@@ -6,20 +6,32 @@ outbound connection, datagram or name lookup from Python code in this process fa
 loudly instead of silently leaking data or downloading something.
 
 It works on Python's ``socket`` module. Native code (a library's own C or Rust) and
-other programs are outside it: the operating system's sandbox covers those (Phase 5).
+other programs are outside it: the operating system's sandbox covers those (ADR 0024).
 Sockets of the local families (Unix domain) are allowed; listening on loopback, as the
 local API does, is not an outbound connection.
+
+Every attempt it stops is counted by kind (:func:`blocked_attempts`), without the
+address: ``/api/v1/health`` and ``privacy-engine doctor`` show the counts, which stay at
+zero in normal use (ADR 0024).
 """
 
 from __future__ import annotations
 
 import os
 import socket
+import threading
+from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Any
 
-__all__ = ["NetworkAccessError", "block_network", "is_network_blocked", "network_blocked"]
+__all__ = [
+    "NetworkAccessError",
+    "block_network",
+    "blocked_attempts",
+    "is_network_blocked",
+    "network_blocked",
+]
 
 # Libraries that would otherwise try to reach Hugging Face Hub or similar services.
 _OFFLINE_ENV = {
@@ -37,10 +49,28 @@ class NetworkAccessError(RuntimeError):
 
 
 _originals: dict[str, Any] = {}
+_attempts: Counter[str] = Counter()
+_attempts_lock = threading.Lock()
+
+
+def blocked_attempts() -> dict[str, int]:
+    """Attempts the guard stopped in this process, by kind: connect, datagram, lookup."""
+    with _attempts_lock:
+        return dict(_attempts)
+
+
+def _refuse(kind: str) -> Any:
+    with _attempts_lock:
+        _attempts[kind] += 1
+    raise NetworkAccessError("Network access is disabled: the privacy engine runs fully offline.")
 
 
 def _deny(*_args: Any, **_kwargs: Any) -> Any:
-    raise NetworkAccessError("Network access is disabled: the privacy engine runs fully offline.")
+    return _refuse("connect")
+
+
+def _deny_lookup(*_args: Any, **_kwargs: Any) -> Any:
+    return _refuse("lookup")
 
 
 def _guarded_connect(original: Callable[..., Any]) -> Callable[..., Any]:
@@ -58,7 +88,7 @@ def _guarded_send(original: Callable[..., Any], address_at: int) -> Callable[...
     def send(self: socket.socket, *args: Any) -> Any:
         if self.family in _LOCAL_FAMILIES or len(args) <= address_at:
             return original(self, *args)
-        return _deny()
+        return _refuse("datagram")
 
     return send
 
@@ -92,9 +122,9 @@ def block_network() -> None:
     socket.socket.sendto = _guarded_send(_originals["sendto"], 1)  # type: ignore[method-assign]
     socket.socket.sendmsg = _guarded_send(_originals["sendmsg"], 3)  # type: ignore[method-assign]
     socket.create_connection = _deny
-    socket.getaddrinfo = _deny
+    socket.getaddrinfo = _deny_lookup
     for name in _LOOKUPS:
-        setattr(socket, name, _deny)
+        setattr(socket, name, _deny_lookup)
 
 
 def unblock_network() -> None:

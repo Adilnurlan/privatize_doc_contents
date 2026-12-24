@@ -11,6 +11,11 @@ export interface Health {
   default_entity_types: string[];
   /** Where the storage key is kept: "keychain" (the system's), "file" (tests only). */
   key_store: string;
+  /** Network attempts the engine's guard refused since it started, by kind
+   * (connect, datagram, lookup). Expected empty. */
+  network_attempts: Record<string, number>;
+  /** Whether the operating system's sandbox closes the network for the engine. */
+  sandboxed: boolean;
 }
 
 export interface ApiErrorBody {

@@ -5,7 +5,9 @@ from documents before they are shared with external AI services.
 
 All processing runs on the local machine. No document content, detection result
 or mapping is sent over the network: the CLI blocks network access for its whole
-process before doing anything else.
+process before doing anything else, and on macOS the desktop application runs the
+engine in the operating system's sandbox, where the kernel refuses every connection
+but answers on loopback.
 
 Status: Phases 1 to 4 built:
 
@@ -193,7 +195,10 @@ npm run tauri dev                         # needs Rust (rustup) and Xcode on mac
 ```
 
 The application starts `privacy-engine serve` from the project's `.venv` and stops it
-on exit. Drop documents on the window (or choose them) to analyse them, then review the
+on exit. On macOS it starts it in the kernel's sandbox (`sandbox-exec` with
+`ENGINE_PROFILE` from `engine/sandbox.py`): the engine may only listen and answer on
+loopback. The header's offline status says when the sandbox is on, and turns into a
+warning if the engine's guard ever refused a network attempt. Drop documents on the window (or choose them) to analyse them, then review the
 detections: confirm, reject, change replacements, mark what was missed; then export a
 verified copy and read its report. At export, a mapping can be saved (placeholders
 only): the "Восстановление" screen then puts the originals back into an AI's answer.
@@ -216,6 +221,25 @@ uv run python scripts/benchmark.py --generated dev        # on generated documen
 uv run python scripts/benchmark.py --generated held-out   # scored only, errors not shown
 uv run python scripts/benchmark_documents.py   # the whole pipeline on synthetic documents
 uv run python scripts/fuzz_documents.py --cases 200   # mutated synthetic documents
+```
+
+Offline behaviour, checked by the operating system (macOS; `docs/adr/0024-offline-checked-by-the-os.md`):
+
+```bash
+scripts/verify_offline.sh --quick          # one document per format, about a minute
+scripts/verify_offline.sh --report FILE    # every document; the report as Markdown
+```
+
+It runs the engine in the application's sandbox profile and checks that the kernel
+refuses connections, datagrams and the name resolver, that the whole workflow (every
+format, OCR, the CLI, the local API) makes no network attempt, and that `lsof` sees
+only loopback. Runtime packages with network code are listed, each with its reason, in
+`docs/security/network-code.toml`; a test fails when one is added without review. To
+give the CLI the same wall:
+
+```bash
+PROFILE=$(.venv/bin/python -I -c 'from engine.sandbox import ENGINE_PROFILE; print(ENGINE_PROFILE)')
+sandbox-exec -p "$PROFILE" .venv/bin/privacy-engine process report.docx
 ```
 
 Every document from outside is read first by a separate process with limits:

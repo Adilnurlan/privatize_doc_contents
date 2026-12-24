@@ -22,7 +22,7 @@ from pathlib import Path
 
 from engine.models.registry import verify_model_dir
 from engine.ocr.base import WORD_CONFIDENCE, OcrError, OcrPage, OcrUnavailableError, OcrWord
-from engine.sandbox import sandbox_available, sandboxed
+from engine.sandbox import process_sandboxed, sandbox_available, sandboxed
 
 __all__ = ["LANGUAGES", "MODEL_DIRECTORY", "TesseractOcr", "find_tesseract"]
 
@@ -77,7 +77,13 @@ class TesseractOcr:
 
     @property
     def name(self) -> str:
-        sandbox = "" if self.sandboxed else ", not sandboxed"
+        sandbox = (
+            ""
+            if self.sandboxed
+            else ", in the engine's sandbox"
+            if process_sandboxed()
+            else ", not sandboxed"
+        )
         return f"Tesseract ({'+'.join(self.languages)}{sandbox})"
 
     def recognize(self, image: bytes) -> OcrPage:

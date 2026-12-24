@@ -298,11 +298,17 @@ def doctor() -> None:
         verify_model_dir,
     )
     from engine.offline import is_network_blocked
+    from engine.sandbox import process_sandboxed
 
     ok = True
     typer.echo(f"privacy-engine {__version__}, Python {platform.python_version()}")
     typer.echo(f"formats: {', '.join(f.value for f in supported_formats())}")
     typer.echo(f"network blocked in this process: {'yes' if is_network_blocked() else 'NO'}")
+    # The guard above is Python's; the sandbox is the kernel's (scripts/verify_offline.sh).
+    typer.echo(
+        "operating-system network sandbox: "
+        + ("yes" if process_sandboxed() else "no (see README: run under sandbox-exec)")
+    )
     for language, spec in SPACY_MODELS.items():
         version = spacy_model_version(spec.package)
         ok &= version is not None

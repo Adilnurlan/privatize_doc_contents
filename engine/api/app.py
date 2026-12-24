@@ -70,7 +70,8 @@ from engine.core.pipeline.documents import LoadedDocument
 from engine.core.pipeline.report import DocumentReport
 from engine.core.pipeline.review import add_manual_entity, set_status, set_status_everywhere
 from engine.formats import supported_formats
-from engine.offline import is_network_blocked
+from engine.offline import blocked_attempts, is_network_blocked
+from engine.sandbox import process_sandboxed
 from engine.storage.mappings import (
     MappingInfo,
     MappingNotFound,
@@ -143,6 +144,8 @@ def create_app(
             entity_types=sorted(BUILTIN_ENTITY_TYPES),
             default_entity_types=sorted(DEFAULT_ENTITY_TYPES),
             key_store=engine.mappings.key_store,
+            network_attempts=blocked_attempts(),
+            sandboxed=process_sandboxed(),
         )
 
     @app.post(f"{PREFIX}/analyze", status_code=202)

@@ -153,7 +153,9 @@ the full models, verification passed); `lsof` showed the only listening socket o
   The window's only capability is `core:default`; the template's opener plugin was
   removed (it opens URLs and files outside the application).
 * **Offline status.** The header shows the engine's state and the API's `offline` flag
-  (the network guard of the engine's process is on); "not confirmed" when it is off.
+  (the network guard of the engine's process is on); "not confirmed" when it is off. Since
+  Phase 5 it is a warning also when the guard refused an attempt, and its tooltip says
+  whether the kernel's sandbox is on ([ADR 0024](../adr/0024-offline-checked-by-the-os.md)).
 
 ### Tests
 

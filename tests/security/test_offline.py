@@ -3,7 +3,12 @@ import socket
 import pytest
 from pytest_socket import SocketBlockedError
 
-from engine.offline import NetworkAccessError, is_network_blocked, network_blocked
+from engine.offline import (
+    NetworkAccessError,
+    blocked_attempts,
+    is_network_blocked,
+    network_blocked,
+)
 
 
 @pytest.mark.filterwarnings("ignore::UserWarning")
@@ -72,3 +77,33 @@ def test_guard_sets_offline_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
         assert os.environ["HF_HUB_OFFLINE"] == "1"
         assert os.environ["TRANSFORMERS_OFFLINE"] == "1"
+
+
+@pytest.mark.enable_socket
+def test_guard_counts_refused_attempts_by_kind_only() -> None:
+    before = blocked_attempts()
+    with network_blocked():
+        tcp = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        with tcp, udp:
+            for attempt in (
+                lambda: tcp.connect(("127.0.0.1", 9)),
+                lambda: udp.sendto(b"x", ("127.0.0.1", 9)),
+                lambda: socket.getaddrinfo("example.com", 443),
+                lambda: socket.gethostbyname("localhost"),
+            ):
+                with pytest.raises(NetworkAccessError):
+                    attempt()
+    after = blocked_attempts()
+    added = {kind: after[kind] - before.get(kind, 0) for kind in after}
+    assert {kind: n for kind, n in added.items() if n} == {
+        "connect": 1,
+        "datagram": 1,
+        "lookup": 2,
+    }
+    # Kinds and counts: no address, host or port is kept.
+    assert all(isinstance(n, int) for n in after.values())
+    assert set(after) <= {"connect", "datagram", "lookup"}
+    # A copy: changing it changes nothing.
+    after["connect"] = -1
+    assert blocked_attempts()["connect"] != -1

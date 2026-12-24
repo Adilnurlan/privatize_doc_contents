@@ -12,6 +12,9 @@ def test_health(api: Api) -> None:
     assert "BIC" in health["entity_types"]
     assert "BIC" not in health["default_entity_types"]
     assert isinstance(health["offline"], bool)
+    # Counted by kind only; whether tests before this one were refused does not matter.
+    assert set(health["network_attempts"]) <= {"connect", "datagram", "lookup"}
+    assert isinstance(health["sandboxed"], bool)
 
 
 def test_analyze_review_and_export(api: Api) -> None:

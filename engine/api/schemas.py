@@ -167,6 +167,12 @@ class HealthView(BaseModel):
     default_entity_types: list[str]
     # Where the storage key is kept: "keychain", or "file" (tests only).
     key_store: str
+    # Network attempts the in-process guard refused since start, by kind
+    # (connect, datagram, lookup); never any address. Expected empty.
+    network_attempts: dict[str, int]
+    # True when the operating system's sandbox closes the network for the whole
+    # engine process (macOS sandbox-exec with the engine profile).
+    sandboxed: bool
 
 
 class MappingView(BaseModel):

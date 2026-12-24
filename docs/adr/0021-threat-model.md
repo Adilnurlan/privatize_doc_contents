@@ -96,7 +96,10 @@ the code; tests of the fixes cover them.
 6. **Native code is outside the network guard**: the guard covers Python's `socket`
    module. The Rust tokenizer, ONNX Runtime, MuPDF and other programs are covered only
    for Tesseract, by its macOS sandbox. Step 4 checks the whole process with the
-   operating system's sandbox.
+   operating system's sandbox. *Fixed in step 4:* the desktop application runs the engine in
+   macOS's sandbox, with loopback listening only and the name resolver closed.
+   `scripts/verify_offline.sh` checks the walls and the whole workflow
+   ([ADR 0024](0024-offline-checked-by-the-os.md)).
 7. **Hostile documents.** There are already limits: 10,000 ZIP entries, part and total
    sizes and compression ratio; no DOCTYPE; 5,000 PDF pages; image pixels. Missing:
    - a time limit per document;

@@ -169,3 +169,37 @@ Tests:
 The fuzzer found MuPDF errors passing through the engine and a ZIP checksum error; all
 are now refusals.
 
+## Step 4: offline behaviour checked by the operating system
+
+Decision and measurements: [ADR 0024](../adr/0024-offline-checked-by-the-os.md).
+
+| Module | Change |
+| --- | --- |
+| `engine/sandbox.py` | `ENGINE_PROFILE` (loopback listening only, the resolver closed); `process_sandboxed()` |
+| `apps/desktop/src-tauri/src/engine.rs` | the application starts the engine in that profile on macOS |
+| `engine/offline.py` | the guard counts refused attempts by kind |
+| `engine/api/schemas.py`, `engine/api/app.py`, `engine/cli/main.py` | `/health` and `doctor`: refused attempts, whether the kernel's sandbox is on |
+| `apps/desktop/src/offline.ts`, `src/components/EngineStatus.tsx` | the offline status: a warning on a refused attempt; the sandbox in its tooltip |
+| `engine/ocr/tesseract.py` | Tesseract's name says when it runs in the engine's sandbox |
+| `engine/evaluation/network_walls.py` | the sandbox's self-check, without sending anything |
+| `engine/evaluation/network_audit.py`, `docs/security/network-code.toml` | runtime packages with network code, and the reviewed list |
+| `scripts/verify_offline.sh`, `scripts/verify_offline.py` | the whole workflow in the sandbox, with an audit hook and `lsof` |
+
+Tests:
+
+* the guard's counts;
+* `/health`'s new fields;
+* the profile:
+  - it is the same in Python and Rust;
+  - every wall holds inside it;
+  - the checks find a resolver left open;
+* a sandboxed engine started as the application starts it does its work and refuses
+  nothing;
+* the reviewed list is current;
+* the window's offline status (unit tests);
+* the launch command (Rust).
+
+The first check found that the name resolver went around a profile that allowed Unix
+sockets: DNS queries would have left through `mDNSResponder`. The profile closes it.
+The full run found no network attempt.
+

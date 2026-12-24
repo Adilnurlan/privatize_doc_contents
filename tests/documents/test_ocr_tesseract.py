@@ -278,3 +278,23 @@ def test_unsure_words_are_read_again_but_stay_unsure() -> None:
     assert page.words[1].box == (100, 40, 220, 60)
     assert page.unsure
     assert calls == [("kaz", "rus", "eng"), ("eng",)]  # confident in English: no third run
+
+
+@pytest.mark.parametrize(
+    ("own", "in_engine", "name"),
+    [
+        (True, False, "Tesseract (kaz+eng)"),
+        (False, True, "Tesseract (kaz+eng, in the engine's sandbox)"),
+        (False, False, "Tesseract (kaz+eng, not sandboxed)"),
+    ],
+)
+def test_the_name_says_which_sandbox_holds_tesseract(
+    monkeypatch: pytest.MonkeyPatch, own: bool, in_engine: bool, name: str
+) -> None:
+    import engine.ocr.tesseract as tesseract
+
+    monkeypatch.setattr(tesseract, "process_sandboxed", lambda: in_engine)
+    ocr = object.__new__(TesseractOcr)
+    ocr.languages = ("kaz", "eng")
+    ocr.sandboxed = own
+    assert ocr.name == name

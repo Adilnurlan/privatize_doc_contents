@@ -14,6 +14,11 @@
 //!
 //! Nothing here goes over the network: the engine listens on 127.0.0.1 only, and the
 //! virtual environment is used as it is (no `uv run`, which may sync packages).
+//!
+//! On macOS the engine runs in the kernel's sandbox (`sandbox-exec`, ADR 0024): it may
+//! listen and answer on loopback, and every other network operation is denied, the
+//! system's name resolver too. Its in-process guard (`engine/offline.py`) is then the
+//! second wall, not the only one.
 
 use std::env;
 use std::fs;
@@ -35,6 +40,17 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 const PROOF_CONTEXT: &[u8] = b"privacy-engine handshake v1\n";
 /// The longest answer to the handshake that is read.
 const MAX_ANSWER: u64 = 4096;
+
+/// macOS's sandbox launcher.
+pub const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
+/// The engine's sandbox profile. Kept the same as `ENGINE_PROFILE` in `engine/sandbox.py`
+/// (`tests/security/test_offline_os.py` compares them).
+pub const ENGINE_PROFILE: &str = concat!(
+    "(version 1)(allow default)(deny network*)",
+    "(allow network-bind (local ip \"localhost:*\"))",
+    "(allow network-inbound (local ip \"localhost:*\"))",
+    "(deny mach-lookup (global-name \"com.apple.dnssd.service\"))",
+);
 
 /// Where the engine keeps its per-user files: the same rule as `engine/paths.py`.
 pub fn app_data_dir() -> Option<PathBuf> {
@@ -91,6 +107,33 @@ pub fn serve_args(port: u16, dev: bool) -> Vec<String> {
         args.push(DEV_ORIGIN.to_string());
     }
     args
+}
+
+/// The program to start and its arguments: the engine in its sandbox when `sandbox`
+/// (the launcher) is given, else the engine itself.
+pub fn engine_command(
+    executable: &Path,
+    args: Vec<String>,
+    sandbox: Option<&Path>,
+) -> (PathBuf, Vec<String>) {
+    match sandbox {
+        Some(launcher) => {
+            let mut sandboxed = vec![
+                "-p".to_string(),
+                ENGINE_PROFILE.to_string(),
+                executable.to_string_lossy().into_owned(),
+            ];
+            sandboxed.extend(args);
+            (launcher.to_path_buf(), sandboxed)
+        }
+        None => (executable.to_path_buf(), args),
+    }
+}
+
+/// The sandbox launcher, on macOS where it is installed.
+fn sandbox_launcher() -> Option<&'static Path> {
+    let launcher = Path::new(SANDBOX_EXEC);
+    (cfg!(target_os = "macos") && launcher.is_file()).then_some(launcher)
 }
 
 /// The token, once the engine has written it. A token file others can read is refused,
@@ -240,8 +283,13 @@ impl Engine {
             );
             return;
         }
-        let spawned = Command::new(&executable)
-            .args(serve_args(PORT, cfg!(debug_assertions)))
+        let (program, args) = engine_command(
+            &executable,
+            serve_args(PORT, cfg!(debug_assertions)),
+            sandbox_launcher(),
+        );
+        let spawned = Command::new(&program)
+            .args(args)
             .current_dir(&project)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
@@ -350,6 +398,32 @@ mod tests {
         );
         let dev = serve_args(8765, true);
         assert_eq!(&dev[4..], ["--allow-origin", DEV_ORIGIN]);
+    }
+
+    #[test]
+    fn the_engine_runs_in_its_sandbox_when_there_is_one() {
+        let engine = Path::new("/p/.venv/bin/privacy-engine");
+        let (program, args) = engine_command(
+            engine,
+            serve_args(8765, false),
+            Some(Path::new(SANDBOX_EXEC)),
+        );
+        assert_eq!(program, Path::new(SANDBOX_EXEC));
+        assert_eq!(
+            args[..3],
+            ["-p", ENGINE_PROFILE, "/p/.venv/bin/privacy-engine"]
+        );
+        assert_eq!(args[3..], serve_args(8765, false));
+        let (program, args) = engine_command(engine, serve_args(8765, false), None);
+        assert_eq!(program, engine);
+        assert_eq!(args, serve_args(8765, false));
+    }
+
+    #[test]
+    fn the_profile_denies_the_network_and_the_resolver() {
+        assert!(ENGINE_PROFILE.contains("(deny network*)"));
+        assert!(ENGINE_PROFILE.contains("com.apple.dnssd.service"));
+        assert!(!ENGINE_PROFILE.contains("network-outbound"));
     }
 
     #[test]

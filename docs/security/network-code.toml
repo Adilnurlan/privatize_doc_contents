@@ -1,0 +1,140 @@
+# Runtime packages that carry network code, and why none of it runs (ADR 0024).
+#
+# `engine/evaluation/network_audit.py` finds, in every package `uv sync` installs for
+# the engine (not the development group), Python files that import a network module
+# and native libraries that import a network function. This list must name exactly
+# what it finds: tests/security/test_network_audit.py fails on a package, module or
+# function missing here (review it, then add it with its reason) and on an entry that
+# is no longer found (remove it).
+#
+# `imported = false`: a real analysis of every format, OCR and the local API leave it
+# out of sys.modules (scripts/verify_offline.py checks it). Under every reason: the in-process guard
+# refuses connections and name lookups, and the desktop application runs the engine in
+# the operating system's sandbox, which refuses them in the kernel.
+
+[packages.anyio]
+modules = ["socket", "ssl"]
+reason = "Async I/O under Starlette and uvicorn. It opens a connection only when asked to (connect_tcp); the engine never asks. Listening is the local API on 127.0.0.1."
+
+[packages.cloudpathlib]
+imported = false
+modules = ["boto3", "botocore", "urllib.request"]
+reason = "Cloud storage paths for spaCy's project tool (weasel)."
+
+[packages.cryptography]
+functions = ["sendmsg", "sendto"]
+reason = "The datagram code of the OpenSSL it links in. The engine uses AES-256-GCM only (engine/storage/sealed.py): no TLS, no sockets."
+
+[packages.defusedxml]
+modules = ["xmlrpc.client"]
+reason = "defusedxml.xmlrpc hardens xmlrpc.client. openpyxl reads workbooks through defusedxml's ElementTree; nothing imports the xmlrpc module."
+
+[packages.fastapi]
+modules = ["http.client"]
+reason = "HTTP status phrases for the OpenAPI schema; no connection is made."
+
+[packages.filelock]
+modules = ["socket"]
+reason = "socket.gethostname() names a lock's owner: a local call, nothing is sent."
+
+[packages.fsspec]
+imported = false
+modules = ["aiohttp", "ftplib", "paramiko", "requests", "ssl"]
+reason = "Remote file systems loaded by URL scheme, for huggingface_hub; the engine reads local files only."
+
+[packages.hf-xet]
+imported = false
+functions = ["connect", "getaddrinfo"]
+reason = "Hugging Face's storage client, used by huggingface_hub downloads. Models are read from the local model store (Tokenizer.from_file, ONNX from a path) after scripts/export_kazakh_ner.py fetched them with the owner's consent."
+
+[packages.httpcore]
+imported = false
+modules = ["socket", "ssl"]
+reason = "HTTP transport of httpx, for huggingface_hub."
+
+[packages.httpcore2]
+modules = ["socket", "ssl"]
+reason = "HTTP transport of httpx2, for weasel. Imported with spaCy; it connects only when a request is sent, and the engine sends none."
+
+[packages.httpx]
+imported = false
+modules = ["ssl", "urllib.request"]
+reason = "HTTP client of huggingface_hub (which tokenizers requires)."
+
+[packages.httpx2]
+modules = ["ssl", "urllib.request"]
+reason = "HTTP client of weasel, spaCy's project tool, for remote assets. Imported with spaCy, never called."
+
+[packages.huggingface-hub]
+imported = false
+modules = ["httpx"]
+reason = "Required by tokenizers for from_pretrained, which the engine never calls (Tokenizer.from_file); the guard also sets HF_HUB_OFFLINE=1."
+
+[packages.jaraco-context]
+modules = ["urllib.request"]
+reason = "A helper that downloads a tarball (jaraco.context.tarball); keyring uses ExceptionTrap only."
+
+[packages.lxml]
+modules = ["urllib.request"]
+reason = "lxml.html and ElementInclude can open a URL given as a file name. The engine parses bytes it read itself, with network access and entities off in the parser (engine/parsers/ooxml/package.py)."
+
+[packages.numpy]
+modules = ["urllib.request"]
+reason = "numpy.lib._datasource opens URLs given to it; the engine gives it none."
+
+[packages.onnxruntime]
+modules = ["requests"]
+reason = "A model conversion tool (onnxruntime.transformers); inference does not import it."
+
+[packages.opentelemetry-api]
+modules = ["requests"]
+reason = "An example in a docstring. The API without an SDK records and exports nothing; no SDK or exporter is installed."
+
+[packages.pygments]
+modules = ["urllib.request"]
+reason = "Scripts that rebuild lexer tables from web pages, run by pygments' maintainers only. Rich (the CLI's output) imports lexers."
+
+[packages.requests]
+modules = ["socket", "ssl", "urllib3"]
+reason = "HTTP client of spaCy's download command and of tldextract. Imported, never called: see tldextract."
+
+[packages.requests-file]
+modules = ["requests"]
+reason = "A file:// adapter for requests, for tldextract."
+
+[packages.setuptools]
+modules = ["ssl", "urllib.request"]
+reason = "Package download code (package_index), used when installing, not at run time."
+
+[packages.smart-open]
+imported = false
+modules = ["boto3", "botocore", "ftplib", "http.client", "paramiko", "requests", "ssl", "urllib3"]
+reason = "Remote files for weasel."
+
+[packages.spacy]
+modules = ["requests", "socket"]
+reason = "spacy download and validate fetch over HTTP; util checks whether a port is free for displaCy's server. The engine loads models from installed packages (spacy.load) and runs neither."
+
+[packages.starlette]
+modules = ["http.client", "httpx"]
+reason = "HTTP status phrases, and the test client (tests only)."
+
+[packages.tldextract]
+modules = ["requests"]
+reason = "Presidio's EmailRecognizer imports it; extract() would fetch the public suffix list. The engine builds its registry without Presidio's predefined recognizers (engine/recognizers/registry.py) and has its own email recognizer, so extract() never runs."
+
+[packages.tqdm]
+modules = ["requests"]
+reason = "Telegram and Discord notifiers in tqdm.contrib; spaCy uses its progress bars only."
+
+[packages.truststore]
+modules = ["requests", "socket", "ssl", "urllib3"]
+reason = "The system's certificate store for httpx2's TLS; used only on a connection."
+
+[packages.urllib3]
+modules = ["http.client", "socket", "ssl"]
+reason = "HTTP for requests. At import it binds a socket to ::1 to learn whether IPv6 works: loopback, nothing is sent."
+
+[packages.uvicorn]
+modules = ["socket", "ssl", "websockets"]
+reason = "The local API's server. engine/api/server.py binds it to 127.0.0.1 only; WebSockets and TLS are not used."
