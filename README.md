@@ -215,7 +215,14 @@ uv run python scripts/benchmark.py             # detection quality on the text c
 uv run python scripts/benchmark.py --generated dev        # on generated documents
 uv run python scripts/benchmark.py --generated held-out   # scored only, errors not shown
 uv run python scripts/benchmark_documents.py   # the whole pipeline on synthetic documents
+uv run python scripts/fuzz_documents.py --cases 200   # mutated synthetic documents
 ```
+
+Every document from outside is read first by a separate process with limits:
+60 s and 2 GiB (`PRIVACY_ENGINE_PROBE_SECONDS`, `PRIVACY_ENGINE_PROBE_MEMORY_MB`).
+Past them, the document is refused as possibly built to exhaust the computer.
+Detection stops after 30 minutes (`PRIVACY_ENGINE_DETECTION_SECONDS`). See
+`docs/adr/0023-hostile-documents.md`.
 
 Design decisions are recorded in `docs/adr`; what each phase built is in
 `docs/architecture`.

@@ -134,3 +134,53 @@ def test_output_is_written_atomically(tmp_path: Path) -> None:
     with pytest.raises(FileExistsError):
         write_output(path, b"other")
     assert not list(tmp_path.glob(".privacy-engine-*"))
+
+
+@pytest.mark.parametrize("failing", ["write", "replace"])
+def test_a_failed_write_leaves_no_temporary_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failing: str
+) -> None:
+    import os
+
+    from engine.core.pipeline import files
+
+    modes: list[int] = []
+    real_fdopen = os.fdopen
+
+    def fdopen(fd: int, *args: object, **kwargs: object) -> object:
+        modes.append(stat.S_IMODE(os.fstat(fd).st_mode))  # before any byte is written
+        handle = real_fdopen(fd, *args, **kwargs)  # type: ignore[call-overload]
+        if failing == "write":
+            handle.close()
+            raise OSError(28, "No space left on device")
+        return handle
+
+    def replace(*_: object) -> None:
+        raise OSError(1, "Operation not permitted")
+
+    monkeypatch.setattr(files.os, "fdopen", fdopen)
+    if failing == "replace":
+        monkeypatch.setattr(files.os, "replace", replace)
+    with pytest.raises(OSError, match=r"No space|not permitted"):
+        write_output(tmp_path / "out.txt", b"anonymized")
+    assert modes == [0o644]
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_private_file_is_private_before_it_holds_anything(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    from engine.core.pipeline import files
+
+    modes: list[int] = []
+    real_fdopen = os.fdopen
+
+    def fdopen(fd: int, *args: object, **kwargs: object) -> object:
+        modes.append(stat.S_IMODE(os.fstat(fd).st_mode))
+        return real_fdopen(fd, *args, **kwargs)  # type: ignore[call-overload]
+
+    monkeypatch.setattr(files.os, "fdopen", fdopen)
+    write_private(tmp_path / "x.analysis", _analysis_with_a_value(), keys=MemoryKeyStore())
+    assert modes == [0o600]

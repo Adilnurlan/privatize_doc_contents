@@ -1,7 +1,9 @@
 """Raster images (PNG, JPEG): decoded as shown, read with OCR, areas removed from the
 pixels, written back without metadata (ADR 0019).
 
-* Decoding uses PyMuPDF. The EXIF orientation is applied (read here: PyMuPDF ignores
+* Decoding uses PyMuPDF, and only after the size the file declares (PNG IHDR, JPEG
+  SOF) is within :data:`MAX_DECODE_PIXELS`: a small file can declare a huge image.
+  The EXIF orientation is applied (read here: PyMuPDF ignores
   it), so OCR sees the image as a viewer shows it. CMYK becomes RGB; transparency is
   kept, and OCR reads the image on white.
 * Images smaller than :data:`MIN_SIDE` on a side, or than :data:`MIN_LONG_SIDE` on both,
@@ -28,12 +30,14 @@ from engine.ocr.base import OcrEngine, OcrPage, OcrWord
 from engine.ocr.layout import Box
 
 __all__ = [
+    "MAX_DECODE_PIXELS",
     "MIN_LONG_SIDE",
     "MIN_SIDE",
     "Cut",
     "ImageError",
     "ImageFormat",
     "Picture",
+    "declared_size",
     "decode",
     "encode",
     "from_pixmap",
@@ -51,6 +55,8 @@ MIN_SIDE = 16
 MIN_LONG_SIDE = 50
 # Larger images are read at a lower resolution, to bound memory.
 MAX_OCR_PIXELS = 35_000_000
+# Larger images are not decoded at all (RGBA: 800 MB).
+MAX_DECODE_PIXELS = 200_000_000
 JPEG_QUALITY = 95
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 # PNG chunks that carry text or time, and JPEG segments that carry metadata: APP1 (EXIF,
@@ -78,6 +84,43 @@ def image_format(data: bytes) -> ImageFormat | None:
     return None
 
 
+# JPEG markers without a length, and the start-of-frame markers (not DHT, JPG, DAC).
+_JPEG_STANDALONE = frozenset({0x01, *range(0xD0, 0xD9)})
+_JPEG_SOF = frozenset(range(0xC0, 0xD0)) - {0xC4, 0xC8, 0xCC}
+
+
+def declared_size(data: bytes, kind: ImageFormat) -> tuple[int, int]:
+    """Width and height as the file declares them, read without decoding."""
+    if kind is ImageFormat.PNG:
+        if len(data) < 24 or data[12:16] != b"IHDR":
+            raise ImageError("the PNG has no header")
+        width, height = struct.unpack(">II", data[16:24])
+        return width, height
+    position = 2
+    while position + 4 <= len(data):
+        if data[position] != 0xFF:
+            raise ImageError("the JPEG is damaged")
+        marker = data[position + 1]
+        if marker == 0xFF:  # fill byte
+            position += 1
+            continue
+        if marker in _JPEG_STANDALONE:
+            position += 2
+            continue
+        (length,) = struct.unpack(">H", data[position + 2 : position + 4])
+        if marker in _JPEG_SOF:
+            if length < 7 or position + 9 > len(data):
+                break
+            height, width = struct.unpack(">HH", data[position + 5 : position + 9])
+            if height == 0:  # the height comes later in the scan: not supported
+                break
+            return width, height
+        if marker in (0xD9, 0xDA) or length < 2:  # end of image, start of scan
+            break
+        position += 2 + length
+    raise ImageError("the JPEG declares no size")
+
+
 @dataclass
 class Picture:
     """An image as shown: rows x columns x channels (grey or RGB, then alpha if any)."""
@@ -102,10 +145,15 @@ def decode(data: bytes) -> Picture:
     kind = image_format(data)
     if kind is None:
         raise ImageError("not a PNG or JPEG image")
+    width, height = declared_size(data, kind)
+    if width * height > MAX_DECODE_PIXELS:
+        raise ImageError("the image is too large")
     try:
         pixmap = pymupdf.Pixmap(data)
     except Exception as error:  # MuPDF raises its own error types
         raise ImageError("the image cannot be decoded") from error
+    if (pixmap.width, pixmap.height) not in ((width, height), (height, width)):
+        raise ImageError("the image is not the size it declares")
     picture = from_pixmap(pixmap, kind)
     turn = orientation(data, kind)
     if turn != 1:

@@ -19,6 +19,7 @@ import io
 import posixpath
 import re
 import zipfile
+import zlib
 from dataclasses import dataclass, field
 
 from lxml import etree
@@ -140,8 +141,13 @@ class OoxmlPackage:
 
     def read(self, name: str) -> bytes:
         info = self._archive.getinfo(name)
-        with self._archive.open(info) as handle:
-            data = handle.read(info.file_size + 1)
+        try:
+            with self._archive.open(info) as handle:
+                data = handle.read(info.file_size + 1)
+        except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, OSError) as error:
+            # A damaged entry, a wrong checksum, an unknown compression (found by the
+            # hostile-document tests, ADR 0023).
+            raise DocumentError(f"part {name} cannot be read from the archive") from error
         if len(data) != info.file_size:  # the header lied about the size
             raise DocumentError(f"part {name} does not match its declared size")
         return data

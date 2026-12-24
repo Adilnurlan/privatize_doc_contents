@@ -28,3 +28,4 @@ not by editing it. Phase write-ups (`docs/architecture/`) describe what was buil
 | [0020](0020-other-script-and-english-names.md) | Words of the other script inside a sentence; English name forms by rules | Accepted |
 | [0021](0021-threat-model.md) | Threat model, and the audit of Phases 1 to 4 against it | Accepted |
 | [0022](0022-reversible-mappings.md) | Reversible mappings, encrypted on the device (Keychain key, AES-GCM); encrypted analysis files | Accepted |
+| [0023](0023-hostile-documents.md) | Hostile documents: a probe in a child process with limits, checks before decoding, a fuzzer | Accepted |

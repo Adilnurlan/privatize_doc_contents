@@ -25,18 +25,21 @@ from engine.core.anonymization.models import (
     VerificationReport,
 )
 from engine.core.detection.models import AnalysisResult, ProcessingWarning
-from engine.core.document_ir.models import DocumentIR
+from engine.core.document_ir.models import DocumentFormat, DocumentIR
+from engine.core.pipeline.probe import DocumentTooComplex, ProbeLimits, probe
 from engine.formats import FormatHandler, detect_format, handler_for
 from engine.parsers.base import DocumentError, SourceFile
 from engine.recognizers.base import DeterministicRecognizer
 from engine.safe_logging import sensitive_values
 
 __all__ = [
+    "DocumentTooComplex",
     "ExportOutcome",
     "LoadedDocument",
     "UnsupportedContentError",
     "export_document",
     "load_document",
+    "load_untrusted",
 ]
 
 
@@ -62,7 +65,21 @@ class ExportOutcome:
 
 
 def load_document(source: SourceFile) -> LoadedDocument:
-    handler = handler_for(detect_format(source))
+    """Read a document. For a file from outside the engine use :func:`load_untrusted`."""
+    return _load(source, detect_format(source))
+
+
+def load_untrusted(source: SourceFile, limits: ProbeLimits | None = None) -> LoadedDocument:
+    """Read a document that anyone may have made: a child process reads it first, with
+    limits on time and memory (:mod:`engine.core.pipeline.probe`), and only then the
+    engine. Raises :class:`DocumentTooComplex` past a limit."""
+    document_format = detect_format(source)
+    probe(source, document_format, limits)
+    return _load(source, document_format)
+
+
+def _load(source: SourceFile, document_format: DocumentFormat) -> LoadedDocument:
+    handler = handler_for(document_format)
     parsed = handler.parser.parse(source)
     return LoadedDocument(source, handler, parsed.document, parsed.warnings)
 

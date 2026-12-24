@@ -57,6 +57,7 @@ from engine.parsers.pdf import (
     TextChar,
     _Block,
     content_rawdict,
+    mupdf_errors,
     open_pdf,
     read_pdf,
 )
@@ -85,7 +86,12 @@ class PdfExporter:
     def export(
         self, source: SourceFile, document: DocumentIR, plan: ReplacementPlan
     ) -> ExportResult:
+        with mupdf_errors():
+            return self._export(source, document, plan)
 
+    def _export(
+        self, source: SourceFile, document: DocumentIR, plan: ReplacementPlan
+    ) -> ExportResult:
         model = read_pdf(source.data, self._ocr)
         try:
             blocks = model.block_map()

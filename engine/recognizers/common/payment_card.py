@@ -52,6 +52,7 @@ _LAYOUTS: tuple[tuple[int, ...], ...] = (
     (4, 4, 4, 1),
 )
 _CONTIGUOUS = range(15, 20)
+_LONGEST_LAYOUT = max(len(layout) for layout in _LAYOUTS)
 EXCEL_DIGITS = 15
 
 # Digit groups separated by one or two spaces, a tab, a hyphen or a dash, or by a line
@@ -187,7 +188,9 @@ class PaymentCardRecognizer(DeterministicRecognizer):
         self, text: str, groups: list[tuple[int, int]], index: int
     ) -> list[tuple[int, float, str]]:
         """Layouts that fit the groups from ``index``: (groups taken, score, reason)."""
-        lengths = tuple(end - start for start, end in groups[index:])
+        # Only as many groups as a layout can take: a run of thousands of groups is not
+        # read again from each one.
+        lengths = tuple(end - start for start, end in groups[index : index + _LONGEST_LAYOUT])
         shapes = [
             (len(layout), self.GROUPED_SCORE, "card: luhn, grouped")
             for layout in _LAYOUTS

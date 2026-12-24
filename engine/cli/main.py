@@ -110,13 +110,27 @@ def _analyzer(settings: EngineSettings) -> Analyzer:
         raise typer.Exit(EXIT_MODEL_MISSING) from None
 
 
+def _detect(settings: EngineSettings, loaded: LoadedDocument) -> AnalysisResult:
+    from engine.core.detection.analyzer import AnalysisTooLong
+
+    analyzer = _analyzer(settings)
+    try:
+        return analyzer.analyze(loaded.document)
+    except AnalysisTooLong as error:
+        _err(
+            f"error: {error}. Split the document, or raise "
+            "PRIVACY_ENGINE_DETECTION_SECONDS. Nothing was written."
+        )
+        raise typer.Exit(EXIT_ERROR) from None
+
+
 def _read(path: Path) -> LoadedDocument:
-    from engine.core.pipeline.documents import load_document
+    from engine.core.pipeline.documents import load_untrusted
     from engine.core.pipeline.files import read_source
     from engine.parsers.base import DocumentError
 
     try:
-        return load_document(read_source(path))
+        return load_untrusted(read_source(path))
     except (OSError, DocumentError) as error:
         _err(f"error: cannot read {path.name}: {error}")
         raise typer.Exit(EXIT_ERROR) from None
@@ -340,7 +354,7 @@ def analyze(
     from engine.core.pipeline.files import ANALYSIS_SUFFIX
 
     loaded = _read(input)
-    analysis = _analyzer(_settings(entities, threshold, allow_degraded)).analyze(loaded.document)
+    analysis = _detect(_settings(entities, threshold, allow_degraded), loaded)
     analysis.warnings[:0] = loaded.warnings
     target = output or input.with_name(input.name + ANALYSIS_SUFFIX)
     _write_analysis(target, analysis, overwrite=force)
@@ -674,7 +688,7 @@ def process(
     _check_choice(mode, ("placeholder", "blackout"), "--mode")
     days = _keep_days(save_mapping, mode, keep_days)
     loaded = _read(input)
-    analysis = _analyzer(_settings(entities, threshold, allow_degraded)).analyze(loaded.document)
+    analysis = _detect(_settings(entities, threshold, allow_degraded), loaded)
     analysis.warnings[:0] = loaded.warnings
     _err("No human review in this mode: all detections are replaced, misses are possible.")
     target = output or _default_output(input, loaded)

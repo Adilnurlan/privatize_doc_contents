@@ -141,3 +141,31 @@ was then deleted.
 
 Finding 5 of ADR 0021 (unencrypted analysis files) is fixed.
 
+## Step 3: hostile documents
+
+Decision and measurements: [ADR 0023](../adr/0023-hostile-documents.md).
+
+| Module | Change |
+| --- | --- |
+| `engine/core/pipeline/probe.py`, `engine/probe_worker.py` | every file from outside is read first by a child process (sandboxed on macOS), killed past 60 s or 2 GiB |
+| `engine/core/pipeline/documents.py` | `load_untrusted`: the probe, then the engine's own reading (CLI and API) |
+| `engine/sandbox.py` | the macOS sandbox, shared by Tesseract and the probe |
+| `engine/ocr/images.py` | the declared size of a PNG or JPEG checked before decoding |
+| `engine/parsers/pdf.py`, `engine/exporters/pdf.py` | MuPDF's errors on damaged files become document errors |
+| `engine/parsers/ooxml/package.py` | unreadable ZIP entries become document errors |
+| `engine/recognizers/common/payment_card.py`, `engine/core/detection/propagation.py`, `engine/core/detection/nlp_engine.py` | quadratic time removed |
+| `engine/config.py`, `engine/core/detection/analyzer.py` | a time limit for detection (30 min) |
+| `engine/evaluation/fuzz.py`, `scripts/fuzz_documents.py` | a mutation fuzzer of the synthetic documents |
+
+Tests:
+
+* bombs of every kind: ZIP, lying sizes, XML, PDF streams and structures, images, CSV;
+* the probe's limits, crashes and what the child is given;
+* the sandbox's denial of network access and file writes;
+* the API's and CLI's errors;
+* temporary files on failure;
+* a short fuzz run, and the cases the fuzzer found.
+
+The fuzzer found MuPDF errors passing through the engine and a ZIP checksum error; all
+are now refusals.
+

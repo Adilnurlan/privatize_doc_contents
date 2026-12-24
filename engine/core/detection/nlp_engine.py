@@ -11,19 +11,36 @@ handled by the recognizers) and they would triple processing time.
 Kazakh has no spaCy pipeline (and spaCy 3.8 has no Kazakh language class); Kazakh text
 gets the multi-language blank tokenizer ``xx``. Kazakh names come from the XLM-R
 recognizer, which does not use spaCy artifacts.
+
+spaCy's tokenizer takes time growing with the square of a word's length when the word
+holds colons (a 40,000-character "1:1:1:…" takes seconds). In a word longer than
+:data:`LONG_WORD` the pipeline sees spaces instead of colons; the text keeps its length,
+so every offset stays the same, and the recognizers read the original text.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 
+import regex
 import spacy
 from presidio_analyzer.nlp_engine import NerModelConfiguration, NlpArtifacts, SpacyNlpEngine
 
 from engine.core.document_ir.models import Language
 from engine.models.registry import SPACY_MODELS, ModelNotInstalledError, spacy_model_version
 
-__all__ = ["LocalSpacyNlpEngine"]
+__all__ = ["LONG_WORD", "LocalSpacyNlpEngine", "calm"]
+
+LONG_WORD = 1000
+_LONG_WORD = regex.compile(rf"\S{{{LONG_WORD + 1},}}")
+
+
+def calm(text: str) -> str:
+    """The text as spaCy's pipeline gets it: colons of very long words become spaces."""
+    if len(text) <= LONG_WORD or ":" not in text:
+        return text
+    return _LONG_WORD.sub(lambda m: m.group().replace(":", " "), text)
+
 
 # Components NER does not need. Names absent from a pipeline are ignored by spaCy.
 _EXCLUDE = ("parser", "tagger", "morphologizer", "lemmatizer", "attribute_ruler", "senter")
@@ -82,9 +99,12 @@ class LocalSpacyNlpEngine(SpacyNlpEngine):
         labels = set(pipeline.get_pipe("ner").labels)  # type: ignore[attr-defined]
         config.labels_to_ignore = sorted(ignored | (labels - mapped))
 
+    def process_text(self, text: str, language: str) -> NlpArtifacts:
+        return self._doc_to_nlp_artifact(self.nlp[language](calm(text)), language)  # type: ignore[index]
+
     def tokenize_only(self, text: str, language: str) -> NlpArtifacts:
         """Tokens, no model. For text in which no model can find anything (no letters)."""
-        return self._doc_to_nlp_artifact(self.nlp[language].make_doc(text), language)  # type: ignore[index]
+        return self._doc_to_nlp_artifact(self.nlp[language].make_doc(calm(text)), language)  # type: ignore[index]
 
     def versions(self) -> dict[str, str]:
         result: dict[str, str] = {}

@@ -25,6 +25,7 @@ scrubbing log formatter while the analysis runs.
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -67,11 +68,15 @@ from engine.recognizers.base import DETECTION_METHOD_KEY
 from engine.recognizers.registry import build_registry
 from engine.safe_logging import sensitive_values
 
-__all__ = ["Analyzer"]
+__all__ = ["AnalysisTooLong", "Analyzer"]
 
 logger = logging.getLogger(__name__)
 
 KazakhNerFactory = Callable[[], EntityRecognizer]
+
+
+class AnalysisTooLong(RuntimeError):
+    """Detection went past ``EngineSettings.max_seconds``: nothing was found."""
 
 
 def default_kazakh_ner_factory() -> EntityRecognizer:
@@ -243,6 +248,7 @@ class Analyzer:
         # but the time.
         runs_cache: dict[str, list[LanguageRun]] = {}
         results_cache: dict[tuple[str, Language], list[tuple[RecognizerResult, Language]]] = {}
+        deadline = time.monotonic() + self.settings.max_seconds
         for block in document.blocks:
             if block.text not in runs_cache:
                 runs_cache[block.text] = language_runs(block.text, self.detector)
@@ -251,6 +257,10 @@ class Analyzer:
                 text = block.text[run.start : run.end]
                 key = (text, run.language)
                 if key not in results_cache:
+                    if time.monotonic() > deadline:
+                        raise AnalysisTooLong(
+                            f"detection took longer than {self.settings.max_seconds:g} s"
+                        )
                     # No letters (amounts, phone numbers, dates): no name can be there, so
                     # the NER models are skipped; deterministic recognizers still run.
                     artifacts = (

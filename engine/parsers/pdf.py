@@ -32,7 +32,8 @@ no OCR engine) are reported as not inspected.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -51,7 +52,15 @@ from engine.ocr.layout import OcrBlock
 from engine.parsers.base import DocumentError, ParseResult, SourceFile
 from engine.parsers.pdf_images import PdfImage, has_metadata, load_picture, page_images
 
-__all__ = ["OcrSource", "PdfModel", "PdfParser", "TextChar", "open_pdf", "read_pdf"]
+__all__ = [
+    "OcrSource",
+    "PdfModel",
+    "PdfParser",
+    "TextChar",
+    "mupdf_errors",
+    "open_pdf",
+    "read_pdf",
+]
 
 MAX_PAGES = 5000
 # A page with fewer extracted characters than this and with images is a scan.
@@ -156,6 +165,22 @@ class PdfModel:
     ) -> None:
         if value:
             self.add(_Block(block_id, kind, value, origin, setter=setter, author=author))
+
+
+@contextmanager
+def mupdf_errors() -> Iterator[None]:
+    """MuPDF's errors on a damaged file, raised anywhere while reading it, as a document
+    error: found by the fuzzer (ADR 0023). OCR's own errors are left alone."""
+    import pymupdf
+
+    try:
+        yield
+    except (DocumentError, OcrError):
+        raise
+    except (RuntimeError, ValueError, pymupdf.mupdf.FzErrorBase) as error:
+        # PyMuPDF raises ValueError too, on a damaged file: an outline entry pointing
+        # past the last page, a document left with no page.
+        raise DocumentError("the PDF is damaged: part of it cannot be read") from error
 
 
 def open_pdf(data: bytes) -> Any:
@@ -863,23 +888,25 @@ class PdfParser:
         self._ocr = ocr
 
     def parse(self, source: SourceFile) -> ParseResult:
-        model = read_pdf(source.data, self._ocr)
-        try:
-            return ParseResult(to_document(source, model), list(model.warnings))
-        finally:
-            model.document.close()
+        with mupdf_errors():
+            model = read_pdf(source.data, self._ocr)
+            try:
+                return ParseResult(to_document(source, model), list(model.warnings))
+            finally:
+                model.document.close()
 
     def surfaces(self, source: SourceFile) -> list[str]:
         """Everything readable from the output: blocks, plain page text, XMP, file names."""
         if source.data.count(b"%%EOF") > 1:
             raise DocumentError("the output keeps incremental updates")
-        model = read_pdf(source.data, self._ocr, output=True)
-        document = model.document
-        try:
-            surfaces = [b.text for b in model.blocks]
-            surfaces.extend(page.get_text() for page in document)
-            surfaces.append(document.get_xml_metadata() or "")
-            surfaces.extend(document.embfile_names())
-            return surfaces
-        finally:
-            document.close()
+        with mupdf_errors():
+            model = read_pdf(source.data, self._ocr, output=True)
+            document = model.document
+            try:
+                surfaces = [b.text for b in model.blocks]
+                surfaces.extend(page.get_text() for page in document)
+                surfaces.append(document.get_xml_metadata() or "")
+                surfaces.extend(document.embfile_names())
+                return surfaces
+            finally:
+                document.close()

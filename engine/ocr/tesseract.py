@@ -16,13 +16,13 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
-import sys
 from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 
 from engine.models.registry import verify_model_dir
 from engine.ocr.base import WORD_CONFIDENCE, OcrError, OcrPage, OcrUnavailableError, OcrWord
+from engine.sandbox import sandbox_available, sandboxed
 
 __all__ = ["LANGUAGES", "MODEL_DIRECTORY", "TesseractOcr", "find_tesseract"]
 
@@ -38,12 +38,6 @@ REREAD_LANGUAGES = ("eng",)
 # Where the binary is looked for besides PATH (an app started from the Dock gets a
 # minimal PATH).
 _KNOWN_PLACES = ("/opt/homebrew/bin/tesseract", "/usr/local/bin/tesseract", "/usr/bin/tesseract")
-_SANDBOX = Path("/usr/bin/sandbox-exec")
-# No network, no writes except to /dev/null (results go to the pipe).
-SANDBOX_PROFILE = (
-    "(version 1)(allow default)(deny network*)"
-    '(deny file-write* (require-not (literal "/dev/null")))'
-)
 _TSV_COLUMNS = 12
 _WORD_LEVEL = "5"
 
@@ -147,7 +141,7 @@ class TesseractOcr:
             "tessedit_create_tsv=1",
         ]
         if self.sandboxed:
-            command = [str(_SANDBOX), "-p", SANDBOX_PROFILE, *command]
+            command = sandboxed(command)
         try:
             completed = subprocess.run(  # noqa: S603 (fixed arguments, no shell)
                 command,
@@ -177,22 +171,9 @@ def _match(page: OcrPage, span: tuple[float, float]) -> OcrWord | None:
 
 
 def _sandbox_works() -> bool:
-    """Whether programs can be run in the sandbox here. A process that is itself
-    sandboxed cannot start another sandbox; Tesseract then runs without one, and the
-    engine's name says so (shown by ``privacy-engine doctor``)."""
-    if sys.platform != "darwin" or not _SANDBOX.is_file():
-        return False
-    try:
-        probe = subprocess.run(  # noqa: S603 (fixed arguments, no shell)
-            [str(_SANDBOX), "-p", SANDBOX_PROFILE, "/usr/bin/true"],
-            capture_output=True,
-            timeout=30,
-            check=False,
-            env={},
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    return probe.returncode == 0
+    """A process that is itself sandboxed cannot start another sandbox; Tesseract then
+    runs without one, and the engine's name says so (shown by ``privacy-engine doctor``)."""
+    return sandbox_available()
 
 
 def parse_tsv(tsv: str) -> OcrPage:

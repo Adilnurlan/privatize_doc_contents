@@ -34,6 +34,7 @@ number: a street's name under a "Улица" column ("Абая") is no address e
 
 from __future__ import annotations
 
+from bisect import bisect_left, insort
 from collections.abc import Callable, Iterable
 
 import regex
@@ -71,7 +72,7 @@ def propagate(
     entities: list[DetectedEntity], document: DocumentIR, language_at: LanguageAt
 ) -> list[DetectedEntity]:
     """Return ``entities`` plus new entities for uncovered repetitions."""
-    covered: dict[str, list[tuple[int, int]]] = {}
+    covered: dict[str, _Spans] = {}
     # The entities at each covered place: a firm organization name may take over a place
     # that only a model's values hold.
     owners: dict[tuple[str, int, int], list[DetectedEntity]] = {}
@@ -81,7 +82,7 @@ def propagate(
     # text, and conflict resolution then drops the suggestion.
     for entity in entities:
         if not entity.suggestion:
-            covered.setdefault(entity.block_id, []).append((entity.start, entity.end))
+            covered.setdefault(entity.block_id, _Spans()).add(entity.start, entity.end)
             owners.setdefault((entity.block_id, entity.start, entity.end), []).append(entity)
 
     sources: dict[tuple[str, str], DetectedEntity] = {}
@@ -138,8 +139,8 @@ def propagate(
             takes_over = entity_type == ORGANIZATION and not source.suggestion
             for number, start, end in index.find(value, ignore_case):
                 block = blocks[number]
-                spans = covered.setdefault(block.id, [])
-                clashes = [(s, e) for s, e in spans if start < e and s < end]
+                spans = covered.setdefault(block.id, _Spans())
+                clashes = spans.overlapping(start, end)
                 if clashes and not (
                     takes_over
                     and all(
@@ -151,9 +152,9 @@ def propagate(
                 ):
                     continue
                 for s, e in clashes:
-                    spans.remove((s, e))
+                    spans.remove(s, e)
                     taken_over.update(id(o) for o in owners.pop((block.id, s, e)))
-                spans.append((start, end))
+                spans.add(start, end)
                 entity = DetectedEntity(
                     entity_type=entity_type,
                     original_text=block.text[start:end],
@@ -172,6 +173,31 @@ def propagate(
                     by_model.add(id(entity))
                 added.append(entity)
     return [e for e in (*entities, *added) if id(e) not in taken_over]
+
+
+class _Spans:
+    """Spans of one block, sorted, for finding the ones a span overlaps without reading
+    them all: a block can hold tens of thousands of values."""
+
+    def __init__(self) -> None:
+        self._spans: list[tuple[int, int]] = []
+        self._longest = 0
+
+    def add(self, start: int, end: int) -> None:
+        insort(self._spans, (start, end))
+        self._longest = max(self._longest, end - start)
+
+    def remove(self, start: int, end: int) -> None:
+        index = bisect_left(self._spans, (start, end))
+        if index < len(self._spans) and self._spans[index] == (start, end):
+            del self._spans[index]
+
+    def overlapping(self, start: int, end: int) -> list[tuple[int, int]]:
+        # A span that overlaps starts before ``end`` and at most the longest span before
+        # ``start``.
+        first = bisect_left(self._spans, (start - self._longest, -1))
+        last = bisect_left(self._spans, (end, -1))
+        return [(s, e) for s, e in self._spans[first:last] if start < e and s < end]
 
 
 def _spreadable_name(name: str) -> bool:

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from engine.core.detection.entity_types import DEFAULT_ENTITY_TYPES
@@ -9,7 +11,19 @@ from engine.core.document_ir.models import Language
 from engine.models.registry import SPACY_MODELS
 from engine.recognizers.common.phone import DEFAULT_PHONE_REGIONS
 
-__all__ = ["DETECTION_LANGUAGES", "XLMR_LANGUAGES", "EngineSettings"]
+__all__ = ["DETECTION_LANGUAGES", "MAX_SECONDS_ENV", "XLMR_LANGUAGES", "EngineSettings"]
+
+MAX_SECONDS_ENV = "PRIVACY_ENGINE_DETECTION_SECONDS"
+DEFAULT_MAX_SECONDS = 1800.0
+
+
+def _max_seconds() -> float:
+    try:
+        value = float(os.environ.get(MAX_SECONDS_ENV, DEFAULT_MAX_SECONDS))
+    except ValueError:
+        return DEFAULT_MAX_SECONDS
+    return value if value > 0 else DEFAULT_MAX_SECONDS
+
 
 # Languages a text run can be classified as. Deterministic recognizers run for all of them.
 DETECTION_LANGUAGES: tuple[Language, ...] = (Language.EN, Language.RU, Language.KK)
@@ -39,6 +53,9 @@ class EngineSettings(BaseModel):
     # If a model needed by ner_languages is missing: False -> error, True -> continue and
     # put a warning in the analysis result.
     allow_degraded: bool = False
+    # Detection of one document stops past this time (ADR 0023): a text can be made to
+    # keep the models busy for hours.
+    max_seconds: float = Field(default_factory=_max_seconds, gt=0)
 
     @field_validator("xlmr_languages")
     @classmethod

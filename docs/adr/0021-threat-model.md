@@ -103,7 +103,9 @@ the code; tests of the fixes cover them.
    - bounds on a PDF stream's decompressed size;
    - a fuzz test.
 
-   That is step 3.
+   That is step 3. *Fixed in step 3:* a probe in a child process with limits on time
+   and memory, image sizes checked before decoding, quadratic detection removed, a
+   detection time limit, and a fuzzer ([ADR 0023](0023-hostile-documents.md)).
 8. **The application starts the engine from the project's virtual environment**
    (`PRIVACY_ENGINE_PROJECT` can point elsewhere). Only the same user can change it,
    which is out of scope. The packaged sidecar replaces it in step 7.

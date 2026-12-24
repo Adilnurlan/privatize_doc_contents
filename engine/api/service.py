@@ -31,9 +31,14 @@ from engine.core.anonymization.models import (
     PendingPolicy,
     PendingReviewError,
 )
-from engine.core.detection.analyzer import Analyzer
+from engine.core.detection.analyzer import AnalysisTooLong, Analyzer
 from engine.core.detection.models import AnalysisResult
-from engine.core.pipeline.documents import LoadedDocument, export_document, load_document
+from engine.core.pipeline.documents import (
+    DocumentTooComplex,
+    LoadedDocument,
+    export_document,
+    load_untrusted,
+)
 from engine.core.pipeline.files import read_source, write_output
 from engine.core.pipeline.report import DocumentReport, build_document_report
 from engine.models.registry import ModelIntegrityError, ModelNotInstalledError
@@ -229,9 +234,17 @@ class Engine:
     def _analyze(self, job: Job, state: DocumentState) -> None:
         job.stage = "reading"
         try:
-            loaded = load_document(read_source(state.source))
+            loaded = load_untrusted(read_source(state.source))
         except OSError:
             raise ApiError(400, "unreadable_file", "The file cannot be read.") from None
+        except DocumentTooComplex:
+            raise ApiError(
+                422,
+                "document_too_complex",
+                "Reading the document went past the engine's limits on time or memory, or "
+                "its reader stopped: it may be built to exhaust the computer. It was not "
+                "processed.",
+            ) from None
         except DocumentError:
             raise ApiError(
                 422, "unreadable_document", "The document cannot be read or is not supported."
@@ -239,7 +252,15 @@ class Engine:
         job.stage = "loading_models"
         analyzer = self._analyzer_for(state.settings)
         job.stage = "detecting"
-        analysis = analyzer.analyze(loaded.document)
+        try:
+            analysis = analyzer.analyze(loaded.document)
+        except AnalysisTooLong:
+            raise ApiError(
+                422,
+                "analysis_too_long",
+                "Detection went past the engine's time limit for one document. Split the "
+                "document, or raise PRIVACY_ENGINE_DETECTION_SECONDS.",
+            ) from None
         analysis.warnings[:0] = loaded.warnings
         with state.lock:
             state.loaded, state.analysis = loaded, analysis

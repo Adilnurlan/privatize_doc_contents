@@ -17,8 +17,9 @@ from engine.core.pipeline.documents import LoadedDocument, export_document, load
 from engine.models.registry import ModelIntegrityError, ModelNotInstalledError
 from engine.ocr import CachingOcr, default_ocr, ocr_status
 from engine.ocr.base import OcrError, OcrPage, OcrWord
-from engine.ocr.tesseract import SANDBOX_PROFILE, TesseractOcr, find_tesseract, parse_tsv
+from engine.ocr.tesseract import TesseractOcr, find_tesseract, parse_tsv
 from engine.parsers.base import SourceFile
+from engine.sandbox import SANDBOX_PROFILE
 
 HEADER = (
     "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext"
