@@ -73,6 +73,8 @@ packages = ["engine"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# The Python SDK is tested from its source, without installing it (ADR 0025).
+pythonpath = ["packages/python-sdk/src"]
 # Every test runs with networking disabled: any attempt to open a socket fails the test.
 addopts = "--disable-socket --allow-unix-socket -ra --strict-markers"
 markers = [
@@ -99,7 +101,8 @@ ignore = ["RUF001", "RUF002", "RUF003"]
 [tool.mypy]
 strict = true
 python_version = "3.12"
-packages = ["engine"]
+packages = ["engine", "privacy_engine_sdk"]
+mypy_path = "packages/python-sdk/src"
 plugins = ["pydantic.mypy"]
 # PyMuPDF is only partly annotated; its calls are checked at the boundary instead.
 untyped_calls_exclude = ["pymupdf"]

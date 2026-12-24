@@ -203,3 +203,28 @@ The first check found that the name resolver went around a profile that allowed 
 sockets: DNS queries would have left through `mDNSResponder`. The profile closes it.
 The full run found no network attempt.
 
+## Step 5: Python SDK
+
+Decision: [ADR 0025](../adr/0025-python-sdk.md). Usage: `packages/python-sdk/README.md`.
+
+| Module | Change |
+| --- | --- |
+| `packages/python-sdk/src/privacy_engine_sdk/client.py` | `Client` and `Document`: analyze, review, redact, process, jobs, mappings, restore |
+| `packages/python-sdk/src/privacy_engine_sdk/_http.py` | HTTP to 127.0.0.1 only, with no proxy and no redirect |
+| `packages/python-sdk/src/privacy_engine_sdk/_token.py` | the token file, by the engine's rules |
+| `packages/python-sdk/src/privacy_engine_sdk/models.py`, `errors.py` | the answers as dataclasses; the errors by the engine's codes |
+| `pyproject.toml` | pytest and mypy see the SDK's source |
+
+Tests (`tests/sdk`):
+
+* against a real engine (sandboxed on macOS):
+  - the review workflow with a mapping and a restore;
+  - `process` in both modes;
+  - the error codes;
+  - the token on a restart;
+  - `wait_ready`;
+* fake servers: an impostor gets no token, proxies are not used, a job's time limit;
+* the token file refused when unsafe or damaged;
+* the models against the API's schemas;
+* the standard library only.
+

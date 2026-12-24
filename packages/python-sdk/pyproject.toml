@@ -1,0 +1,25 @@
+[project]
+name = "privacy-engine-sdk"
+version = "0.1.0"
+description = "Python client of the privacy engine's local API (127.0.0.1), on the standard library only"
+readme = "README.md"
+requires-python = ">=3.10"
+# No dependencies, on purpose: the SDK runs in other people's programs (ADR 0025).
+dependencies = []
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Typing :: Typed",
+    "Private :: Do Not Upload",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/privacy_engine_sdk"]
+
+[tool.ruff]
+extend = "../../pyproject.toml"
+# The SDK supports older Pythons than the engine.
+target-version = "py310"

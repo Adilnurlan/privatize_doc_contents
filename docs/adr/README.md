@@ -30,3 +30,4 @@ not by editing it. Phase write-ups (`docs/architecture/`) describe what was buil
 | [0022](0022-reversible-mappings.md) | Reversible mappings, encrypted on the device (Keychain key, AES-GCM); encrypted analysis files | Accepted |
 | [0023](0023-hostile-documents.md) | Hostile documents: a probe in a child process with limits, checks before decoding, a fuzzer | Accepted |
 | [0024](0024-offline-checked-by-the-os.md) | Offline behaviour checked by the operating system: the engine in macOS's sandbox, a check script, reviewed network code | Accepted |
+| [0025](0025-python-sdk.md) | The Python SDK: the standard library only, loopback only, the server's proof before the token | Accepted |
