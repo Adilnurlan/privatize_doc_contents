@@ -75,6 +75,25 @@ Not in git, and not published: see "Blocking distribution".
 | `privacy-engine-models-0.1.0.tar` (the model pack) | 616 038 400 bytes | `6d78b9a052705aba307f5a1e414ae29bfd96b539d0eb9d04e670ead0d1713a53` |
 | the packaged engine (`bundle.json`, `bundle_digest`) | 13 904 files | `182bd57b19fd26ef52d77ebe2b9b12e2d6eaf4ad0050f3a8c429f950515aad79` |
 
+The 0.1.0 `.dmg` was not kept: the bundler empties `bundle/dmg` before every build, so copy
+an installer elsewhere before building the next one. The tag `v0.1.0` builds it again, with
+another hash.
+
+## 0.1.1 (2026-12-26)
+
+The desktop application only: a button for the light and the dark theme, light by default.
+The engine, its version (0.1.0), the SDKs and the model pack are those of 0.1.0.
+
+| File | Size | SHA-256 |
+| --- | --- | --- |
+| `Privacy Engine_0.1.1_aarch64.dmg` | 223 955 161 bytes | `5905844689d0f95b62f53b98a10f8a09279f308ec9e2787e9c68fd2184f9eaf5` |
+
+Run for it: the window's types, 28 unit and 28 end-to-end tests; Rust, 13 passed, clippy
+clean; the bundle, 9 of 9; the SDKs against the packaged engine, 60 of 60; the offline
+check of the packaged application, passed; the signature; the application starts. Not run
+again, since the engine did not change: the full pytest suite, the benchmarks, the hostile
+documents.
+
 ## Afterwards
 
 * Tag the release commit: `git tag -a v0.1.0 -m "MVP 0.1.0"`, then `git push origin v0.1.0`.
