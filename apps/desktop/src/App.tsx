@@ -81,7 +81,7 @@ export default function App() {
   };
 
   return (
-    <Box sx={{ display: "grid", gridTemplateColumns: "220px 1fr", height: "100vh" }}>
+    <Box sx={{ display: "grid", gridTemplateColumns: "190px minmax(0, 1fr)", height: "100vh" }}>
       <Sheet variant="soft" sx={{ p: 2, borderRight: "1px solid", borderColor: "divider" }}>
         <Typography level="title-lg" sx={{ mb: 2 }}>{t.appName}</Typography>
         <List size="sm" component="nav" aria-label={t.nav.label}>
@@ -113,7 +113,7 @@ export default function App() {
         <Box
           component="main"
           sx={{
-            p: 3,
+            p: screen === "review" ? 2 : 3,
             flex: 1,
             minHeight: 0,
             // The review screen scrolls its own panes; the dashboard scrolls as a page.
@@ -127,6 +127,8 @@ export default function App() {
               onDocument={setCurrent}
               onExport={open("export")}
               types={types}
+              mode={settings.mode}
+              onMode={(mode) => changeSettings({ mode })}
             />
           ) : screen === "export" ? (
             <ExportScreen

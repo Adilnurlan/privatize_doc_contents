@@ -123,8 +123,48 @@ export class App {
     return card;
   }
 
+  /** A detection in the text before (the original). */
   mark(text: string): Locator {
-    return this.page.locator("mark", { hasText: text });
+    return this.page.locator(".b mark", { hasText: text });
+  }
+
+  /** The text after, as the recipient would see it. */
+  after(): Locator {
+    return this.page.locator(".a.text");
+  }
+
+  /** A value's row in the review's list. */
+  value(text: string): Locator {
+    return this.page.getByTestId("value-row").filter({ hasText: text });
+  }
+
+  /** Select `text` in one column of the document, as dragging the mouse over it does. */
+  async selectText(text: string, column: "a" | "b") {
+    const place = await this.page.getByTestId("document-text").evaluate(
+      (root, [wanted, side]) => {
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          const at = node.textContent?.indexOf(wanted) ?? -1;
+          if (at < 0 || !node.parentElement?.closest(`.${side}.text`)) continue;
+          const range = document.createRange();
+          range.setStart(node, at);
+          range.setEnd(node, at + wanted.length);
+          node.parentElement.scrollIntoView({ block: "center" });
+          const rects = [...range.getClientRects()];
+          const [first, last] = [rects[0], rects[rects.length - 1]];
+          return {
+            from: [first.left + 1, first.top + first.height / 2],
+            to: [last.right - 1, last.top + last.height / 2],
+          };
+        }
+        throw new Error("text not found");
+      },
+      [text, column] as const,
+    );
+    await this.page.mouse.move(place.from[0], place.from[1]);
+    await this.page.mouse.down();
+    await this.page.mouse.move(place.to[0], place.to[1], { steps: 5 });
+    await this.page.mouse.up();
   }
 }
 

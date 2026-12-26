@@ -210,58 +210,66 @@ refused (`not_a_file`, `file_not_found`, `path_not_allowed`); a removed document
 * Engine warnings are shown with the engine's own (English) text.
 * No cancellation of an analysis; no choice of categories before it (settings, step 5).
 
-## Step 4: the review screen (as built)
+## Step 4: the review screen (as rebuilt for 0.2.0)
+
+The first version listed every detection. An invented contract of 70 pages gave 912 rows
+for 21 values, and nothing said that what was found is replaced anyway. A person now
+decides on values and reads the document before and after.
 
 | File | Responsibility |
 |---|---|
-| `src/components/review/ReviewScreen.tsx` | the screen: counts, tabs, filters, selection |
-| `src/components/review/DocumentText.tsx` | the document's text with its detections marked |
-| `src/components/review/EntityDetails.tsx` | one detection: decision, replacement |
-| `src/components/review/EntityList.tsx` | the detections in reading order |
-| `src/components/review/ManualEntity.tsx` | marking a value the detection missed |
+| `src/components/review/ReviewScreen.tsx` | the screen: decisions, their undo, the message about them |
+| `src/components/review/ValueList.tsx` | the values, by category; what a person should look at; search and add |
+| `src/components/review/ValueDetails.tsx` | the selected value: replacement, spellings, how it was found |
+| `src/components/review/BeforeAfter.tsx` | the text before and after, pages, occurrences, marking by hand |
 | `src/review/model.ts` | the logic, tested with `npm test` (Node's own runner) |
 | `src/api/review.ts` | `entities`, `blocks`, `decisions`, `manual` |
 
-* **The preview is the document's text** (IR blocks) with captions where a block is not
-  plain text (page, sheet and cell, header, comment, file properties), not a rendering
-  of the file. Detections are marked by status: waiting (amber), to be replaced (green),
-  rejected (dotted underline, left as is), suggestion (dashed outline). Overlapping
-  detections share the text they both cover; a click selects the one still to decide.
-  Past 1500 blocks only those with detections are shown at first.
+* **Values, not detections.** One row for all detections that share a placeholder, so the
+  spellings the engine joins ("Петра Примерова") are one row too. Its switch decides every
+  occurrence; "Оставить здесь" decides the one on screen.
+* **What the switch shows** is what the export would do now: found values are hidden,
+  suggestions (ADR 0012) are not, until someone decides otherwise.
+* **"Посмотрите сами"** holds the undecided values that are a suggestion, overlap another
+  category, or have no detection of confidence 0.6 or more. It offers "Скрыть все" but not
+  "Оставить все": one click should not let all doubtful values through.
+* **Undo.** The message about a decision puts back the status each detection had. Marking
+  by hand has no undo: it may have replaced a detection inside it, and rejecting it would
+  let that one through.
+* **Reviewed by a person** is said by "Подтвердить", not by looking: until then the report
+  says the values were replaced without review, and "Не экспортировать" refuses.
+* **Before and after** are the document's text (IR blocks), paragraph against paragraph,
+  with captions where a block is not plain text; not a rendering of the file. "После" is
+  a preview made in the window by the engine's rules (`afterPieces`: overlapping values
+  become one replacement); the file itself is checked at export. "Метки / Закрасить" is
+  the setting "Чем заменять", so the export starts from what was shown.
+* **Line ends of a PDF** inside a paragraph are shown as spaces, one for one, so offsets
+  hold; a line clearly shorter than the block's longest keeps its end.
 * **Offsets.** The engine counts code points; the window converts them to UTF-16
   indexes, so marks after an emoji or another character outside the BMP stay on their
   text.
-* **Decisions.** "Заменять" (approve) and "Не заменять" (reject) apply to every pending
-  occurrence of the same value by default (`scope: everywhere`); "Вернуть" puts one
-  back to review. After a decision the next detection still waiting is selected.
-  "Заменять всё показанное" approves what the filters show.
-* **Suggestions** have a tab of their own: they are kept unless approved (ADR 0012).
+* **Missed values.** Text selected in either column, or typed into the search, is hidden
+  everywhere: whole words, whatever the whitespace between them. The engine says how many
+  places it marked. Until 0.2.0 it compared the whitespace too and missed a name broken
+  over two lines of a PDF (3 of 12 places in a test document).
 * **Replacements.** A value keeps one replacement: a new one is sent for every detection
-  sharing its placeholder. A replacement holding the value, or a word of it of four or
-  more letters or digits ("[Айгерим]" for "Айгерим Тестова"), is refused before it is
-  sent; export verification would refuse the value itself anyway.
-* **Missed values.** Text selected in the preview fills the form; the engine marks every
-  exact occurrence at word boundaries and says how many it found (none is said too).
-* **Never complete.** The screen says that automatic detection may miss data and that
-  the document is not considered anonymized without review.
-* **Large documents.** A block redraws only when its detections change, and list rows
-  only when their detection changes (React Query keeps unchanged objects). With 4000
-  detections in 2000 blocks: the screen opens in about 0.9 s, a decision takes about
-  0.4 s, of which the engine takes 20 ms.
+  of it. A replacement holding the value, or a word of it of four or more letters or
+  digits ("[Айгерим]" for "Айгерим Тестова"), is refused before it is sent; export
+  verification would refuse the value itself anyway.
+* **Never complete.** The screen says that automatic detection may miss data, and counts
+  the pages that have been on screen, so that a short list does not look like a finished
+  review. The count is of page numbers, kept in memory only.
+* **Large documents.** A block redraws only when its detections change. The contract of 70
+  pages (420 blocks, 912 detections) opens in 0.4 s; a decision on 54 places takes 0.3 s.
+  Past 1500 blocks only those with detections are shown at first.
 
-Checked in Chrome against a separate engine (its own data folder and port) with an
-invented contract: marks, selection from the text and the list, approve with the next
-one selected, reject and undo, a leaking replacement refused, a new replacement given
-to both occurrences, a missed value marked, the suggestions tab; no errors in the
-console; the engine's log holds only its start line. `@playwright/test` (driving the
-installed Chrome, no browser download) is a development dependency from this step;
-the tests themselves come with step 6.
+Tests: `src/review/model.test.ts`, `e2e/review.spec.ts` (12, one on a PDF of twelve pages).
 
 ### Not yet (step 4)
 
-* No keyboard shortcuts; no rendering of the file itself (pages, cells) in the preview.
-* Marking by hand finds exact occurrences only; a value spread over two blocks (a PDF
-  line break) is not found.
+* No rendering of the file itself (pages, tables, stamps) before and after: planned next.
+* No keyboard shortcuts.
+* Marking by hand does not find a value spread over two blocks (over a page break, say).
 
 ## Step 5: settings, export and the report (as built)
 

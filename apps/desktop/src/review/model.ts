@@ -73,22 +73,6 @@ export function inDocumentOrder(
   );
 }
 
-export type Tab = "found" | "suggestions";
-
-export interface Filter {
-  tab: Tab;
-  type: string | null;
-  status: ReviewStatus | null;
-}
-
-export function matches(entity: DetectedEntity, filter: Filter): boolean {
-  return (
-    entity.suggestion === (filter.tab === "suggestions") &&
-    (filter.type === null || entity.entity_type === filter.type) &&
-    (filter.status === null || entity.status === filter.status)
-  );
-}
-
 export interface Counts {
   pending: number;
   approved: number;
@@ -169,4 +153,207 @@ export function originParts(origin: BlockOrigin): {
   if (origin.sheet !== null) parts.sheet = origin.sheet;
   if (origin.cell !== null) parts.cell = origin.cell;
   return parts;
+}
+
+/** Whether the export replaces a detection as things stand: a suggestion only once approved. */
+export function isHidden(entity: DetectedEntity): boolean {
+  return entity.status === "approved" || (entity.status === "pending" && !entity.suggestion);
+}
+
+/** Why a person should look at a value themselves. */
+export type Doubt = "suggestion" | "conflict" | "low";
+
+/** Below this, the best detection of a value is a guess (a number with no label, say). */
+const SURE = 0.6;
+
+/** One value of the document: every detection that shares a placeholder. */
+export interface ValueGroup {
+  key: string;
+  type: string;
+  /** The spelling shown for it. */
+  label: string;
+  /** Its other spellings ("Петра Примерова"). */
+  variants: string[];
+  entities: DetectedEntity[]; // in the order given
+  hidden: "all" | "some" | "none";
+  /** Set while nobody has decided on it. */
+  doubt: Doubt | null;
+}
+
+const spaced = (text: string) => text.split(/\s+/).filter(Boolean).join(" ");
+
+export function groupKey(e: DetectedEntity): string {
+  const value = e.suggested_replacement || spaced(e.original_text);
+  // A suggestion is another question than what was found, even of the same value.
+  return `${e.entity_type}|${e.suggestion ? "?" : ""}|${value}`;
+}
+
+/** The document's values, the most frequent first. */
+export function valueGroups(entities: readonly DetectedEntity[]): ValueGroup[] {
+  const map = new Map<string, DetectedEntity[]>();
+  for (const e of entities) {
+    const key = groupKey(e);
+    const list = map.get(key);
+    if (list === undefined) map.set(key, [e]);
+    else list.push(e);
+  }
+  const groups = [...map].map(([key, list]): ValueGroup => {
+    const spellings = new Map<string, number>();
+    for (const e of list) {
+      const text = spaced(e.original_text);
+      spellings.set(text, (spellings.get(text) ?? 0) + 1);
+    }
+    const type = list[0].entity_type;
+    // "ТОО «Альфа»" says more than "Альфа"; a name is best in its usual form.
+    const [label, ...variants] = [...spellings]
+      .sort((a, b) =>
+        type === "ORGANIZATION" ? b[0].length - a[0].length : b[1] - a[1] || b[0].length - a[0].length,
+      )
+      .map(([text]) => text);
+    const hidden = list.filter(isHidden).length;
+    const undecided = list.every((e) => e.status === "pending");
+    return {
+      key,
+      type,
+      label,
+      variants,
+      entities: list,
+      hidden: hidden === 0 ? "none" : hidden === list.length ? "all" : "some",
+      doubt: !undecided
+        ? null
+        : list[0].suggestion
+          ? "suggestion"
+          : list.some((e) => e.conflict)
+            ? "conflict"
+            : Math.max(...list.map((e) => e.score)) < SURE
+              ? "low"
+              : null,
+    };
+  });
+  return groups.sort((a, b) => b.entities.length - a.entities.length);
+}
+
+/** A piece of a block as the recipient would see it. */
+export interface AfterPiece {
+  text: string;
+  /** Where the piece was in the block's text (UTF-16). */
+  start: number;
+  end: number;
+  entity: DetectedEntity | null; // null: text left as it is
+}
+
+/** The engine's order when detections overlap (engine/core/detection/conflicts.py). */
+const METHOD_RANK: Record<string, number> = {
+  manual: 5,
+  pattern_validated: 4,
+  pattern: 3,
+  context: 2,
+  ner: 1,
+  propagated: 0,
+};
+
+function stronger(a: DetectedEntity, b: DetectedEntity): DetectedEntity {
+  const order =
+    (METHOD_RANK[a.detection_method] ?? 0) - (METHOD_RANK[b.detection_method] ?? 0) ||
+    a.score - b.score ||
+    a.end - a.start - (b.end - b.start);
+  return order >= 0 ? a : b;
+}
+
+/** What the engine writes for a blacked-out value, whatever its length. */
+export const BLACKOUT = "█████";
+
+/**
+ * A block with its hidden values replaced, as the export does it: overlapping ones become
+ * one replacement. A preview: the export itself is checked by the engine.
+ */
+export function afterPieces(
+  text: string,
+  entities: readonly DetectedEntity[],
+  mode: "placeholder" | "blackout",
+): AfterPiece[] {
+  const at = utf16Index(text);
+  const spans = entities
+    .filter(isHidden)
+    .map((entity) => ({ entity, start: at(entity.start), end: at(entity.end) }))
+    .filter((s) => s.end > s.start)
+    .sort((a, b) => a.start - b.start || b.end - a.end);
+  const merged: typeof spans = [];
+  for (const span of spans) {
+    const last = merged[merged.length - 1];
+    if (last !== undefined && span.start < last.end) {
+      last.end = Math.max(last.end, span.end);
+      last.entity = stronger(last.entity, span.entity);
+    } else {
+      merged.push({ ...span });
+    }
+  }
+  const pieces: AfterPiece[] = [];
+  let from = 0;
+  const plain = (to: number) => {
+    if (to > from) pieces.push({ text: text.slice(from, to), start: from, end: to, entity: null });
+  };
+  for (const { entity, start, end } of merged) {
+    plain(start);
+    const shown = mode === "blackout" ? BLACKOUT : replacementOf(entity);
+    pieces.push({ text: shown, start, end, entity });
+    from = end;
+  }
+  plain(text.length);
+  return pieces;
+}
+
+/**
+ * The text of a PDF block with the line ends of its paragraphs as spaces, so that it
+ * flows in a narrow column. A line clearly shorter than the longest one (a heading, an
+ * address, the end of a paragraph) keeps its end. Every character keeps its place.
+ */
+export function flowing(text: string): string {
+  const lines = text.split("\n");
+  if (lines.length < 2) return text;
+  const full = Math.max(...lines.map((line) => line.length)) * 0.7;
+  return lines
+    .map((line, i) => (i === lines.length - 1 ? line : line + (line.length >= full ? " " : "\n")))
+    .join("");
+}
+
+const WORD = /[\p{L}\p{N}]/u;
+
+/** `[start, end)` without the spaces around it and out to whole words: the engine marks
+ * whole words only. */
+export function wholeWords(text: string, start: number, end: number): [number, number] {
+  while (start < end && /\s/.test(text[start])) start++;
+  while (end > start && /\s/.test(text[end - 1])) end--;
+  if (start === end) return [start, end];
+  while (start > 0 && WORD.test(text[start]) && WORD.test(text[start - 1])) start--;
+  while (end < text.length && WORD.test(text[end - 1]) && WORD.test(text[end])) end++;
+  return [start, end];
+}
+
+/** How often a value stands in the blocks as whole words, as the engine looks for it. */
+export function occurrences(blocks: readonly Block[], value: string): number {
+  const words = value.split(/\s+/).filter(Boolean);
+  if (words.length === 0) return 0;
+  const escaped = words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+");
+  const pattern = new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, "gu");
+  return blocks.reduce((n, block) => n + (block.text.match(pattern)?.length ?? 0), 0);
+}
+
+/** Consecutive blocks of one page or sheet; a single section when the format has neither. */
+export interface Section {
+  key: string;
+  page: number | null;
+  sheet: string | null;
+  blocks: Block[];
+}
+
+export function sections(blocks: readonly Block[]): Section[] {
+  const result: Section[] = [];
+  for (const block of blocks) {
+    const { page = null, sheet = null } = originParts(block.origin);
+    const last = result[result.length - 1];
+    if (last !== undefined && last.page === page && last.sheet === sheet) last.blocks.push(block);
+    else result.push({ key: `${result.length}`, page, sheet, blocks: [block] });
+  }
+  return result;
 }

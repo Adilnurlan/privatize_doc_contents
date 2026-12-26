@@ -1,16 +1,21 @@
 // Interface text, in one place. Russian for now.
 
-/** "1 день", "3 дня", "30 дней". */
-export function days(n: number): string {
+/** The form of a noun after a number: 1 день, 3 дня, 30 дней. */
+function plural(n: number, one: string, few: string, many: string): string {
   const ten = n % 10;
   const hundred = n % 100;
   const word =
     ten === 1 && hundred !== 11
-      ? "день"
+      ? one
       : ten >= 2 && ten <= 4 && (hundred < 12 || hundred > 14)
-        ? "дня"
-        : "дней";
+        ? few
+        : many;
   return `${n} ${word}`;
+}
+
+/** "1 день", "3 дня", "30 дней". */
+export function days(n: number): string {
+  return plural(n, "день", "дня", "дней");
 }
 
 export const t = {
@@ -103,64 +108,83 @@ export const t = {
     toExport: "К экспорту",
     notReady: "Документ ещё не готов к проверке.",
     notice:
-      "Автоматическое обнаружение может пропустить данные. Прочитайте текст и отметьте " +
-      "пропущенное вручную: без вашей проверки документ не считается обезличенным.",
-    counts: {
-      pending: "ждут проверки",
-      approved: "будут заменены",
-      rejected: "отклонены",
-      suggestions: "предположения",
+      "Автоматическое обнаружение может пропустить данные. Прочитайте текст: пропущенное " +
+      "выделите мышью.",
+    noticeHint: "Без вашей проверки документ не считается обезличенным.",
+    values: (n: number) => plural(n, "значение", "значения", "значений"),
+    places: (n: number) => plural(n, "место", "места", "мест"),
+    willHide: (values: string) => `Будет скрыто: ${values}`,
+    willHideHint: (places: string) => `${places} в документе. Найденное уже скрыто, снимите лишнее.`,
+    search: "Найти или добавить",
+    empty: "Ничего не найдено. Прочитайте текст: программа могла пропустить данные.",
+    notInText: "В документе такого текста нет.",
+    inText: (value: string, places: string) => `«${value}» есть в документе: ${places}. В списке его нет.`,
+    hideEverywhere: "Скрыть везде",
+    notFound: (value: string) => `«${value}» не найдено целым словом: ничего не скрыто.`,
+    doubtful: "Посмотрите сами",
+    doubt: {
+      suggestion: "Нашла только языковая модель. Пока останется в документе как есть.",
+      conflict: "Пересекается с находкой другой категории: посмотрите в тексте. Пока будет скрыто.",
+      low: "Похоже на эту категорию, но уверенности мало. Пока будет скрыто.",
     },
-    tabs: { found: "Найденное", suggestions: "Предположения" },
-    suggestionsHint:
-      "Предположения языковой модели, например организации без правовой формы. Они " +
-      "остаются в документе как есть, пока вы их не подтвердите.",
-    allTypes: "Все категории",
-    allStatuses: "Все статусы",
-    status: {
-      pending: "Ждёт проверки",
-      approved: "Будет заменено",
-      rejected: "Отклонено",
-    },
-    approve: "Заменять",
-    approveHint: "Это чувствительные данные: заменить при экспорте",
-    reject: "Не заменять",
-    rejectHint: "Это не чувствительные данные: оставить как есть",
-    undo: "Вернуть",
-    undoHint: "Вернуть на проверку",
-    everywhere: "И все такие же значения, ждущие проверки",
-    approveShown: (n: number) => `Заменять всё показанное (${n})`,
-    empty: "Здесь ничего нет.",
-    showMore: "Показать ещё",
-    shown: (n: number, total: number) => `Показано ${n} из ${total}`,
-    selectHint: "Выберите находку в списке или в тексте.",
+    hide: "Скрыть",
+    keep: "Оставить",
+    hideAll: "Скрыть все",
+    keepAll: "Оставить все",
+    hideValue: (value: string) => `Скрыть: ${value}`,
+    state: { all: "Скрыть", some: "Частично", none: "Оставить" },
+    hideHere: "Скрыть здесь",
+    keepHere: "Оставить здесь",
+    nowHidden: (what: string, n: number) => `Скрыто: ${what} (${plural(n, "место", "места", "мест")})`,
+    nowKept: (what: string, n: number) =>
+      `Останется как есть: ${what} (${plural(n, "место", "места", "мест")})`,
+    confirm: (values: string) => `Подтвердить: ${values}`,
+    confirmHint:
+      "Отметить скрытые значения как проверенные вами. Они скрыты и без этого, но в отчёте " +
+      "будет видно, что их проверил человек.",
+    confirmed: (values: string) => `Подтверждено: ${values}`,
+    seen: (n: number, of: number) => `Просмотрено страниц: ${n} из ${of}`,
+    undo: "Отменить",
+    showMore: (n: number) => `Показать ещё (${n})`,
     type: "Категория",
-    confidence: "Уверенность",
-    method: "Как найдено",
-    location: "Где",
+    view: "Что показывать",
+    both: "Рядом",
+    before: "До",
+    beforeHint: "оригинал",
+    after: "После",
+    preview: "предпросмотр",
+    afterHint: "Так замены будут стоять в тексте. Сам файл проверяется при экспорте.",
+    replaceWith: "Чем заменять",
+    placeholders: "Метки",
+    blackout: "Закрасить",
+    previous: "Предыдущее место",
+    next: "Следующее место",
+    of: (n: number, total: number) => `${n} из ${total}`,
+    pageLabel: "Страница",
+    pageShort: "стр.",
+    ofPages: (n: number) => `из ${n}`,
     replacement: "Замена",
-    replacementHint: (n: number) =>
-      `Одна замена для всех вхождений значения (${n}). При закрашивании не используется.`,
+    replacementHint: "Одна замена для всех мест. При закрашивании не используется.",
     editReplacement: "Изменить",
     cancel: "Отмена",
     saveReplacement: "Сохранить",
     resetReplacement: "Вернуть исходную",
-    conflict: "Пересекается с находкой другой категории: посмотрите обе.",
+    variants: (list: string, more: number) =>
+      `Также в тексте: ${list}${more > 0 ? ` и ещё ${more}` : ""}`,
+    found: (method: string, score: number) => `Найдено ${method}, уверенность ${score}%`,
     problem: {
       contains_value: "Замена не должна содержать значение или его часть.",
       too_long: "Замена — не длиннее 200 символов.",
     },
     page: (n: number) => `стр. ${n}`,
-    line: (n: number) => `строка ${n}`,
     methods: {
       pattern: "по шаблону",
       pattern_validated: "по шаблону с проверкой контрольной суммы",
       context: "по структуре документа (заголовок, подпись)",
       ner: "языковой моделью",
-      propagated: "повтор уже найденного значения",
-      manual: "отмечено вручную",
+      propagated: "как повтор уже найденного значения",
+      manual: "вручную",
     } as Record<string, string>,
-    preview: "Текст документа",
     onlyFound: "Только фрагменты с находками",
     bigDocument: (n: number) =>
       `В документе ${n} фрагментов текста: показаны только те, где есть находки.`,
@@ -183,17 +207,6 @@ export const t = {
       timestamp: "Дата в свойствах файла",
       other_text: "Прочий текст",
     } as Record<string, string>,
-    manual: {
-      title: "Отметить пропущенное",
-      value: "Текст",
-      type: "Категория",
-      add: "Отметить",
-      hint:
-        "Выделите текст в документе слева, он подставится сюда. Отмечаются все точные " +
-        "вхождения по границам слов.",
-      added: (n: number) => `Отмечено вхождений: ${n}`,
-      none: "Такого значения в тексте нет (ищется точное совпадение).",
-    },
   },
   settings: {
     title: "Настройки",
@@ -481,6 +494,9 @@ export const t = {
 export function errorText(code: string, message: string): string {
   return t.errors[code] ?? message;
 }
+
+/** The categories in the order the window lists them. */
+export const ENTITY_ORDER = Object.keys(t.entity);
 
 /** A category's Russian name; the type itself for a custom one. */
 export function entityName(type: string): string {

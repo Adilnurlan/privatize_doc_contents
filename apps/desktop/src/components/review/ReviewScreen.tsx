@@ -1,29 +1,23 @@
 import Alert from "@mui/joy/Alert";
 import Box from "@mui/joy/Box";
 import Button from "@mui/joy/Button";
-import Chip from "@mui/joy/Chip";
 import CircularProgress from "@mui/joy/CircularProgress";
-import Option from "@mui/joy/Option";
-import Select from "@mui/joy/Select";
+import Snackbar from "@mui/joy/Snackbar";
 import Stack from "@mui/joy/Stack";
-import Tab from "@mui/joy/Tab";
-import TabList from "@mui/joy/TabList";
-import Tabs from "@mui/joy/Tabs";
 import Typography from "@mui/joy/Typography";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 
 import { errorBody } from "../../api/client";
 import { useDocument } from "../../api/documents";
-import { useBlocks, useDecide, useEntities } from "../../api/review";
-import type { Decision, ReviewStatus } from "../../api/types";
-import { counts, inDocumentOrder, matches, type Filter, type Tab as TabKey } from "../../review/model";
-import { entityName, errorText, t } from "../../strings";
+import { useAddManual, useBlocks, useDecide, useEntities } from "../../api/review";
+import type { Decision, DetectedEntity, ReviewStatus } from "../../api/types";
+import { groupKey, inDocumentOrder, isHidden, valueGroups, type ValueGroup } from "../../review/model";
+import type { Mode } from "../../settings";
+import { errorText, t } from "../../strings";
 import type { Upload } from "../DocumentCard";
 import { DocumentPicker } from "../DocumentPicker";
-import { DocumentText } from "./DocumentText";
-import { EntityDetails } from "./EntityDetails";
-import { EntityList } from "./EntityList";
-import { ManualEntity } from "./ManualEntity";
+import { BeforeAfter, type Target } from "./BeforeAfter";
+import { ValueList } from "./ValueList";
 
 interface Props {
   uploads: Upload[];
@@ -31,9 +25,11 @@ interface Props {
   onDocument: (id: string) => void;
   onExport: (id: string) => void;
   types: string[]; // what can be marked by hand
+  mode: Mode;
+  onMode: (mode: Mode) => void;
 }
 
-export function ReviewScreen({ uploads, documentId, onDocument, onExport, types }: Props) {
+export function ReviewScreen({ uploads, documentId, onDocument, onExport, types, mode, onMode }: Props) {
   return (
     <Stack spacing={1.5} sx={{ height: "100%", minHeight: 0 }}>
       <Stack direction="row" spacing={2} alignItems="center">
@@ -46,80 +42,119 @@ export function ReviewScreen({ uploads, documentId, onDocument, onExport, types 
       {documentId === null ? (
         <Typography level="body-md">{t.review.noDocument}</Typography>
       ) : (
-        <Review key={documentId} documentId={documentId} types={types} />
+        <Review key={documentId} documentId={documentId} types={types} mode={mode} onMode={onMode} />
       )}
     </Stack>
   );
 }
 
-function Review({ documentId, types }: { documentId: string; types: string[] }) {
+interface Message {
+  text: string;
+  color: "neutral" | "warning" | "danger";
+  undo?: Decision[]; // what puts the last change back
+}
+
+interface ReviewProps {
+  documentId: string;
+  types: string[];
+  mode: Mode;
+  onMode: (mode: Mode) => void;
+}
+
+function Review({ documentId, types, mode, onMode }: ReviewProps) {
   const document = useDocument(documentId, true);
   const ready = document.data?.status === "ready";
   const blocks = useBlocks(ready ? documentId : null);
   const entities = useEntities(ready ? documentId : null);
   const decide = useDecide(documentId);
+  const add = useAddManual(documentId);
 
-  const [filter, setFilter] = useState<Filter>({ tab: "found", type: null, status: null });
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [manualValue, setManualValue] = useState("");
+  const [target, setTarget] = useState<Target | null>(null);
+  const [message, setMessage] = useState<Message | null>(null);
+  const [seen, setSeen] = useState<{ pages: number; of: number } | null>(null);
 
   const ordered = useMemo(
     () => inDocumentOrder(entities.data ?? [], blocks.data ?? []),
     [entities.data, blocks.data],
   );
-  const shown = useMemo(() => ordered.filter((e) => matches(e, filter)), [ordered, filter]);
-  const selected = ordered.find((e) => e.id === selectedId) ?? null;
-  const tally = counts(ordered);
-  const typesFound = [...new Set(ordered.map((e) => e.entity_type))].sort();
+  const groups = useMemo(() => valueGroups(ordered), [ordered]);
+  const current = ordered.find((e) => e.id === target?.id) ?? null;
+  const key = current === null ? null : groupKey(current);
+  const group = groups.find((g) => g.key === key) ?? null;
 
-  // Stable, so that the document's blocks (memoized) do not redraw on every change.
-  const latest = useRef({ ordered, filter });
-  latest.current = { ordered, filter };
-  const select = useCallback((id: string) => {
-    setSelectedId(id);
-    const entity = latest.current.ordered.find((e) => e.id === id);
-    if (entity !== undefined && !matches(entity, latest.current.filter)) {
-      setFilter({ tab: entity.suggestion ? "suggestions" : "found", type: null, status: null });
-    }
-  }, []);
+  const fail = (error: unknown) => {
+    const { code, message: text } = errorBody(error);
+    setMessage({ text: errorText(code, text), color: "danger" });
+  };
 
-  // Bring the selected detection into view, in the text and in the list.
-  useEffect(() => {
-    if (selectedId === null) return;
-    const frame = requestAnimationFrame(() => {
-      for (const selector of [`[data-entity="${selectedId}"]`, `[data-entity-row="${selectedId}"]`]) {
-        window.document.querySelector(selector)?.scrollIntoView({ block: "nearest" });
-      }
+  /** One decision for these detections; the message about it can put them back. */
+  const setStatus = (list: DetectedEntity[], status: ReviewStatus, text: string) => {
+    const changed = list.filter((e) => e.status !== status);
+    if (changed.length === 0) return;
+    const as = (e: DetectedEntity, s: ReviewStatus): Decision => ({
+      entity_id: e.id,
+      status: s,
+      scope: "one",
     });
-    return () => cancelAnimationFrame(frame);
-  }, [selectedId]);
-
-  const onDecide = (decisions: Decision[], advance: boolean) => {
-    const current = selected;
-    decide.mutate(decisions, {
-      onSuccess: () => {
-        if (!advance || current === null) return;
-        // On to the next detection still to decide, past this value's other occurrences.
-        const from = shown.findIndex((e) => e.id === current.id);
-        const next = [...shown.slice(from + 1), ...shown.slice(0, Math.max(from, 0))].find(
-          (e) => e.status === "pending" && e.original_text !== current.original_text,
-        );
-        if (next !== undefined) setSelectedId(next.id);
-      },
+    const undo = changed.map((e) => as(e, e.status));
+    decide.mutate(changed.map((e) => as(e, status)), {
+      onSuccess: () => setMessage({ text, color: "neutral", undo }),
+      onError: fail,
     });
   };
 
-  const pendingShown = shown.filter((e) => e.status === "pending");
-  const approveShown = () =>
-    onDecide(
-      pendingShown.map((e) => ({ entity_id: e.id, status: "approved" as ReviewStatus, scope: "one" })),
-      false,
+  const hide = (list: ValueGroup[], hidden: boolean) => {
+    const all = list.flatMap((g) => g.entities);
+    const what = list.length === 1 ? list[0].label : t.review.values(list.length);
+    setStatus(
+      all,
+      hidden ? "approved" : "rejected",
+      hidden ? t.review.nowHidden(what, all.length) : t.review.nowKept(what, all.length),
     );
+  };
+
+  const hideHere = (entity: DetectedEntity, hidden: boolean) =>
+    setStatus(
+      [entity],
+      hidden ? "approved" : "rejected",
+      hidden ? t.review.nowHidden(entity.original_text, 1) : t.review.nowKept(entity.original_text, 1),
+    );
+
+  const confirm = (list: ValueGroup[]) =>
+    setStatus(
+      list.flatMap((g) => g.entities).filter(isHidden),
+      "approved",
+      t.review.confirmed(t.review.values(list.length)),
+    );
+
+  // One value, one replacement: every detection of it gets it, each keeping its decision.
+  const replace = (list: DetectedEntity[], replacement: string) =>
+    decide.mutate(
+      list.map((e) => ({ entity_id: e.id, status: e.status, replacement, scope: "one" })),
+      { onError: fail },
+    );
+
+  const addValue = (value: string, type: string) =>
+    add.mutate(
+      { value, entity_type: type },
+      {
+        onSuccess: (n) =>
+          setMessage(
+            n > 0
+              ? { text: t.review.nowHidden(value, n), color: "neutral" }
+              : { text: t.review.notFound(value), color: "warning" },
+          ),
+        onError: fail,
+      },
+    );
+
+  const pickInText = useCallback((id: string) => setTarget({ id, from: "text" }), []);
+  const onSeen = useCallback((pages: number, of: number) => setSeen({ pages, of }), []);
 
   const failure = document.error ?? blocks.error ?? entities.error;
   if (failure) {
-    const { code, message } = errorBody(failure);
-    return <Alert color="danger">{errorText(code, message)}</Alert>;
+    const { code, message: text } = errorBody(failure);
+    return <Alert color="danger">{errorText(code, text)}</Alert>;
   }
   if (document.data !== undefined && !ready) {
     return <Alert color="neutral">{t.review.notReady}</Alert>;
@@ -128,118 +163,74 @@ function Review({ documentId, types }: { documentId: string; types: string[] }) 
     return <CircularProgress size="sm" />;
   }
 
+  const busy = decide.isPending || add.isPending;
   return (
-    <Stack spacing={1.5} sx={{ flex: 1, minHeight: 0 }}>
-      <Alert color="warning" variant="soft" size="sm">{t.review.notice}</Alert>
-      <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap data-testid="review-counts">
-        {(["pending", "approved", "rejected", "suggestions"] as const).map((key) => (
-          <Chip key={key} size="sm" variant="outlined">
-            {t.review.counts[key]}: {tally[key]}
-          </Chip>
-        ))}
-      </Stack>
-      {decide.isError && (
-        <Alert color="danger" size="sm">
-          {errorText(errorBody(decide.error).code, errorBody(decide.error).message)}
-        </Alert>
-      )}
-      <Box
-        sx={{
-          display: "grid",
-          gridTemplateColumns: "minmax(0, 1fr) 380px",
-          gridTemplateRows: "minmax(0, 1fr)",
-          gap: 2,
-          flex: 1,
-          minHeight: 0,
-        }}
-      >
-        <Stack spacing={1} sx={{ minHeight: 0 }}>
-          <DocumentText
-            blocks={blocks.data}
-            entities={ordered}
-            selectedId={selectedId}
-            onSelect={select}
-            onTextSelected={setManualValue}
-          />
-          <ManualEntity
-            documentId={documentId}
-            types={types}
-            value={manualValue}
-            onValue={setManualValue}
-          />
-        </Stack>
-        <Stack spacing={1} sx={{ minHeight: 0 }}>
-          {selected !== null ? (
-            <EntityDetails
-              entity={selected}
-              entities={ordered}
-              busy={decide.isPending}
-              onDecide={onDecide}
-            />
-          ) : (
-            <Typography level="body-sm">{t.review.selectHint}</Typography>
-          )}
-          <Tabs
-            size="sm"
-            value={filter.tab}
-            onChange={(_, tab) =>
-              tab !== null && setFilter({ tab: tab as TabKey, type: null, status: null })
-            }
-          >
-            <TabList>
-              <Tab value="found">{t.review.tabs.found}</Tab>
-              <Tab value="suggestions">
-                {t.review.tabs.suggestions} ({ordered.filter((e) => e.suggestion).length})
-              </Tab>
-            </TabList>
-          </Tabs>
-          {filter.tab === "suggestions" && (
-            <Typography level="body-xs">{t.review.suggestionsHint}</Typography>
-          )}
-          <Stack direction="row" spacing={1}>
-            <Select
-              size="sm"
-              value={filter.type ?? ""}
-              onChange={(_, type) => setFilter({ ...filter, type: type || null })}
-              sx={{ flex: 1 }}
-              aria-label={t.review.type}
-            >
-              <Option value="">{t.review.allTypes}</Option>
-              {typesFound.map((type) => (
-                <Option key={type} value={type}>{entityName(type)}</Option>
-              ))}
-            </Select>
-            <Select
-              size="sm"
-              value={filter.status ?? ""}
-              onChange={(_, status) =>
-                setFilter({ ...filter, status: (status || null) as ReviewStatus | null })
-              }
-              sx={{ flex: 1 }}
-              aria-label={t.review.allStatuses}
-            >
-              <Option value="">{t.review.allStatuses}</Option>
-              {(["pending", "approved", "rejected"] as const).map((status) => (
-                <Option key={status} value={status}>{t.review.status[status]}</Option>
-              ))}
-            </Select>
-          </Stack>
-          {pendingShown.length > 0 && (
+    <Box
+      sx={{
+        display: "grid",
+        gridTemplateColumns: "310px minmax(0, 1fr)",
+        gridTemplateRows: "minmax(0, 1fr)",
+        gap: 1.5,
+        flex: 1,
+        minHeight: 0,
+      }}
+    >
+      <ValueList
+        groups={groups}
+        blocks={blocks.data}
+        types={types}
+        selected={group}
+        current={current}
+        busy={busy}
+        seen={seen}
+        onSelect={(g) => setTarget({ id: g.entities[0].id, from: "list" })}
+        onHide={hide}
+        onConfirm={confirm}
+        onReplace={replace}
+        onAdd={addValue}
+      />
+      <BeforeAfter
+        documentId={documentId}
+        blocks={blocks.data}
+        flow={document.data?.format === "pdf"}
+        entities={ordered}
+        types={types}
+        group={group}
+        target={target}
+        busy={busy}
+        mode={mode}
+        onMode={onMode}
+        onPick={pickInText}
+        onStep={(id) => setTarget({ id, from: "list" })}
+        onHideHere={hideHere}
+        onAdd={addValue}
+        onSeen={onSeen}
+      />
+      <Snackbar
+        open={message !== null}
+        autoHideDuration={8000}
+        color={message?.color ?? "neutral"}
+        variant="soft"
+        onClose={(_, reason) => reason !== "clickaway" && setMessage(null)}
+        data-testid="review-message"
+        endDecorator={
+          message?.undo !== undefined && (
             <Button
               size="sm"
-              variant="soft"
-              color="success"
-              disabled={decide.isPending}
-              onClick={approveShown}
+              variant="plain"
+              disabled={busy}
+              onClick={() => {
+                decide.mutate(message.undo!, { onError: fail });
+                setMessage(null);
+              }}
             >
-              {t.review.approveShown(pendingShown.length)}
+              {t.review.undo}
             </Button>
-          )}
-          <Box sx={{ overflow: "auto", minHeight: 0, flex: 1 }}>
-            <EntityList entities={shown} selectedId={selectedId} onSelect={select} />
-          </Box>
-        </Stack>
-      </Box>
-    </Stack>
+          )
+        }
+      >
+        <span style={{ overflowWrap: "anywhere" }}>{message?.text}</span>
+      </Snackbar>
+    </Box>
   );
 }

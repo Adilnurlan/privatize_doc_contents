@@ -129,6 +129,18 @@ def test_manual_entity_is_added_everywhere_and_numbered_next(deterministic: Anal
     assert result.report.verification.passed
 
 
+def test_manual_entity_is_found_across_a_line_break(deterministic: Analyzer) -> None:
+    # A paragraph of a PDF keeps its line ends: a name may break at one.
+    text = "Журнал ведёт Сауле Тестова.\nПодпись: Сауле\nТестова. Сверено: Сауле  Тестова."
+    document, analysis = analyze(deterministic, text)
+    assert add_manual_entity(document, analysis, "Сауле Тестова", "PERSON") == 3
+    result = anonymize(document, analysis)
+    assert result.text == (
+        "Журнал ведёт [PERSON_001].\nПодпись: [PERSON_001]. Сверено: [PERSON_001]."
+    )
+    assert result.report.verification.passed
+
+
 def test_manual_entity_overrides_contained_detection(deterministic: Analyzer) -> None:
     text = "Счёт клиента KZ-900101300126-01 закрыт."
     document, analysis = analyze(deterministic, text)

@@ -71,8 +71,7 @@ test("a decision after an export makes its report stale", async ({ app }) => {
   await expect(app.page.getByTestId("report")).toBeVisible();
 
   await app.page.getByRole("button", { name: "Перейти к проверке" }).click();
-  await app.mark("10.20.30.40").click();
-  await app.page.getByRole("button", { name: "Не заменять" }).click();
+  await app.value("10.20.30.40").getByRole("switch").click();
   await expect(app.mark("10.20.30.40")).toHaveAttribute("data-status", "rejected");
   await app.page.getByRole("button", { name: "К экспорту" }).click();
   await expect(app.page.getByTestId("export-state")).toBeVisible();

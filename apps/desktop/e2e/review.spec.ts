@@ -1,52 +1,76 @@
+import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 
-import { DOCUMENTS } from "./environment";
+import { DOCUMENTS, REPOSITORY } from "./environment";
 import { expect, test, type App } from "./fixtures";
 
-async function review(app: App) {
-  const card = await app.analyzed(join(DOCUMENTS, "contract.txt"), "contract.txt");
+async function review(app: App, name = "contract.txt") {
+  const card = await app.analyzed(join(DOCUMENTS, name), name);
   await card.getByRole("button", { name: "Перейти к проверке" }).click();
   await expect(app.page.getByTestId("document-text")).toBeVisible();
 }
 
-test("detections are marked in the text, also after an emoji", async ({ app }) => {
+const summary = (app: App) => app.page.getByTestId("review-summary");
+const message = (app: App) => app.page.getByTestId("review-message");
+
+test("the document is shown before and after, also past an emoji", async ({ app }) => {
   await review(app);
   for (const value of ["900101300123", "+7 701 000 12 34", "aigerim.test@example.kz"]) {
-    await expect(app.mark(value)).toHaveAttribute("data-status", "pending");
+    await expect(app.mark(value)).toHaveAttribute("data-hidden", "true");
+    await expect(app.after().filter({ hasText: value })).toHaveCount(0);
   }
   // The second name follows an emoji (two UTF-16 units, one code point).
   await expect(app.mark("Айгерим Тестова")).toHaveCount(2);
+  await expect(app.after().filter({ hasText: "[PERSON_001] 😀 (каб. 12)" })).toBeVisible();
   await expect(app.page.getByText("Автоматическое обнаружение может пропустить данные")).toBeVisible();
 });
 
-test("approving decides every occurrence and moves on", async ({ app }) => {
+test("one row for a value; its switch decides every occurrence, and can be undone", async ({ app }) => {
   await review(app);
-  await app.mark("Айгерим Тестова").first().click();
-  const details = app.page.getByTestId("entity-details");
-  await expect(details.getByTestId("entity-value")).toHaveText("Айгерим Тестова");
-  await details.getByRole("button", { name: "Заменять", exact: true }).click();
+  const row = app.value("Айгерим Тестова");
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText("2 места");
+  await row.getByRole("switch").click();
   for (const mark of await app.mark("Айгерим Тестова").all()) {
-    await expect(mark).toHaveAttribute("data-status", "approved");
+    await expect(mark).toHaveAttribute("data-status", "rejected");
   }
-  await expect(details.getByTestId("entity-value")).not.toHaveText("Айгерим Тестова");
-  await expect(app.page.getByTestId("review-counts")).toContainText("будут заменены: 2");
+  await expect(app.after().filter({ hasText: "Айгерим Тестова 😀" })).toBeVisible();
+  await expect(row).toHaveAttribute("data-hidden", "none");
+
+  await expect(message(app)).toContainText("Останется как есть: Айгерим Тестова (2 места)");
+  await message(app).getByRole("button", { name: "Отменить" }).click();
+  // Back to what it was: hidden, and not marked as checked by a person.
+  for (const mark of await app.mark("Айгерим Тестова").all()) {
+    await expect(mark).toHaveAttribute("data-status", "pending");
+  }
+  await expect(app.after().filter({ hasText: "Айгерим" })).toHaveCount(0);
 });
 
-test("a rejection can be undone", async ({ app }) => {
+test("a value is walked through, and one place of it can be left", async ({ app }) => {
+  await review(app);
+  await app.value("Айгерим Тестова").getByRole("button", { name: /Айгерим/ }).click();
+  const places = app.page.getByTestId("occurrences");
+  await expect(places).toContainText("1 из 2");
+  await expect(app.mark("Айгерим Тестова").first()).toHaveClass("on");
+  await places.getByRole("button", { name: "Следующее место" }).click();
+  await expect(places).toContainText("2 из 2");
+  await expect(app.mark("Айгерим Тестова").nth(1)).toHaveClass("on");
+  await places.getByRole("button", { name: "Оставить здесь" }).click();
+  await expect(app.mark("Айгерим Тестова").nth(1)).toHaveAttribute("data-hidden", "false");
+  await expect(app.mark("Айгерим Тестова").first()).toHaveAttribute("data-hidden", "true");
+  await expect(app.value("Айгерим Тестова")).toHaveAttribute("data-hidden", "some");
+});
+
+test("a click in the text selects the value in the list", async ({ app }) => {
   await review(app);
   await app.mark("10.20.30.40").click();
-  const details = app.page.getByTestId("entity-details");
-  await details.getByRole("button", { name: "Не заменять" }).click();
-  await expect(app.mark("10.20.30.40")).toHaveAttribute("data-status", "rejected");
-  await app.mark("10.20.30.40").click();
-  await details.getByRole("button", { name: "Вернуть" }).click();
-  await expect(app.mark("10.20.30.40")).toHaveAttribute("data-status", "pending");
+  await expect(app.value("10.20.30.40").getByTestId("value-details")).toBeVisible();
 });
 
 test("a replacement is checked, then given to every occurrence", async ({ app }) => {
   await review(app);
   await app.mark("Айгерим Тестова").first().click();
-  const details = app.page.getByTestId("entity-details");
+  const details = app.page.getByTestId("value-details");
   await details.getByRole("button", { name: "Изменить" }).click();
   const field = details.getByLabel("Замена");
   await field.fill("[Айгерим]");
@@ -54,48 +78,95 @@ test("a replacement is checked, then given to every occurrence", async ({ app })
   await expect(details.getByRole("button", { name: "Сохранить" })).toBeDisabled();
   await field.fill("[ИСПОЛНИТЕЛЬ]");
   await details.getByRole("button", { name: "Сохранить" }).click();
-  await expect(details.getByTestId("entity-replacement")).toHaveText("[ИСПОЛНИТЕЛЬ]");
-  await app.mark("Айгерим Тестова").nth(1).click();
-  await expect(details.getByTestId("entity-replacement")).toHaveText("[ИСПОЛНИТЕЛЬ]");
+  await expect(details.getByTestId("value-replacement")).toHaveText("[ИСПОЛНИТЕЛЬ]");
+  await expect(app.page.locator(".a mark", { hasText: "[ИСПОЛНИТЕЛЬ]" })).toHaveCount(2);
 });
 
-test("text selected in the document can be marked by hand", async ({ app }) => {
-  await review(app);
-  const text = app.page.getByTestId("document-text");
-  await text.evaluate((root) => {
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      const at = node.textContent?.indexOf("каб. 12") ?? -1;
-      if (at >= 0) {
-        const range = document.createRange();
-        range.setStart(node, at);
-        range.setEnd(node, at + "каб. 12".length);
-        window.getSelection()?.removeAllRanges();
-        window.getSelection()?.addRange(range);
-        return;
-      }
-    }
-    throw new Error("text not found");
+for (const [name, column] of [["before", "b"], ["after", "a"]] as const) {
+  test(`what was missed is selected in the text ${name} and hidden`, async ({ app }) => {
+    await review(app);
+    await app.selectText("каб. 12", column);
+    const picked = app.page.getByTestId("picked");
+    await expect(picked.getByTestId("picked-value")).toHaveText("каб. 12");
+    await picked.getByRole("button", { name: "Скрыть везде" }).click();
+    await expect(message(app)).toContainText("Скрыто: каб. 12 (1 место)");
+    await expect(app.mark("каб. 12")).toHaveAttribute("data-status", "approved");
+    await expect(app.after().filter({ hasText: "каб. 12" })).toHaveCount(0);
   });
-  await text.dispatchEvent("mouseup");
-  const form = app.page.getByTestId("manual-entity");
-  await expect(form.getByLabel("Текст", { exact: true })).toHaveValue("каб. 12");
-  await form.getByRole("button", { name: "Отметить" }).click();
-  await expect(form).toContainText("Отмечено вхождений: 1");
-  await expect(app.mark("каб. 12")).toHaveAttribute("data-status", "approved");
+}
 
-  await form.getByLabel("Текст", { exact: true }).fill("нет такого текста");
-  await form.getByRole("button", { name: "Отметить" }).click();
-  await expect(form).toContainText("Такого значения в тексте нет");
-});
-
-test("model suggestions are listed apart", async ({ app }) => {
+test("a missed value can be typed instead", async ({ app }) => {
   await review(app);
-  await app.page.getByRole("tab", { name: /Предположения/ }).click();
-  await expect(app.page.getByRole("tab", { name: /Предположения/ })).toHaveAttribute(
-    "aria-selected",
-    "true",
-  );
-  await expect(app.page.getByText("Они остаются в документе как есть")).toBeVisible();
-  await expect(app.page.getByTestId("entity-list")).toContainText("Northwind Example");
+  const search = app.page.getByLabel("Найти или добавить");
+  await search.fill("нет такого текста");
+  await expect(app.page.getByText("В документе такого текста нет.")).toBeVisible();
+  await search.fill("каб. 12");
+  const add = app.page.getByTestId("add-value");
+  await expect(add).toContainText("1 место");
+  await add.getByRole("button", { name: "Скрыть везде" }).click();
+  await expect(app.mark("каб. 12")).toHaveAttribute("data-status", "approved");
+  await search.fill("айгерим");
+  await expect(app.page.getByTestId("value-row")).toHaveCount(1);
 });
+
+test("what the model only suggests is asked about, and kept until hidden", async ({ app }) => {
+  await review(app);
+  const row = app.page.getByTestId("doubtful").getByTestId("value-row").filter({ hasText: "Northwind Example" });
+  await expect(row).toContainText("Пока останется в документе как есть");
+  await expect(app.after().filter({ hasText: "Northwind Example" })).toBeVisible();
+  await row.getByRole("button", { name: "Скрыть" }).click();
+  await expect(app.after().filter({ hasText: "Northwind Example" })).toHaveCount(0);
+  await expect(app.page.getByTestId("doubtful").filter({ hasText: "Northwind Example" })).toHaveCount(0);
+  await expect(app.value("Northwind Example")).toHaveAttribute("data-hidden", "all");
+});
+
+test("confirming marks what is hidden as checked by a person", async ({ app }) => {
+  await review(app);
+  await app.page.getByRole("button", { name: /^Подтвердить:/ }).click();
+  await expect(app.mark("aigerim.test@example.kz")).toHaveAttribute("data-status", "approved");
+  await expect(app.page.getByRole("button", { name: /^Подтвердить:/ })).toHaveCount(0);
+});
+
+test("the text after is blacked out on demand, and the export follows", async ({ app }) => {
+  await review(app);
+  await app.page.getByTestId("document-text").getByRole("button", { name: "Закрасить" }).click();
+  await expect(app.page.locator(".a mark").first()).toHaveText("█████");
+  await app.page.getByRole("button", { name: "К экспорту" }).click();
+  await expect(app.page.getByRole("radio", { name: /Закрашивать/ })).toBeChecked();
+});
+
+test("a long PDF: pages, and a name broken over a line", async ({ app }) => {
+  execFileSync(join(REPOSITORY, ".venv", "bin", "python"), ["-c", LONG_PDF, join(DOCUMENTS, "long.pdf")]);
+  await review(app, "long.pdf");
+  const page = app.page.getByLabel("Страница");
+  await expect(page).toHaveValue("1");
+  await expect(app.page.getByTestId("pages-seen")).toHaveText("Просмотрено страниц: 1 из 12");
+  await page.fill("9");
+  await page.press("Enter");
+  await expect(page).toHaveValue("9");
+  await expect(app.page.getByTestId("pages-seen")).toHaveText("Просмотрено страниц: 2 из 12");
+
+  // The invented name no recognizer knows stands once in a line and once over two.
+  await app.page.getByLabel("Найти или добавить").fill("Жъэюъ Ыщэжъ");
+  await expect(app.page.getByTestId("add-value")).toContainText("2 места");
+  await app.page.getByTestId("add-value").getByRole("button", { name: "Скрыть везде" }).click();
+  await expect(message(app)).toContainText("(2 места)");
+  await expect(app.after().filter({ hasText: /Жъэюъ|Ыщэжъ/ })).toHaveCount(0);
+  await expect(summary(app)).toContainText("Будет скрыто: ");
+});
+
+// Twelve pages; the name breaks over a line on the eleventh.
+const LONG_PDF = `
+import sys, pymupdf
+d = pymupdf.open()
+for n in range(1, 13):
+    page = d.new_page()
+    lines = [f"{n}. Исполнитель оказывает услуги в срок по договору", "и передаёт результат Заказчику по акту."]
+    if n == 3:
+        lines = ["Журнал ведёт Жъэюъ Ыщэжъ и сдаёт его в архив", "каждый месяц без напоминаний."]
+    if n == 11:
+        lines = ["За сохранность журнала в архиве отвечает Жъэюъ", "Ыщэжъ до конца года."]
+    rest = "<p>Стороны исполняют обязательства надлежащим образом и в срок.</p>" * 24
+    page.insert_htmlbox((60, 40, 540, 800), "<p>" + "<br>".join(lines) + "</p>" + rest)
+d.save(sys.argv[1])
+`;

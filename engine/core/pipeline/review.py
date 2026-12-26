@@ -177,7 +177,8 @@ def add_manual_entity(
     entity_type: str,
     language: Language = Language.UNKNOWN,
 ) -> int:
-    """Mark every occurrence of ``value`` (exact, at word boundaries) as approved.
+    """Mark every occurrence of ``value`` (at word boundaries, whatever the whitespace
+    between its words) as approved: a line of a PDF may break inside a name.
 
     A date of birth is also marked wherever the same date is written another way: a
     spreadsheet shows "13.03.1998" for a date cell the document holds as "1998-03-13".
@@ -188,7 +189,8 @@ def add_manual_entity(
     if not value:
         raise ValueError("empty value")
     analysis.check_against(document)
-    pattern = regex.compile(rf"{NOT_AFTER_WORD}{regex.escape(value)}{NOT_BEFORE_WORD}")
+    words = r"\s+".join(regex.escape(word) for word in value.split())
+    pattern = regex.compile(rf"{NOT_AFTER_WORD}{words}{NOT_BEFORE_WORD}")
     readings = date_keys(value) if entity_type == DATE_OF_BIRTH else frozenset()
     added: list[DetectedEntity] = []
     for block in document.blocks:

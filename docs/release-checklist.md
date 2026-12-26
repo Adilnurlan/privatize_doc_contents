@@ -94,6 +94,24 @@ check of the packaged application, passed; the signature; the application starts
 again, since the engine did not change: the full pytest suite, the benchmarks, the hostile
 documents.
 
+## 0.2.0 (2026-12-26)
+
+The review screen is new: a person decides on values instead of detections and reads the
+document before and after (`docs/architecture/phase-3.md`, step 4). The engine is 0.1.1: a
+value marked by hand is also found where a line breaks inside it. The SDKs and the model
+pack are those of 0.1.0.
+
+| File | Size | SHA-256 |
+| --- | --- | --- |
+| `Privacy Engine_0.2.0_aarch64.dmg` | 223 961 366 bytes | `a7297aab5f7358f96df069bf8fecd7a477be22ba76128814d40036982ce78187` |
+| the packaged engine (`bundle.json`, `bundle_digest`) | 13 904 files | `098c1aca18338c50527508e7654985f1146c0c399baa8449143857b9e59d7b86` |
+
+Run for it: pytest, 2045 passed; lint and types clean; the window's types, 39 unit and 34
+end-to-end tests; Rust, 13 passed, clippy clean; the bundle, 9 of 9; the SDKs against the
+packaged engine, 60 of 60; the offline check of the packaged application, passed; the
+signature. Not run again, since detection did not change: the benchmarks and the hostile
+documents. Not done yet: starting the built application by hand.
+
 ## Afterwards
 
 * Tag the release commit: `git tag -a v0.1.0 -m "MVP 0.1.0"`, then `git push origin v0.1.0`.

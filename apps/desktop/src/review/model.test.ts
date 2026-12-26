@@ -2,16 +2,21 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { DetectedEntity } from "../api/types.ts";
+import type { Block, DetectedEntity } from "../api/types.ts";
 import {
+  afterPieces,
   counts,
+  flowing,
   inDocumentOrder,
-  matches,
+  occurrences,
   primary,
   replacementProblem,
   samePlaceholder,
+  sections,
   segments,
   utf16Index,
+  valueGroups,
+  wholeWords,
 } from "./model.ts";
 
 let next = 0;
@@ -110,11 +115,6 @@ test("suggestions are counted apart from the rest", () => {
     entity(text, "Гамма", { suggestion: true, status: "rejected" }),
   ];
   assert.deepEqual(counts(all), { pending: 1, approved: 1, rejected: 1, suggestions: 1 });
-  assert.equal(all.filter((e) => matches(e, { tab: "suggestions", type: null, status: null })).length, 2);
-  assert.equal(
-    all.filter((e) => matches(e, { tab: "found", type: "PERSON", status: "pending" })).length,
-    1,
-  );
 });
 
 test("reading order is by block, then by position", () => {
@@ -151,4 +151,134 @@ test("a replacement holding the value itself is refused", () => {
   assert.equal(replacementProblem("[АЛЬФА]", [org]), "contains_value");
   assert.equal(replacementProblem("[ТЕСТОВАЯ]", [org]), "contains_value");
   assert.equal(replacementProblem("x".repeat(201), [person]), "too_long");
+});
+
+function block(id: string, text: string, origin: Partial<Block["origin"]> = {}): Block {
+  return {
+    id,
+    kind: "paragraph",
+    text,
+    origin: {
+      page: null, part: null, sheet: null, cell: null, row: null,
+      column: null, table: null, paragraph: null, field: null, ...origin,
+    },
+  };
+}
+
+test("a value is one row, whatever its spellings and however often it occurs", () => {
+  const text = "Пётр Примеров, Петра Примерова, Тестова";
+  const groups = valueGroups([
+    entity(text, "Тестова", { suggested_replacement: "[PERSON_002]" }),
+    entity(text, "Петра Примерова"),
+    entity(text, "Пётр Примеров"),
+    entity(text, "Пётр Примеров"),
+  ]);
+  assert.deepEqual(groups.map((g) => [g.label, g.entities.length, g.hidden, g.doubt]), [
+    ["Пётр Примеров", 3, "all", null],
+    ["Тестова", 1, "all", null],
+  ]);
+  assert.deepEqual(groups[0].variants, ["Петра Примерова"]);
+});
+
+test("an organization is shown by its fullest form", () => {
+  const text = "ТОО «Альфа», Альфа";
+  const org = { entity_type: "ORGANIZATION", suggested_replacement: "[ORGANIZATION_001]" };
+  const [group] = valueGroups([
+    entity(text, "Альфа", org),
+    entity(text, "Альфа", org),
+    entity(text, "ТОО «Альфа»", org),
+  ]);
+  assert.equal(group.label, "ТОО «Альфа»");
+});
+
+test("what is hidden, what is not, and what a person should look at", () => {
+  const text = "Альфа";
+  const group = (change: Partial<DetectedEntity>) => valueGroups([entity(text, "Альфа", change)])[0];
+  const state = (change: Partial<DetectedEntity>) => [group(change).hidden, group(change).doubt];
+  assert.deepEqual(state({}), ["all", null]);
+  assert.deepEqual(state({ status: "rejected" }), ["none", null]);
+  assert.deepEqual(state({ score: 0.4 }), ["all", "low"]);
+  assert.deepEqual(state({ conflict: true }), ["all", "conflict"]);
+  // Kept until approved, as the export does.
+  assert.deepEqual(state({ suggestion: true }), ["none", "suggestion"]);
+  assert.deepEqual(state({ suggestion: true, status: "approved" }), ["all", null]);
+  assert.deepEqual(state({ score: 0.4, status: "approved" }), ["all", null]);
+  const some = valueGroups([entity(text, "Альфа"), entity(text, "Альфа", { status: "rejected" })]);
+  assert.equal(some[0].hidden, "some");
+});
+
+test("one good detection makes a value sure", () => {
+  const groups = valueGroups([
+    entity("Альфа", "Альфа", { score: 0.4 }),
+    entity("Альфа", "Альфа", { score: 0.9 }),
+  ]);
+  assert.equal(groups[0].doubt, null);
+});
+
+test("a suggestion is a question of its own, also for a value found elsewhere", () => {
+  const groups = valueGroups([entity("Альфа", "Альфа"), entity("Альфа", "Альфа", { suggestion: true })]);
+  assert.equal(groups.length, 2);
+});
+
+test("the text after: hidden values replaced, the rest left as it is", () => {
+  const text = "😀 Тестова и Альфа";
+  const person = entity(text, "Тестова");
+  const kept = entity(text, "Альфа", { suggestion: true });
+  const after = (mode: "placeholder" | "blackout", ...list: DetectedEntity[]) =>
+    afterPieces(text, list, mode).map((p) => p.text).join("");
+  assert.equal(after("placeholder", person, kept), "😀 [PERSON_001] и Альфа");
+  assert.equal(after("blackout", person, kept), "😀 █████ и Альфа");
+  assert.equal(after("placeholder", { ...person, status: "rejected" }, kept), text);
+  assert.equal(after("placeholder", { ...person, replacement_override: "[КЛИЕНТ]" }), "😀 [КЛИЕНТ] и Альфа");
+  for (const piece of afterPieces(text, [person], "placeholder")) {
+    if (piece.entity === null) assert.equal(text.slice(piece.start, piece.end), piece.text);
+  }
+});
+
+test("overlapping hidden values become one replacement, the stronger one's", () => {
+  const text = "ТОО Альфа Тестова, тел.";
+  const org = entity(text, "ТОО Альфа Тестова", {
+    entity_type: "ORGANIZATION",
+    suggested_replacement: "[ORGANIZATION_001]",
+    detection_method: "context",
+  });
+  const person = entity(text, "Тестова");
+  const pieces = afterPieces(text, [person, org], "placeholder");
+  assert.deepEqual(pieces.map((p) => p.text), ["[ORGANIZATION_001]", ", тел."]);
+});
+
+test("line ends inside a paragraph flow; short lines keep theirs", () => {
+  const text = "Исполнитель оказывает услуги в\nсроки, указанные в договоре и\nв плане.\nДиректор";
+  const flowed = flowing(text);
+  assert.equal(
+    flowed,
+    "Исполнитель оказывает услуги в сроки, указанные в договоре и в плане.\nДиректор",
+  );
+  assert.equal(flowed.length, text.length);
+  assert.equal(flowing("одна строка"), "одна строка");
+});
+
+test("a selection grows to whole words and loses the spaces around it", () => {
+  const text = "ведёт Сауле Тестова, инженер";
+  const cut = (a: number, b: number) => text.slice(...wholeWords(text, a, b));
+  assert.equal(cut(5, 20), "Сауле Тестова,");
+  assert.equal(cut(8, 15), "Сауле Тестова");
+  assert.deepEqual(wholeWords(text, 5, 6), [6, 6]);
+});
+
+test("occurrences are counted as whole words, over line ends too", () => {
+  const blocks = [block("b1", "Сауле Тестова. Сауле\nТестова"), block("b2", "Сауле Тестовая, сауле тестова")];
+  assert.equal(occurrences(blocks, "Сауле  Тестова"), 2);
+  assert.equal(occurrences(blocks, "(нет)"), 0);
+  assert.equal(occurrences(blocks, "  "), 0);
+});
+
+test("blocks are cut into pages or sheets", () => {
+  const cut = sections([
+    block("a", "", { page: 1 }),
+    block("b", "", { page: 1 }),
+    block("c", "", { page: 2 }),
+    block("d", ""),
+  ]);
+  assert.deepEqual(cut.map((s) => [s.page, s.blocks.length]), [[1, 2], [2, 1], [null, 1]]);
 });
