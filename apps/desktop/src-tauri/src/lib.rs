@@ -5,8 +5,8 @@
 //! content security policy lets it reach only 127.0.0.1 on the engine's port.
 //!
 //! The only plugin is the native file dialog, for choosing documents, where to save
-//! the anonymized copy and a model pack; the window may open those two dialogs and
-//! nothing else (capabilities/default.json). The chosen paths go to the engine, whose
+//! the anonymized copy and a model pack; the window may open those two dialogs, set its
+//! frame's theme and nothing else (capabilities/default.json). The chosen paths go to the engine, whose
 //! own path policy decides what it may read and write; a model pack goes to the
 //! engine's installer, which installs only this release's files.
 

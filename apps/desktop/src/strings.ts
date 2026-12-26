@@ -23,6 +23,10 @@ export const t = {
     restore: "Восстановление",
     settings: "Настройки",
   },
+  theme: {
+    toDark: "Включить тёмную тему",
+    toLight: "Включить светлую тему",
+  },
   engine: {
     starting: "Движок запускается…",
     ready: "Движок работает",

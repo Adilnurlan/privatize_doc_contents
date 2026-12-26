@@ -17,6 +17,7 @@ import { ExportScreen } from "./components/export/ExportScreen";
 import { RestoreScreen } from "./components/restore/RestoreScreen";
 import { ReviewScreen } from "./components/review/ReviewScreen";
 import { SettingsScreen } from "./components/settings/SettingsScreen";
+import { ThemeToggle } from "./components/ThemeToggle";
 import { fileName } from "./paths";
 import { useSettings } from "./settings";
 import { t } from "./strings";
@@ -99,12 +100,15 @@ export default function App() {
           sx={{
             display: "flex",
             justifyContent: "flex-end",
+            alignItems: "center",
+            gap: 1.5,
             p: 1.5,
             borderBottom: "1px solid",
             borderColor: "divider",
           }}
         >
           <EngineStatus state={engine} />
+          <ThemeToggle />
         </Box>
         <Box
           component="main"

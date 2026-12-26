@@ -156,6 +156,9 @@ the full models, verification passed); `lsof` showed the only listening socket o
   (the network guard of the engine's process is on); "not confirmed" when it is off. Since
   Phase 5 it is a warning also when the guard refused an attempt, and its tooltip says
   whether the kernel's sandbox is on ([ADR 0024](../adr/0024-offline-checked-by-the-os.md)).
+* **Theme.** Light until the person switches with the button in the header, whatever the
+  system's theme; the choice stays in the window's storage. The frame follows it, which
+  takes one more window permission, `core:window:allow-set-theme` (added after 0.1.0).
 
 ### Tests
 

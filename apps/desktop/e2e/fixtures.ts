@@ -45,6 +45,9 @@ function installBridge({ token, port }: { token: string; port: number }) {
         }
         case "plugin:event|unlisten":
           return null;
+        case "plugin:window|set_theme":
+          w.__frameTheme = args.value;
+          return null;
         case "plugin:dialog|open":
           return w.__openReply ?? null;
         case "install_models":
