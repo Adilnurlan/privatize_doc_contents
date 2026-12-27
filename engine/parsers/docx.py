@@ -37,6 +37,7 @@ refused unless explicitly allowed (decision 5).
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 
@@ -192,7 +193,7 @@ def read_docx(data: bytes, ocr: OcrSource | None = None) -> DocxModel:
 def _read_story(model: DocxModel, part: str, story_kind: BlockKind) -> None:
     root = model.package.xml(part).getroot()
     # Keyed by the element itself: that keeps lxml's proxy alive, so it stays the same.
-    tables: dict[etree._Element, str] = {}
+    tables: dict[etree._Element, _Table] = {}
     for number, paragraph in enumerate(root.iter(w("p")), 1):
         base = f"{short_name(part)}#p{number}"
         kind, origin = _paragraph_context(paragraph, story_kind, part, number, tables)
@@ -342,33 +343,90 @@ def _paragraph_context(
     story_kind: BlockKind,
     part: str,
     number: int,
-    tables: dict[etree._Element, str],
+    tables: dict[etree._Element, _Table],
 ) -> tuple[BlockKind, BlockOrigin]:
     for ancestor in paragraph.iterancestors():
         if ancestor.tag == w("txbxContent"):
             return BlockKind.TEXT_BOX, BlockOrigin(part=part, paragraph=number)
         if ancestor.tag == w("tc"):
-            row = ancestor.getparent()
-            table = row.getparent() if row is not None else None
-            if row is None or table is None:
+            element = next(ancestor.iterancestors(w("tbl")), None)
+            if element is None:
                 break
-            rows = [r for r in table if r.tag == w("tr")]
-            column = 1
-            for cell in row:
-                if cell is ancestor:
-                    break
-                if cell.tag == w("tc"):
-                    span = cell.find(f"{w('tcPr')}/{w('gridSpan')}")
-                    column += int(span.get(w("val"), "1")) if span is not None else 1
-            table_id = tables.setdefault(table, f"{short_name(part)}#t{len(tables) + 1}")
+            table = tables.get(element)
+            if table is None:
+                table = tables[element] = _Table(
+                    f"{short_name(part)}#t{len(tables) + 1}", _places(element)
+                )
+            place = table.places.get(ancestor)
+            if place is None:
+                break
             return BlockKind.TABLE_CELL, BlockOrigin(
                 part=part,
                 paragraph=number,
-                table=table_id,
-                row=rows.index(row) + 1,
-                column=column,
+                table=table.id,
+                row=place.row,
+                column=place.column,
+                row_span=place.rows if place.rows > 1 else None,
+                column_span=place.columns if place.columns > 1 else None,
             )
     return story_kind, BlockOrigin(part=part, paragraph=number)
+
+
+@dataclass
+class _Place:
+    """Where a cell stands in its table's grid, and how much of it a merged cell takes."""
+
+    row: int
+    column: int
+    rows: int = 1
+    columns: int = 1
+
+
+@dataclass
+class _Table:
+    id: str
+    places: dict[etree._Element, _Place]
+
+
+# What may stand between a table and its rows, or a row and its cells.
+_WRAPPERS = frozenset({w("sdt"), w("sdtContent"), w("customXml")})
+_MAX_COLUMNS = 63  # Word's own limit
+
+
+def _inside(parent: etree._Element, tag: str) -> Iterator[etree._Element]:
+    """The parent's elements of this tag, through content controls and custom XML."""
+    for child in parent:
+        if child.tag == tag:
+            yield child
+        elif child.tag in _WRAPPERS:
+            yield from _inside(child, tag)
+
+
+def _places(table: etree._Element) -> dict[etree._Element, _Place]:
+    places: dict[etree._Element, _Place] = {}
+    merging: dict[int, _Place] = {}  # column -> the cell merged downwards there
+    for number, row in enumerate(_inside(table, w("tr")), 1):
+        column = 1 + _columns(row.find(f"{w('trPr')}/{w('gridBefore')}"), 0)
+        for cell in _inside(row, w("tc")):
+            columns = _columns(cell.find(f"{w('tcPr')}/{w('gridSpan')}"), 1)
+            places[cell] = place = _Place(number, column, columns=columns)
+            merge = cell.find(f"{w('tcPr')}/{w('vMerge')}")
+            above = merging.get(column)
+            if merge is None:
+                merging.pop(column, None)
+            elif merge.get(w("val")) == "restart":
+                merging[column] = place
+            elif above is not None and above.row + above.rows == number:
+                above.rows += 1
+            column += columns
+    return places
+
+
+def _columns(element: etree._Element | None, default: int) -> int:
+    value = element.get(w("val"), "") if element is not None else ""
+    if not re.fullmatch(r"[0-9]{1,4}", value):
+        return default
+    return min(max(int(value), default), _MAX_COLUMNS)
 
 
 # --- other parts ---------------------------------------------------------------------

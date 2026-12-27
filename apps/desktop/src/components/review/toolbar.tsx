@@ -192,6 +192,7 @@ export function usePages(
     [scroller, page, toPage],
   );
   useEffect(() => {
+    if (pages.length < 2) return; // the keys scroll a wide table sideways
     const keys = (event: KeyboardEvent) => {
       const by = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : null;
       // A chosen area is moved by the arrows, and has taken the key already.
@@ -203,6 +204,6 @@ export function usePages(
     };
     window.addEventListener("keydown", keys);
     return () => window.removeEventListener("keydown", keys);
-  }, [turn]);
+  }, [turn, pages]);
   return { page, seen: seenNow, look, onScroll, toPage, turn };
 }

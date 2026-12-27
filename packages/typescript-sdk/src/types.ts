@@ -145,6 +145,9 @@ export interface BlockOrigin {
   cell: string | null;
   row: number | null;
   column: number | null;
+  /** Rows and columns a merged cell takes, when more than one. */
+  row_span: number | null;
+  column_span: number | null;
   table: string | null;
   paragraph: number | null;
   field: string | null;

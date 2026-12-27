@@ -758,6 +758,25 @@ def test_pivot_cache_dates_are_read_and_cannot_be_changed(deterministic: Analyze
     assert "[DATE_OF_BIRTH_001]" in cell_xml(outcome.data, "B2")
 
 
+def test_merged_cells_and_hidden_sheets_are_told() -> None:
+    workbook = openpyxl.Workbook()
+    sheet = workbook.active
+    assert sheet is not None
+    sheet["B2"] = "title"
+    sheet["B5"] = "single"
+    sheet.merge_cells("B2:D3")
+    workbook.create_sheet("second").sheet_state = "hidden"
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    loaded = load_document(SourceFile("a.xlsx", buffer.getvalue()))
+    blocks = {block.id: block for block in loaded.document.blocks}
+    title, single = blocks["sheet1!B2"].origin, blocks["sheet1!B5"].origin
+    assert (title.row_span, title.column_span) == (2, 3)
+    assert (single.row_span, single.column_span) == (None, None)
+    assert blocks["workbook#sheet1"].origin.field == "sheet name"
+    assert blocks["workbook#sheet2"].origin.field == "hidden sheet name"
+
+
 def test_a_merged_form_label_reaches_its_value(deterministic: Analyzer) -> None:
     workbook = openpyxl.Workbook()
     sheet = workbook.active

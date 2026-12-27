@@ -14,7 +14,6 @@ import {
   primary,
   replacementProblem,
   samePlaceholder,
-  sections,
   segments,
   utf16Index,
   valueGroups,
@@ -127,7 +126,7 @@ test("reading order is by block, then by position", () => {
     id,
     kind: "paragraph",
     text: "",
-    origin: { page: null, part: null, sheet: null, cell: null, row: null, column: null, table: null, paragraph: null, field: null },
+    origin: { page: null, part: null, sheet: null, cell: null, row: null, column: null, row_span: null, column_span: null, table: null, paragraph: null, field: null },
   }));
   assert.deepEqual(inDocumentOrder([a, c, b], blocks).map((e) => e.id), [b.id, c.id, a.id]);
 });
@@ -162,7 +161,7 @@ function block(id: string, text: string, origin: Partial<Block["origin"]> = {}):
     text,
     origin: {
       page: null, part: null, sheet: null, cell: null, row: null,
-      column: null, table: null, paragraph: null, field: null, ...origin,
+      column: null, row_span: null, column_span: null, table: null, paragraph: null, field: null, ...origin,
     },
   };
 }
@@ -288,14 +287,4 @@ test("a long selection is offered as other text, and shown cut", () => {
   assert.equal(categoryFor("слово ".repeat(20), "PERSON"), "OTHER");
   assert.equal(short("коротко"), "коротко");
   assert.equal(short("слово ".repeat(20), 12), "слово слово…");
-});
-
-test("blocks are cut into pages or sheets", () => {
-  const cut = sections([
-    block("a", "", { page: 1 }),
-    block("b", "", { page: 1 }),
-    block("c", "", { page: 2 }),
-    block("d", ""),
-  ]);
-  assert.deepEqual(cut.map((s) => [s.page, s.blocks.length]), [[1, 2], [2, 1], [null, 1]]);
 });

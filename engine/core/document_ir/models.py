@@ -98,6 +98,9 @@ class BlockOrigin(BaseModel):
     cell: str | None = None  # "B4"
     row: int | None = Field(default=None, ge=1)
     column: int | None = Field(default=None, ge=1)
+    # Rows and columns a merged cell takes, when more than one (DOCX, XLSX).
+    row_span: int | None = Field(default=None, ge=2)
+    column_span: int | None = Field(default=None, ge=2)
     # Table a cell belongs to, when a part has several (DOCX).
     table: str | None = None
     paragraph: int | None = Field(default=None, ge=1)

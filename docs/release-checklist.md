@@ -185,6 +185,26 @@ the 0.1.4 of 0.4.0, the model pack that of 0.1.0.
 Run for it: pytest, 2124 passed; lint and types clean; the window's types, 47 unit and 44
 end-to-end tests; Rust, 13 passed, clippy clean; the bundle, 9 of 9; the SDKs against the
 packaged engine, 69 of 69; the offline check of the packaged application, passed; the
+signature. Not run again, since detection did not change: the benchmarks. The built
+application was started by hand on 2026-12-27: `/health` ok, engine 0.1.4, offline and
+sandboxed. Its window was tried only in a browser, not in the application.
+
+## 0.6.0 (2026-12-27)
+
+Tables of DOCX, XLSX and CSV stand as tables in the review, before and after level with each
+other, and large documents are shown whole (ADR 0030). The engine is 0.1.5: it says how many
+rows and columns a merged cell takes (`row_span`, `column_span`, also in the SDKs), and opens
+DOCX files with a table cell inside a content control, which it could not read before. The
+model pack is that of 0.1.0.
+
+| File | Size | SHA-256 |
+| --- | --- | --- |
+| `Privacy Engine_0.6.0_aarch64.dmg` | 224 035 360 bytes | `5019a6f717d5ca7e8810ab5cf179cf9e4ee52ca1e0adb631e6238d6622c9cce2` |
+| the packaged engine (`bundle.json`, `bundle_digest`) | 13 914 files | `0106bec0e2eef6ebc3e187f0bff58516049e7145b3670d305a6fef52271b8743` |
+
+Run for it: pytest, 2128 passed; lint and types clean; the window's types, 58 unit and 48
+end-to-end tests; Rust, 13 passed, clippy clean; the bundle, 9 of 9; the SDKs against the
+packaged engine, 69 of 69; the offline check of the packaged application, passed; the
 signature. Not run again, since detection did not change: the benchmarks. Not done yet:
 starting the built application by hand.
 

@@ -5,30 +5,28 @@ import Sheet from "@mui/joy/Sheet";
 import Stack from "@mui/joy/Stack";
 import ToggleButtonGroup from "@mui/joy/ToggleButtonGroup";
 import Typography from "@mui/joy/Typography";
-import { memo, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { Block, DetectedEntity } from "../../api/types";
+import { chunkOfBlocks, layout, type Part } from "../../review/layout";
 import {
-  afterPieces,
   categoryFor,
-  flowing,
-  isHidden,
   MAX_VALUE,
   occurrences,
-  primary,
-  sections,
-  segments,
+  replacementOf,
   short,
-  utf16Index,
   wholeWords,
   type ValueGroup,
 } from "../../review/model";
 import type { Mode } from "../../settings";
-import { entityName, t } from "../../strings";
+import { t } from "../../strings";
+import { BlockRow, Caption, type Drawing } from "./BlockRow";
+import { Lazy } from "./Lazy";
+import { TABLE, TableRows } from "./TableRows";
 import { currentOf, Occurrences, PageNumber, type Target, usePages } from "./toolbar";
 import { TypeSelect } from "./ValueList";
 
-/** Past this many blocks, only those with detections are shown at first. */
+/** Past this many blocks, one may ask to see only those with detections. */
 const MANY_BLOCKS = 1500;
 /** Below this width of the window two columns are too narrow to read. */
 const WIDE = 1100;
@@ -65,7 +63,7 @@ interface Picked {
   top: number;
 }
 
-/** The document before and after, paragraph against paragraph. */
+/** The document before and after: paragraph against paragraph, row against row. */
 export function BeforeAfter(props: Props) {
   const { documentId, blocks, flow, entities, types, group, target, busy, mode } = props;
   const { onMode, onPick, onStep, onHideHere, onAdd, onSeen, children } = props;
@@ -77,13 +75,18 @@ export function BeforeAfter(props: Props) {
 
   const byBlock = useStableByBlock(entities);
   const many = blocks.length > MANY_BLOCKS;
-  const [onlyFound, setOnlyFound] = useState(many);
-  const shown = useMemo(
-    () => (onlyFound ? blocks.filter((b) => byBlock.has(b.id)) : blocks),
+  const [onlyFound, setOnlyFound] = useState(false);
+  const parts = useMemo(
+    () =>
+      layout(blocks, {
+        found: onlyFound ? (id) => byBlock.has(id) : null,
+        // Room for the replacements too. They hardly change, so no new layout for that.
+        longest: (id) => Math.max(0, ...(byBlock.get(id) ?? []).map((e) => replacementOf(e).length)),
+      }),
     // With every block shown, a decision changes nothing here.
     [blocks, onlyFound, onlyFound ? byBlock : null],
   );
-  const parts = useMemo(() => sections(shown), [shown]);
+  const chunkOf = useMemo(() => chunkOfBlocks(parts), [parts]);
   const lastPage = useMemo(() => Math.max(0, ...parts.map((p) => p.page ?? 0)), [parts]);
   const firstPage = useMemo(() => Math.min(lastPage, ...parts.flatMap((p) => p.page ?? [])), [parts, lastPage]);
   const pages = useMemo(
@@ -92,6 +95,12 @@ export function BeforeAfter(props: Props) {
   );
   const { page, onScroll, toPage, turn } = usePages(scroller, documentId, pages, HEADS, onSeen);
   const current = currentOf(group, target);
+  // Drawn wherever it is, so that it can be scrolled to.
+  const wanted = current === null ? null : (chunkOf.get(current.block_id) ?? null);
+  const drawing = useMemo<Drawing>(
+    () => ({ flow, mode, byBlock, selected: current, onPick }),
+    [flow, mode, byBlock, current, onPick],
+  );
 
   // --- the chosen occurrence into view
   useEffect(() => {
@@ -108,6 +117,20 @@ export function BeforeAfter(props: Props) {
     });
     return () => cancelAnimationFrame(frame);
   }, [target]);
+
+  // --- the pieces of a wide table, before and after, scroll sideways together
+  const sideways = useRef(new Map<string, number>());
+  const follow = useCallback((from: HTMLElement) => {
+    const { wide } = from.dataset;
+    if (wide === undefined || Math.abs((sideways.current.get(wide) ?? 0) - from.scrollLeft) <= 1) return;
+    sideways.current.set(wide, from.scrollLeft);
+    for (const other of scroller.current!.querySelectorAll<HTMLElement>("[data-wide]")) {
+      if (other !== from && other.dataset.wide === wide) other.scrollLeft = from.scrollLeft;
+    }
+  }, []);
+  const place = useCallback((element: HTMLElement) => {
+    element.scrollLeft = sideways.current.get(element.dataset.wide ?? "") ?? 0;
+  }, []);
 
   // --- text selected by hand: what the detection missed
   const texts = useMemo(() => new Map(blocks.map((b) => [b.id, b.text])), [blocks]);
@@ -179,6 +202,7 @@ export function BeforeAfter(props: Props) {
           data-view={view}
           data-mode={mode}
           onMouseUp={takeSelection}
+          onScrollCapture={(event) => follow(event.target as HTMLElement)}
           onScroll={() => {
             if (picked !== null) setPicked(null);
             onScroll();
@@ -206,24 +230,32 @@ export function BeforeAfter(props: Props) {
               </ToggleButtonGroup>
             </div>
           </div>
-          {parts.map((part) => (
+          {parts.map((part, n) => (
             <section key={part.key} data-page={part.page ?? undefined}>
-              <Caption text={part.page !== null ? t.review.page(part.page) : (part.sheet ?? "")} edge />
-              {part.blocks.map((block) => (
-                <BlockRow
-                  key={block.id}
-                  block={block}
-                  flow={flow}
-                  mode={mode}
-                  entities={byBlock.get(block.id)}
-                  selectedId={current?.block_id === block.id ? current.id : null}
-                  onPick={onPick}
-                />
-              ))}
+              <Caption text={titleOf(part)} edge />
+              {part.pieces.map((piece, i) => {
+                const drawn = (key: string) => key === wanted || (n === 0 && i === 0 && key.endsWith(".0"));
+                return piece.kind === "text" ? (
+                  piece.chunks.map((chunk) => (
+                    <Lazy key={chunk.key} scroller={scroller} height={chunk.height} drawn={drawn(chunk.key)}>
+                      {() => chunk.items.map((block) => <BlockRow key={block.id} block={block} drawing={drawing} />)}
+                    </Lazy>
+                  ))
+                ) : (
+                  <TableRows
+                    key={i}
+                    table={piece.table}
+                    drawing={drawing}
+                    scroller={scroller}
+                    drawn={drawn}
+                    place={place}
+                  />
+                );
+              })}
             </section>
           ))}
         </Sheet>
-        {group !== null && <Places group={group} blocks={shown} onStep={onStep} />}
+        {group !== null && <Places group={group} blocks={blocks} onStep={onStep} />}
       </Box>
 
       {picked !== null && (
@@ -327,102 +359,12 @@ function useStableByBlock(entities: DetectedEntity[]): Map<string, DetectedEntit
   }, [entities]);
 }
 
-function caption(block: Block): string {
-  return [t.review.kinds[block.kind], block.origin.cell].filter(Boolean).join(" · ");
+function titleOf(part: Part): string {
+  if (part.page !== null) return t.review.page(part.page);
+  if (part.sheet === null) return "";
+  const what = part.hidden ? t.review.hiddenSheet : t.review.sheet;
+  return part.named ? what : `${what} «${part.sheet}»`;
 }
-
-function Caption({ text, edge = false }: { text: string; edge?: boolean }) {
-  return (
-    <div className={edge ? "row edge" : "row"}>
-      <div className="b note">{text}</div>
-      <div className="a note">{text}</div>
-    </div>
-  );
-}
-
-interface BlockProps {
-  block: Block;
-  flow: boolean;
-  mode: Mode;
-  entities: DetectedEntity[] | undefined;
-  selectedId: string | null;
-  onPick: (id: string) => void;
-}
-
-const NONE: DetectedEntity[] = [];
-
-const BlockRow = memo(function BlockRow({ block, flow, mode, entities = NONE, selectedId, onPick }: BlockProps) {
-  // Same length as the block's text, so that offsets hold.
-  const text = useMemo(() => (flow ? flowing(block.text) : block.text), [block.text, flow]);
-  const before = useMemo(() => {
-    let at = 0;
-    return segments(text, entities).map((piece) => {
-      const start = at;
-      at += piece.text.length;
-      return { ...piece, start };
-    });
-  }, [text, entities]);
-  const after = useMemo(() => afterPieces(text, entities, mode), [text, entities, mode]);
-  const spans = useMemo(() => {
-    const at = utf16Index(text);
-    return entities.map((e) => ({ id: e.id, start: at(e.start), end: at(e.end) }));
-  }, [text, entities]);
-  const label = caption(block);
-  return (
-    <>
-      {label !== "" && <Caption text={label} />}
-      <div className="row" data-block={block.id} data-has={entities.map((e) => e.id).join(" ") || undefined}>
-        <div className="b text">
-          {before.map((piece) => {
-            const shown = primary(piece.entities);
-            if (shown === undefined) {
-              return <span key={piece.start} data-at={piece.start}>{piece.text}</span>;
-            }
-            const on = piece.entities.some((e) => e.id === selectedId);
-            const anchor = on ? selectedId! : shown.id;
-            const hidden = piece.entities.some(isHidden);
-            return (
-              <mark
-                key={piece.start}
-                data-at={piece.start}
-                data-entity={anchor}
-                data-status={shown.status}
-                data-hidden={hidden}
-                className={on ? "on" : undefined}
-                title={`${entityName(shown.entity_type)}: ${t.review.state[hidden ? "all" : "none"]}`}
-                onClick={() => onPick(anchor)}
-              >
-                {piece.text}
-              </mark>
-            );
-          })}
-        </div>
-        <div className="a text">
-          {after.map((piece) => {
-            if (piece.entity === null) {
-              return <span key={piece.start} data-at={piece.start}>{piece.text}</span>;
-            }
-            const inside = spans.filter((s) => s.start < piece.end && s.end > piece.start).map((s) => s.id);
-            const on = selectedId !== null && inside.includes(selectedId);
-            return (
-              <mark
-                key={piece.start}
-                data-at={piece.start}
-                data-to={piece.end}
-                data-after={inside.join(" ")}
-                className={on ? "on" : undefined}
-                title={entityName(piece.entity.entity_type)}
-                onClick={() => onPick(piece.entity!.id)}
-              >
-                {piece.text}
-              </mark>
-            );
-          })}
-        </div>
-      </div>
-    </>
-  );
-});
 
 /** Along the edge: where in the document the selected value stands. */
 function Places({ group, blocks, onStep }: { group: ValueGroup; blocks: Block[]; onStep: (id: string) => void }) {
@@ -464,9 +406,11 @@ const PAPER = {
     mx: "auto",
   },
   "&[data-view=before] .a, &[data-view=after] .b": { display: "none" },
-  "& .heads": { position: "sticky", top: 0, zIndex: 2, py: 0.75, backgroundColor: "neutral.softBg" },
+  "& .heads": { position: "sticky", top: 0, zIndex: 3, py: 0.75, backgroundColor: "neutral.softBg" },
   "& .heads > div": { display: "flex", alignItems: "center", gap: 1, minHeight: 32, minWidth: 0, flexWrap: "wrap" },
   "& section": { mb: 1.5 },
+  // Chunks drawn above the view would move it: Lazy keeps it where it was.
+  overflowAnchor: "none",
   "& .text, & .note": { backgroundColor: "background.surface", px: 2 },
   "& .text": {
     py: 0.5,
@@ -479,7 +423,8 @@ const PAPER = {
   },
   "& .note": { pt: 0.75, fontSize: "xs", color: "text.tertiary", minHeight: 8 },
   "& .edge .note": { borderRadius: "6px 6px 0 0" },
-  "& section > .row:last-child > div": { borderRadius: "0 0 6px 6px", pb: 1.5 },
+  "& section::after": { content: '""', display: "block", height: 6 },
+  ...TABLE,
   "& mark": { color: "inherit", borderRadius: "3px", cursor: "pointer", background: "none", px: "1px" },
   "& .b mark[data-hidden=true]": { backgroundColor: "warning.softActiveBg" },
   "& .b mark[data-hidden=false]": { borderBottom: "1px dotted", borderColor: "text.tertiary" },

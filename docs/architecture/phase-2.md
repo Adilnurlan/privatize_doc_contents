@@ -94,6 +94,9 @@ text in Phase 1). Detection, review and placeholders are unchanged from Phase 1.
 * A block is a sequence of slots (one XML text node or attribute value each) joined by
   virtual separators for tabs and breaks. A replacement spanning several runs goes into
   the first run (its formatting) and empties the covered part of the others.
+* Table cells know their row and column, and how many a merged one takes. Cells and rows
+  inside content controls count too; until 0.1.5 a cell in one stopped the document from
+  opening.
 * A paragraph with tracked deletions also has a *previous version* block, so deleted
   text is analyzed in context. Both versions can edit the same text node; overlapping
   edits are merged into their union.
@@ -129,6 +132,7 @@ text in Phase 1). Detection, review and placeholders are unchanged from Phase 1.
   cached formula results. They are table cells with sheet, row and column, so column
   hints work; the header row is the first of a sheet's first 10 rows with a recognized
   title (a caption row above the header is common; this also changes CSV and DOCX).
+  Merged cells say how many rows and columns they take.
 * **Formulas**: only the inside of `"..."` literals is a block (cell formulas, defined
   names, data validation, conditional formats, table formulas), so a replacement can
   never touch a reference or a function. Replacement text is escaped (`"` -> `""`).

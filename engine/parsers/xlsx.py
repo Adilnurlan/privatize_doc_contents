@@ -339,14 +339,18 @@ def _sheets(model: XlsxModel, root: etree._Element, counts: _Counts) -> dict[str
         part = targets.get(sheet.get(f"{{{R_NS}}}id", ""))
         if part is not None:
             result[part] = name
-        if sheet.get("state") in ("hidden", "veryHidden"):
-            counts.hidden_sheets += 1
+        hidden = sheet.get("state") in ("hidden", "veryHidden")
+        counts.hidden_sheets += hidden
         block_id = f"workbook#sheet{number}"
         if model.add(
             block_id,
             BlockKind.METADATA,
             [Slot(model.workbook_part, sheet, "name")],
-            BlockOrigin(part=model.workbook_part, sheet=name, field="sheet name"),
+            BlockOrigin(
+                part=model.workbook_part,
+                sheet=name,
+                field="hidden sheet name" if hidden else "sheet name",
+            ),
         ):
             model.identifiers[block_id] = "a sheet name"
     model.sheet_names = result
@@ -450,7 +454,7 @@ def _read_sheet(
     short = short_name(part).removeprefix("worksheets/")
     data = root.find(x("sheetData"))
     if data is not None:
-        _read_cells(model, part, short, sheet, data, date_styles)
+        _read_cells(model, part, short, sheet, data, date_styles, _merged(root))
     counts.hidden_rows |= any(
         element.get("hidden") in ("1", "true") for element in root.iter(x("row"), x("col"))
     )
@@ -463,6 +467,19 @@ def _read_sheet(
     )
 
 
+def _merged(root: etree._Element) -> dict[tuple[int, int], tuple[int, int]]:
+    """First cell of a merged range (row, column) -> rows and columns it takes."""
+    result: dict[tuple[int, int], tuple[int, int]] = {}
+    for element in root.iterfind(f"{x('mergeCells')}/{x('mergeCell')}"):
+        ends = [_REF.fullmatch(end) for end in element.get("ref", "").upper().split(":")]
+        if len(ends) != 2 or None in ends:
+            continue  # only how the review draws it depends on this
+        (top, left), (bottom, right) = (_cell_position(m[0], 0, 0) for m in ends if m)
+        if bottom >= top and right >= left:
+            result[top, left] = (bottom - top + 1, right - left + 1)
+    return result
+
+
 def _read_cells(
     model: XlsxModel,
     part: str,
@@ -470,6 +487,7 @@ def _read_cells(
     sheet: str | None,
     data: etree._Element,
     date_styles: frozenset[int],
+    merged: dict[tuple[int, int], tuple[int, int]],
 ) -> None:
     row_number = 0
     for row in data.iterchildren(x("row")):
@@ -478,8 +496,15 @@ def _read_cells(
         for cell in row.iterchildren(x("c")):
             row_number, column = _cell_position(cell.get("r"), row_number, column)
             reference = _column_letters(column) + str(row_number)
+            rows, columns = merged.get((row_number, column), (1, 1))
             origin = BlockOrigin(
-                part=part, sheet=sheet, cell=reference, row=row_number, column=column
+                part=part,
+                sheet=sheet,
+                cell=reference,
+                row=row_number,
+                column=column,
+                row_span=rows if rows > 1 else None,
+                column_span=columns if columns > 1 else None,
             )
             block_id = f"{short}!{reference}"
             formula = cell.find(x("f"))

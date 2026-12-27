@@ -562,3 +562,69 @@ def test_a_formatting_revision_in_the_styles_loses_its_author_and_date() -> None
     assert "Сапарова" not in styles
     assert 'w:author="Author"' in styles
     assert "1998" not in styles  # the revision date was the date of birth
+
+
+# --- tables --------------------------------------------------------------------------
+
+
+def _with_table(rows: str) -> LoadedDocument:
+    from docx.oxml import parse_xml
+
+    document = docx.Document()
+    document.element.body.insert(0, parse_xml(f"<w:tbl {_W}><w:tblPr/>{rows}</w:tbl>"))
+    buffer = io.BytesIO()
+    document.save(buffer)
+    return load_document(SourceFile("a.docx", buffer.getvalue()))
+
+
+def _cell(text: str, properties: str = "") -> str:
+    return f"<w:tc><w:tcPr>{properties}</w:tcPr><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:tc>"
+
+
+def _cell_places(loaded: LoadedDocument) -> dict[str, tuple[int | None, ...]]:
+    return {
+        b.text: (b.origin.row, b.origin.column, b.origin.row_span, b.origin.column_span)
+        for b in loaded.document.blocks
+        if b.kind is BlockKind.TABLE_CELL
+    }
+
+
+def test_merged_cells_say_how_much_they_take() -> None:
+    down, more = '<w:vMerge w:val="restart"/>', "<w:vMerge/>"
+    loaded = _with_table(
+        f"<w:tr>{_cell('wide', '<w:gridSpan w:val="2"/>')}{_cell('c1')}</w:tr>"
+        f"<w:tr>{_cell('high', down)}{_cell('b2')}{_cell('again', down)}</w:tr>"
+        f"<w:tr>{_cell('', more)}{_cell('b3')}{_cell('under', more)}</w:tr>"
+        "<w:tr><w:trPr><w:gridBefore w:val='1'/></w:trPr>" + _cell("b4") + "</w:tr>"
+        f"<w:tr>{_cell('odd', '<w:gridSpan w:val="many"/>')}{_cell('b5')}</w:tr>"
+    )
+    assert _cell_places(loaded) == {
+        "wide": (1, 1, None, 2),
+        "c1": (1, 3, None, None),
+        "high": (2, 1, 2, None),
+        "b2": (2, 2, None, None),
+        "again": (2, 3, 2, None),
+        "b3": (3, 2, None, None),
+        "under": (3, 3, None, None),
+        "b4": (4, 2, None, None),
+        "odd": (5, 1, None, None),
+        "b5": (5, 2, None, None),
+    }
+
+
+@pytest.mark.parametrize("wrapped", ["cell", "row"])
+def test_cells_and_rows_in_content_controls_are_read_and_exported(wrapped: str) -> None:
+    """Templates have them; a cell in one used to stop the document from opening."""
+
+    def control(inner: str) -> str:
+        return f"<w:sdt><w:sdtContent>{inner}</w:sdtContent></w:sdt>"
+
+    value = _cell(IIN)
+    row = f"<w:tr>{_cell('IIN')}{control(value) if wrapped == 'cell' else value}</w:tr>"
+    loaded = _with_table(
+        f"<w:tr>{_cell('A')}{_cell('B')}</w:tr>" + (control(row) if wrapped == "row" else row)
+    )
+    assert _cell_places(loaded)[IIN] == (2, 2, None, None)
+    outcome = export_document(loaded, _deterministic().analyze(loaded.document))
+    assert outcome.report.verification.passed
+    assert IIN not in _xml(outcome.data, "word/document.xml")

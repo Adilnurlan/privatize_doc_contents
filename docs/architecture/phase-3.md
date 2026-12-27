@@ -225,9 +225,13 @@ decides on values and reads the document before and after.
 | `src/components/review/ValueList.tsx` | the values, by category; what a person should look at; search and add |
 | `src/components/review/ValueDetails.tsx` | the selected value: replacement, spellings, how it was found |
 | `src/components/review/BeforeAfter.tsx` | the text before and after, pages, occurrences, marking by hand |
+| `src/components/review/BlockRow.tsx` | one block before and after, its caption and highlights |
+| `src/components/review/TableRows.tsx` | rows of a table, before and after level with each other |
+| `src/components/review/Lazy.tsx` | draws a chunk when it is near the view, keeps the place while scrolling |
 | `src/components/review/PageView.tsx` | the real pages (PDF, images), before and after: highlights, painting over areas |
 | `src/components/review/Thumbnails.tsx` | every page, small, beside the pages |
 | `src/components/review/toolbar.tsx` | what both views share: occurrences, the page number, pages seen |
+| `src/review/layout.ts` | blocks into pages, sheets, tables and chunks, tested the same way |
 | `src/review/areas.ts` | drawing, moving and resizing areas, tested the same way |
 | `src/review/model.ts` | the logic, tested with `npm test` (Node's own runner) |
 | `src/api/review.ts` | `entities`, `blocks`, `decisions`, `manual`, `layout`, `pages`, `areas` |
@@ -250,6 +254,10 @@ decides on values and reads the document before and after.
   a preview made in the window by the engine's rules (`afterPieces`: overlapping values
   become one replacement); the file itself is checked at export. "Метки / Закрасить" is
   the setting "Чем заменять", so the export starts from what was shown.
+* **Tables (since 0.6.0)** of DOCX, XLSX and CSV stand as tables, merged cells included,
+  each row level before and after (ADR 0030). Sheets have their letters and numbers, a
+  hidden sheet says so. A long table keeps its first row in view; a wide one scrolls
+  sideways on both sides at once.
 * **"Страница" (since 0.3.0)** shows a PDF or an image file as it is, and opens first for
   them; "Текст" is the view before and after. What will be hidden is highlighted, a click
   chooses the value in the list. A drag paints an area over: it can be moved, resized by
@@ -298,15 +306,19 @@ decides on values and reads the document before and after.
   review. The count is of page numbers, kept in memory only.
 * **Large documents.** A block redraws only when its detections change. The contract of 70
   pages (420 blocks, 912 detections) opens in 0.4 s; a decision on 54 places takes 0.3 s.
-  Past 1500 blocks only those with detections are shown at first.
+  Since 0.6.0 only what is near the view is drawn (of 3000 rows, about 1100 cells), and
+  the whole document is shown from the start; past 1500 blocks "Только фрагменты с
+  находками" can filter it.
 
-Tests: `src/review/model.test.ts`, `e2e/review.spec.ts` (14, one on a PDF of twelve pages),
+Tests: `src/review/model.test.ts`, `src/review/layout.test.ts`, `e2e/review.spec.ts` (14, one
+on a PDF of twelve pages), `e2e/tables.spec.ts` (4),
 `tests/documents/test_other_text.py` (a whole clause, in every format).
 
 ### Not yet (step 4)
 
 * No hints where to look (pages with pictures, badly read text): planned next.
-* No pages for DOCX and XLSX: their layout is known only to Word and Excel.
+* No pages for DOCX and XLSX: their layout is known only to Word and Excel. Planned:
+  approximate pages for DOCX, then headings, bold text, lists and pictures.
 * No keyboard shortcuts.
 * Marking by hand does not find a value spread over two blocks (over a page break, say).
   A selection over several paragraphs is not hidden; the window says to hide them one by

@@ -189,6 +189,8 @@ export const t = {
       too_long: "Замена — не длиннее 200 символов.",
     },
     page: (n: number) => `стр. ${n}`,
+    sheet: "Лист",
+    hiddenSheet: "Скрытый лист",
     pageAlt: (n: number) => `Страница ${n}`,
     pageLoading: "Страница готовится…",
     pageUpdating: "обновляется…",

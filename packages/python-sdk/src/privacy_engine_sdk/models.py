@@ -321,6 +321,8 @@ class BlockOrigin:
     cell: str | None = None
     row: int | None = None
     column: int | None = None
+    row_span: int | None = None  # of a merged cell
+    column_span: int | None = None
     table: str | None = None
     paragraph: int | None = None
     field: str | None = None
@@ -334,6 +336,8 @@ class BlockOrigin:
             cell=data.get("cell"),
             row=data.get("row"),
             column=data.get("column"),
+            row_span=data.get("row_span"),
+            column_span=data.get("column_span"),
             table=data.get("table"),
             paragraph=data.get("paragraph"),
             field=data.get("field"),

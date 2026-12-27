@@ -361,22 +361,3 @@ export function occurrences(blocks: readonly Block[], value: string, type: strin
   const pattern = new RegExp(`${before}${escaped}${after}`, other ? "giu" : "gu");
   return blocks.reduce((n, block) => n + (block.text.match(pattern)?.length ?? 0), 0);
 }
-
-/** Consecutive blocks of one page or sheet; a single section when the format has neither. */
-export interface Section {
-  key: string;
-  page: number | null;
-  sheet: string | null;
-  blocks: Block[];
-}
-
-export function sections(blocks: readonly Block[]): Section[] {
-  const result: Section[] = [];
-  for (const block of blocks) {
-    const { page = null, sheet = null } = originParts(block.origin);
-    const last = result[result.length - 1];
-    if (last !== undefined && last.page === page && last.sheet === sheet) last.blocks.push(block);
-    else result.push({ key: `${result.length}`, page, sheet, blocks: [block] });
-  }
-  return result;
-}
