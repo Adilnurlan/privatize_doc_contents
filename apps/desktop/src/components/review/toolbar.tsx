@@ -120,6 +120,7 @@ export function usePages(
   eye = 0,
 ) {
   const [page, setPage] = useState(1);
+  const [seenNow, setSeenNow] = useState<ReadonlySet<number>>(new Set());
   // The page asked for, until the view is scrolled away: near the end of the document it
   // may not reach the top, and another page would count as the one on screen.
   const asked = useRef<{ page: number; top: number } | null>(null);
@@ -144,6 +145,7 @@ export function usePages(
     if (asked.current !== null && Math.abs(asked.current.top - box.scrollTop) > 1) asked.current = null;
     if (now !== null) setPage(asked.current?.page ?? now);
     seenPages.set(documentId, seen);
+    setSeenNow((last) => (last.size === seen.size ? last : new Set(seen)));
     onSeen(pages.filter((p) => seen.has(p)).length, pages.length);
   }, [scroller, documentId, pages, heads, onSeen, eye]);
   useEffect(look, [look]);
@@ -202,5 +204,5 @@ export function usePages(
     window.addEventListener("keydown", keys);
     return () => window.removeEventListener("keydown", keys);
   }, [turn]);
-  return { page, look, onScroll, toPage, turn };
+  return { page, seen: seenNow, look, onScroll, toPage, turn };
 }

@@ -1,8 +1,7 @@
 import Box from "@mui/joy/Box";
-import List from "@mui/joy/List";
-import ListItem from "@mui/joy/ListItem";
-import ListItemButton from "@mui/joy/ListItemButton";
+import Button from "@mui/joy/Button";
 import Sheet from "@mui/joy/Sheet";
+import Stack from "@mui/joy/Stack";
 import Typography from "@mui/joy/Typography";
 
 import { useCallback, useState } from "react";
@@ -82,87 +81,95 @@ export default function App() {
   };
 
   return (
-    <Box sx={{ display: "grid", gridTemplateColumns: "190px minmax(0, 1fr)", height: "100vh" }}>
-      <Sheet variant="soft" sx={{ p: 2, borderRight: "1px solid", borderColor: "divider" }}>
-        <Typography level="title-lg" sx={{ mb: 2 }}>{t.appName}</Typography>
-        <List size="sm" component="nav" aria-label={t.nav.label}>
+    <Box sx={{ display: "flex", flexDirection: "column", height: "100vh" }}>
+      <Sheet
+        component="header"
+        variant="soft"
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          flexWrap: "wrap",
+          columnGap: 1.5,
+          rowGap: 0.5,
+          px: 2,
+          py: 1,
+          borderBottom: "1px solid",
+          borderColor: "divider",
+        }}
+      >
+        {/* The window's title says it too, when there is no room. */}
+        <Typography level="title-lg" noWrap sx={{ mr: 1, "@media (max-width: 1080px)": { display: "none" } }}>
+          {t.appName}
+        </Typography>
+        <Stack component="nav" direction="row" spacing={0.5} aria-label={t.nav.label}>
           {SCREENS.map((item) => (
-            <ListItem key={item.key}>
-              <ListItemButton selected={item.key === screen} onClick={() => setScreen(item.key)}>
-                {item.label}
-              </ListItemButton>
-            </ListItem>
+            <Button
+              key={item.key}
+              size="sm"
+              variant={item.key === screen ? "solid" : "plain"}
+              color={item.key === screen ? "primary" : "neutral"}
+              aria-current={item.key === screen ? "page" : undefined}
+              onClick={() => setScreen(item.key)}
+            >
+              {item.label}
+            </Button>
           ))}
-        </List>
+        </Stack>
+        <Box sx={{ flex: 1 }} />
+        <EngineStatus state={engine} />
+        <ThemeToggle />
       </Sheet>
-      <Box sx={{ display: "flex", flexDirection: "column", minHeight: 0 }}>
-        <Box
-          component="header"
-          sx={{
-            display: "flex",
-            justifyContent: "flex-end",
-            alignItems: "center",
-            gap: 1.5,
-            p: 1.5,
-            borderBottom: "1px solid",
-            borderColor: "divider",
-          }}
-        >
-          <EngineStatus state={engine} />
-          <ThemeToggle />
-        </Box>
-        <Box
-          component="main"
-          sx={{
-            p: screen === "review" ? 2 : 3,
-            flex: 1,
-            minHeight: 0,
-            // The review screen scrolls its own panes; the dashboard scrolls as a page.
-            overflow: screen === "review" ? "hidden" : "auto",
-          }}
-        >
-          {screen === "review" ? (
-            <ReviewScreen
-              uploads={uploads}
-              documentId={current}
-              onDocument={setCurrent}
-              onExport={open("export")}
-              types={types}
-              mode={settings.mode}
-              onMode={(mode) => changeSettings({ mode })}
-            />
-          ) : screen === "export" ? (
-            <ExportScreen
-              uploads={uploads}
-              documentId={current}
-              onDocument={setCurrent}
-              onReview={open("review")}
-              settings={settings}
-            />
-          ) : screen === "restore" ? (
-            <RestoreScreen />
-          ) : screen === "settings" ? (
-            <SettingsScreen
-              settings={settings}
-              onChange={changeSettings}
-              health={engine.kind === "ready" ? engine.health : null}
-              types={types}
-              onEngineRestarted={() => {
-                setUploads([]);
-                setCurrent(null);
-              }}
-            />
-          ) : (
-            <Dashboard
-              state={engine}
-              uploads={uploads}
-              onFiles={addFiles}
-              onRemove={remove}
-              onReview={open("review")}
-              onExport={open("export")}
-            />
-          )}
-        </Box>
+      <Box
+        component="main"
+        sx={{
+          p: screen === "review" ? 2 : 3,
+          flex: 1,
+          minHeight: 0,
+          // The review screen scrolls its own panes; the dashboard scrolls as a page.
+          overflow: screen === "review" ? "hidden" : "auto",
+        }}
+      >
+        {screen === "review" ? (
+          <ReviewScreen
+            uploads={uploads}
+            documentId={current}
+            onDocument={setCurrent}
+            onExport={open("export")}
+            types={types}
+            mode={settings.mode}
+            onMode={(mode) => changeSettings({ mode })}
+          />
+        ) : screen === "export" ? (
+          <ExportScreen
+            uploads={uploads}
+            documentId={current}
+            onDocument={setCurrent}
+            onReview={open("review")}
+            settings={settings}
+          />
+        ) : screen === "restore" ? (
+          <RestoreScreen />
+        ) : screen === "settings" ? (
+          <SettingsScreen
+            settings={settings}
+            onChange={changeSettings}
+            health={engine.kind === "ready" ? engine.health : null}
+            types={types}
+            onEngineRestarted={() => {
+              setUploads([]);
+              setCurrent(null);
+            }}
+          />
+        ) : (
+          <Dashboard
+            state={engine}
+            uploads={uploads}
+            onFiles={addFiles}
+            onRemove={remove}
+            onReview={open("review")}
+            onExport={open("export")}
+          />
+        )}
       </Box>
     </Box>
   );

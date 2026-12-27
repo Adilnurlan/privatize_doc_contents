@@ -226,6 +226,7 @@ decides on values and reads the document before and after.
 | `src/components/review/ValueDetails.tsx` | the selected value: replacement, spellings, how it was found |
 | `src/components/review/BeforeAfter.tsx` | the text before and after, pages, occurrences, marking by hand |
 | `src/components/review/PageView.tsx` | the real pages (PDF, images), before and after: highlights, painting over areas |
+| `src/components/review/Thumbnails.tsx` | every page, small, beside the pages |
 | `src/components/review/toolbar.tsx` | what both views share: occurrences, the page number, pages seen |
 | `src/review/areas.ts` | drawing, moving and resizing areas, tested the same way |
 | `src/review/model.ts` | the logic, tested with `npm test` (Node's own runner) |
@@ -259,11 +260,20 @@ decides on values and reads the document before and after.
   leave it, drawn by the engine with the export's own code (ADR 0029), so placeholders have
   their real size and place. It is drawn again after each change of the review, once the
   engine has the change; until then the older picture stays, marked "обновляется…". A window
-  1400 pixels wide or more opens with both pages, a narrower one with "До". The same clicks
+  1320 pixels wide or more (1400 in 0.4.0) opens with both pages, a narrower one with "До". The same clicks
   and drags work on either page; the corners and the menu of an area are on "До" when both
   are shown. It is still a preview: only the export checks the file.
 * **Turning pages (since 0.4.0).** "‹ ›" beside the page number, in both views, and the
   keys ← →. While a painted area is chosen the keys move it; "Esc" lets go of it.
+* **"Миниатюры" (since 0.5.0).** Beside the pages of a document of four or more, every page
+  small: orange where something will be hidden, black where it was painted over, a tick for
+  a page that was on screen (its number is bold until then), a frame for the one on screen.
+  A click leads to it. The pictures are of the pages as they are, so a decision redraws
+  only the marks; only those near the view are asked for, one after another, so the page
+  being looked at waits for one of them at most (4 ms for a page of text, 71 ms for a
+  colour scan of 300 dpi, measured on synthetic pages).
+* **The menu is in the header (since 0.5.0)**, not in a column: the review needs the width.
+  The least width of the window is 1000 pixels, where the header fits in one row.
 * **Line ends of a PDF** inside a paragraph are shown as spaces, one for one, so offsets
   hold; a line clearly shorter than the block's longest keeps its end.
 * **Offsets.** The engine counts code points; the window converts them to UTF-16

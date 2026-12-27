@@ -9,7 +9,6 @@ import {
   type KeyboardEvent,
   type PointerEvent,
   type ReactNode,
-  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -38,12 +37,15 @@ import {
 import { isHidden, type ValueGroup } from "../../review/model";
 import type { Mode } from "../../settings";
 import { entityName, errorText, t } from "../../strings";
+import { place } from "./place";
+import { Thumbnails } from "./Thumbnails";
 import { currentOf, Occurrences, PageNumber, type Target, usePages } from "./toolbar";
+import { useNear } from "./useNear";
 
 /** The height of the headings that stay above the pages. */
 const HEADS = 48;
 /** Below this width of the window two pages side by side are too small to read. */
-const WIDE = 1400;
+const WIDE = 1320;
 const GAP = 14; // pixels between the page before and after
 const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5];
 /** A pointer that moved less than this (in pixels) clicked. */
@@ -59,6 +61,11 @@ export interface AreaTarget {
 
 type View = "both" | "before" | "after";
 type Side = "before" | "after";
+
+/** Fewer pages than this need no overview. */
+const MANY = 4;
+// Kept while the window is open.
+let lastSmall = true;
 
 // States of the review, numbered for the pictures of the pages after.
 let revisions = 0;
@@ -94,13 +101,15 @@ export function PageView(props: Props) {
   const [zoom, setZoom] = useState(1);
   const [view, setView] = useState<View>(() => (window.innerWidth < WIDE ? "before" : "both"));
 
+  const [small, setSmall] = useState(lastSmall);
+
   // A new picture of the pages after for each state of the review, once the engine has it.
   const revision = useMemo(() => ++revisions, [entities, areas]);
   const settled = useSettled(documentId);
   const after = useMemo<After>(() => ({ mode, revision }), [mode, revision]);
 
   const numbers = useMemo(() => layout.pages.map((_, i) => i + 1), [layout.pages]);
-  const { page, look, onScroll, toPage, turn } = usePages(scroller, documentId, numbers, HEADS, onSeen, 0.4);
+  const { page, seen, look, onScroll, toPage, turn } = usePages(scroller, documentId, numbers, HEADS, onSeen, 0.4);
   const marks = useMemo(() => marksByPage(entities, layout.places), [entities, layout.places]);
   const current = currentOf(group, target);
   const nowhere = current !== null && (layout.places[current.id] ?? []).length === 0;
@@ -211,67 +220,94 @@ export function PageView(props: Props) {
         </Stack>
       </Stack>
       <Stack direction="row" alignItems="center" flexWrap="wrap" useFlexGap columnGap={1} rowGap={0.5}>
+        {pages >= MANY && (
+          <Button
+            size="sm"
+            variant={small ? "soft" : "outlined"}
+            color="neutral"
+            aria-pressed={small}
+            onClick={() => {
+              lastSmall = !small;
+              setSmall(!small);
+            }}
+          >
+            {t.review.thumbnails}
+          </Button>
+        )}
         <Occurrences group={group} target={target} busy={busy} onStep={onStep} onHideHere={onHideHere} />
         <Typography level="body-xs" color={nowhere ? "warning" : "neutral"} sx={{ flex: 1 }}>
           {nowhere ? t.review.notOnPage : painting && group === null && t.review.paintHint}
         </Typography>
         <PageNumber page={page} last={pages} onPage={toPage} onTurn={turn} />
       </Stack>
-      <Sheet
-        ref={scroller}
-        variant="soft"
-        data-testid="document-pages"
-        data-painting={painting || undefined}
-        onScroll={onScroll}
-        data-view={view}
-        sx={PAPER}
-      >
-        <div className="heads" style={{ minWidth: view === "both" ? 2 * width + GAP : width }}>
-          {view !== "after" && (
-            <div style={{ width }}>
-              <Typography level="title-sm">{t.review.before}</Typography>
-              <Typography level="body-xs">{t.review.beforeHint}</Typography>
-            </div>
-          )}
-          {view !== "before" && (
-            <div style={{ width }}>
-              <Typography level="title-sm">{t.review.after}</Typography>
-              <Typography level="body-xs" noWrap sx={{ flex: 1 }} title={t.review.afterPageHint}>
-                {t.review.afterPage}
-              </Typography>
-              <ToggleButtonGroup
-                size="sm"
-                value={mode}
-                onChange={(_, next) => next !== null && onMode(next)}
-                aria-label={t.review.replaceWith}
-              >
-                <Button value="placeholder">{t.review.placeholders}</Button>
-                <Button value="blackout">{t.review.blackout}</Button>
-              </ToggleButtonGroup>
-            </div>
-          )}
-        </div>
-        {room > 0 &&
-          layout.pages.map((size, i) => (
-            <PageRow
-              key={i}
-              documentId={documentId}
-              number={i + 1}
-              pages={pages}
-              size={size}
-              width={width}
-              marks={marks.get(i + 1) ?? NO_MARKS}
-              currentId={current?.id ?? null}
-              areas={byPage[i]}
-              selected={chosen !== null && area?.page === i + 1 ? chosen.id : null}
-              painting={painting}
-              view={view}
-              after={after}
-              settled={settled}
-              on={handlers}
-            />
-          ))}
-      </Sheet>
+      <Stack direction="row" spacing={1} sx={{ flex: 1, minHeight: 0 }}>
+        {pages >= MANY && small && (
+          <Thumbnails
+            documentId={documentId}
+            sizes={layout.pages}
+            marks={marks}
+            areas={byPage}
+            page={page}
+            seen={seen}
+            onPage={toPage}
+          />
+        )}
+        <Sheet
+          ref={scroller}
+          variant="soft"
+          data-testid="document-pages"
+          data-painting={painting || undefined}
+          onScroll={onScroll}
+          data-view={view}
+          sx={PAPER}
+        >
+          <div className="heads" style={{ minWidth: view === "both" ? 2 * width + GAP : width }}>
+            {view !== "after" && (
+              <div style={{ width }}>
+                <Typography level="title-sm">{t.review.before}</Typography>
+                <Typography level="body-xs">{t.review.beforeHint}</Typography>
+              </div>
+            )}
+            {view !== "before" && (
+              <div style={{ width }}>
+                <Typography level="title-sm">{t.review.after}</Typography>
+                <Typography level="body-xs" noWrap sx={{ flex: 1 }} title={t.review.afterPageHint}>
+                  {t.review.afterPage}
+                </Typography>
+                <ToggleButtonGroup
+                  size="sm"
+                  value={mode}
+                  onChange={(_, next) => next !== null && onMode(next)}
+                  aria-label={t.review.replaceWith}
+                >
+                  <Button value="placeholder">{t.review.placeholders}</Button>
+                  <Button value="blackout">{t.review.blackout}</Button>
+                </ToggleButtonGroup>
+              </div>
+            )}
+          </div>
+          {room > 0 &&
+            layout.pages.map((size, i) => (
+              <PageRow
+                key={i}
+                documentId={documentId}
+                number={i + 1}
+                pages={pages}
+                size={size}
+                width={width}
+                marks={marks.get(i + 1) ?? NO_MARKS}
+                currentId={current?.id ?? null}
+                areas={byPage[i]}
+                selected={chosen !== null && area?.page === i + 1 ? chosen.id : null}
+                painting={painting}
+                view={view}
+                after={after}
+                settled={settled}
+                on={handlers}
+              />
+            ))}
+        </Sheet>
+      </Stack>
     </Stack>
   );
 }
@@ -306,7 +342,7 @@ interface RowProps extends Omit<SheetProps, "side" | "acting" | "near"> {
 /** One page: as it is, as it will be, or both side by side. */
 const PageRow = memo(function PageRow({ view, ...sheet }: RowProps) {
   const row = useRef<HTMLElement>(null);
-  const near = useNear(row);
+  const near = useNear(row, "[data-testid=document-pages]", "700px 0px");
   return (
     <section ref={row} data-page={sheet.number}>
       <Typography level="body-xs" sx={{ mb: 0.5 }}>{t.review.page(sheet.number)}</Typography>
@@ -348,13 +384,6 @@ interface Gesture {
   mark: string | null; // a click on it chooses the value
   dragged: boolean;
 }
-
-const place = (box: Shares) => ({
-  left: `${100 * box.x}%`,
-  top: `${100 * box.y}%`,
-  width: `${100 * box.width}%`,
-  height: `${100 * box.height}%`,
-});
 
 function PageSheet(props: SheetProps) {
   const { side, acting, near, after, settled } = props;
@@ -575,30 +604,6 @@ function Area({ area, box, selected, acting, page, pages, menu, on }: AreaProps)
       )}
     </div>
   );
-}
-
-/** Whether the element is on screen, or about to be, for more than a moment. */
-function useNear(element: React.RefObject<HTMLElement | null>): boolean {
-  const [near, setNear] = useState(false);
-  const timer = useRef<number | undefined>(undefined);
-  const watch = useCallback(() => {
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        window.clearTimeout(timer.current);
-        const next = entry.isIntersecting;
-        // Pages a quick scroll flies past are not drawn.
-        timer.current = window.setTimeout(() => setNear(next), next ? 120 : 1000);
-      },
-      { root: element.current!.closest("[data-testid=document-pages]"), rootMargin: "700px 0px" },
-    );
-    observer.observe(element.current!);
-    return () => {
-      observer.disconnect();
-      window.clearTimeout(timer.current);
-    };
-  }, [element]);
-  useEffect(watch, [watch]);
-  return near;
 }
 
 const CORNER = 22; // pixels to catch with a pointer; the square drawn is smaller

@@ -168,7 +168,25 @@ bundle, 9 of 9; the SDKs against the packaged engine, 69 of 69; the offline chec
 packaged application, passed; the signature. The offline check failed once by its own
 mistake, now corrected: as a run ended it could ask for the sockets of no process, and got
 those of every program on the computer. Not run again, since detection did not change: the
-benchmarks. Not done yet: starting the built application by hand.
+benchmarks. The built application was started by hand on 2026-12-27: `/health` ok, engine
+0.1.4, offline. Its window was tried only in a browser, not in the application.
+
+## 0.5.0 (2026-12-27)
+
+The menu is in the header, and every page is shown small beside the pages: what was found,
+what was painted over, which pages were on screen. Only the window changed: the engine is
+the 0.1.4 of 0.4.0, the model pack that of 0.1.0.
+
+| File | Size | SHA-256 |
+| --- | --- | --- |
+| `Privacy Engine_0.5.0_aarch64.dmg` | 224 041 337 bytes | `daa850d9572ed262130110af5f1869b18ab8af0573b96369e946bd4905297930` |
+| the packaged engine (`bundle.json`, `bundle_digest`) | 13 914 files | `d798152493b36fcf3020964f4fa05d7c3a9a3240ebd46ef8f57ec623837f1f3c` |
+
+Run for it: pytest, 2124 passed; lint and types clean; the window's types, 47 unit and 44
+end-to-end tests; Rust, 13 passed, clippy clean; the bundle, 9 of 9; the SDKs against the
+packaged engine, 69 of 69; the offline check of the packaged application, passed; the
+signature. Not run again, since detection did not change: the benchmarks. Not done yet:
+starting the built application by hand.
 
 ## Afterwards
 

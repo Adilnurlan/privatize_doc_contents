@@ -105,6 +105,31 @@ export function usePagePicture(
   });
 }
 
+// Small pictures are asked for one after another: the engine draws one page at a time,
+// and the page being looked at should wait for one of them at most.
+let line: Promise<unknown> = Promise.resolve();
+const THUMBNAIL = 160; // pixels: sharp on a Retina screen
+
+/** A small picture of a page as it is. */
+export function useThumbnail(documentId: string, page: number, enabled: boolean) {
+  return useQuery({
+    queryKey: ["thumbnail", documentId, page],
+    queryFn: ({ signal }) => {
+      const drawn = line.then(async () => {
+        signal.throwIfAborted(); // the document was closed meanwhile
+        const picture = await client.document(documentId).page(page, THUMBNAIL);
+        return `data:${picture.media_type};base64,${picture.data}`;
+      });
+      line = drawn.catch(() => undefined);
+      return drawn;
+    },
+    enabled,
+    staleTime: Infinity,
+    gcTime: 20_000,
+    retry: false,
+  });
+}
+
 export function useAreas(documentId: string | null) {
   return useQuery({
     queryKey: ["areas", documentId],

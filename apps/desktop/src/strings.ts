@@ -198,6 +198,16 @@ export const t = {
     notOnPage: "На странице этого места нет: оно видно в режиме «Текст».",
     paint: "Закрасить область",
     paintHint: "Обведите мышью подпись, печать, фото или рукописный текст: место закрасится.",
+    thumbnails: "Миниатюры",
+    thumbnail: (page: number, seen: boolean, found: number, painted: number) =>
+      [
+        `Страница ${page}`,
+        seen ? "просмотрена" : "ещё не просмотрена",
+        found > 0 ? `скрыто мест: ${found}` : "",
+        painted > 0 ? `закрашено областей: ${painted}` : "",
+      ]
+        .filter(Boolean)
+        .join(", "),
     zoomIn: "Крупнее",
     zoomOut: "Мельче",
     areas: "Области",

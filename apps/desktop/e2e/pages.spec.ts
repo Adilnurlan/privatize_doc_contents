@@ -161,6 +161,47 @@ test("pages are turned by buttons and by the arrow keys", async ({ app }) => {
   await expect(number).toHaveValue("3");
 });
 
+test("small pages show what was found, painted and seen, and lead to any page", async ({ app }) => {
+  python(MANY_PAGES, join(DOCUMENTS, "many.pdf"));
+  const card = await app.analyzed(join(DOCUMENTS, "many.pdf"), "many.pdf");
+  await card.getByRole("button", { name: "Перейти к проверке" }).click();
+  const small = (n: number) => app.page.getByTestId(`thumbnail-${n}`);
+  await expect(small(1).locator("img")).toBeVisible();
+  await expect(small(1)).toHaveAttribute("aria-current", "page");
+  await expect(small(1)).toHaveAttribute("data-seen", "true");
+  await expect(small(1).locator(".found")).toHaveCount(1);
+  await expect(small(2).locator(".found")).toHaveCount(0);
+  // Only those on screen, or almost, are drawn.
+  await expect(small(30).locator("img")).toHaveCount(0);
+
+  await small(30).click();
+  await expect(app.page.getByLabel("Страница", { exact: true })).toHaveValue("30");
+  await expect(app.page.getByTestId("page-30")).toBeInViewport();
+  await expect(small(30)).toHaveAttribute("aria-current", "page");
+  await expect(small(30)).toHaveAttribute("data-seen", "true");
+  await expect(small(20)).toHaveAttribute("data-seen", "false");
+  await expect(small(30).locator("img")).toBeVisible();
+
+  // The list follows the pages.
+  await app.page.keyboard.press("ArrowLeft");
+  await expect(small(29)).toHaveAttribute("aria-current", "page");
+  await app.page.getByLabel("Страница", { exact: true }).fill("3");
+  await app.page.keyboard.press("Enter");
+  await expect(small(3)).toBeInViewport();
+
+  // A value that stays is not marked, an area painted over is.
+  await app.value("900101300126").getByRole("switch").click();
+  await expect(small(1).locator(".found")).toHaveCount(0);
+  await drag(app, app.page.getByTestId("page-3"), [0.1, 0.3], [0.4, 0.45]);
+  await expect(small(3).locator(".painted")).toHaveCount(1);
+  await expect(small(4).locator(".painted")).toHaveCount(0);
+
+  await app.page.getByRole("button", { name: "Миниатюры" }).click();
+  await expect(app.page.getByTestId("thumbnails")).toHaveCount(0);
+  await app.page.getByRole("button", { name: "Миниатюры" }).click();
+  await expect(small(3)).toBeInViewport();
+});
+
 test("the page after is what the export writes, and follows the review", async ({ app }) => {
   await app.page.setViewportSize({ width: 1600, height: 900 });
   await pages(app, "after.pdf");
@@ -234,6 +275,17 @@ for n in range(1, 4):
     page.insert_htmlbox((60, 40, 540, 360), f"<h3>Приложение {n}</h3><p>Исполнитель, ИИН 900101300126, оказывает услуги.</p>" + rest)
     page.insert_htmlbox((60, 480, 400, 520), "<p>Исполнитель ____________________</p>")
     page.draw_bezier((90, 430), (130, 370), (170, 490), (230, 425), color=(0.1, 0.2, 0.7), width=2.5)
+d.save(sys.argv[1])
+`;
+
+// Forty pages; a value on every third.
+const MANY_PAGES = `
+import sys, pymupdf
+d = pymupdf.open()
+for n in range(40):
+    who = "ИИН 900101300126" if n % 3 == 0 else "без данных"
+    rest = "<p>Стороны исполняют обязательства надлежащим образом и в срок.</p>" * 14
+    d.new_page().insert_htmlbox((60, 40, 540, 780), f"<h3>Приложение {n + 1}</h3><p>Исполнитель, {who}, оказывает услуги.</p>" + rest)
 d.save(sys.argv[1])
 `;
 
