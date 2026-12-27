@@ -22,8 +22,8 @@ from dataclasses import dataclass
 
 import regex
 
-from engine.core.anonymization.anonymizer import ReplacementPlan
 from engine.core.anonymization.models import AnonymizationMode
+from engine.core.anonymization.plan import ReplacementPlan
 from engine.core.document_ir.models import DocumentIR
 
 __all__ = ["MappingEntry", "RestoreResult", "mapping_entries", "restore"]

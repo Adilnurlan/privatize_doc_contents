@@ -34,7 +34,7 @@ from collections import defaultdict
 import regex
 from lxml import etree
 
-from engine.core.anonymization.anonymizer import Replacement, ReplacementPlan
+from engine.core.anonymization.plan import Replacement, ReplacementPlan
 from engine.core.detection.entity_types import DATE_OF_BIRTH
 from engine.core.detection.models import ProcessingWarning
 from engine.core.document_ir.models import DocumentIR

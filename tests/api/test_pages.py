@@ -38,8 +38,11 @@ def _area(page: int | None = 1, **changes: Any) -> dict[str, Any]:
     return {"id": str(uuid4()), "page": page, **box, **changes}
 
 
-def _picture(api: Api, document_id: str, page: int, width: int) -> pymupdf.Pixmap:
-    response = api.get(f"/documents/{document_id}/pages/{page}?width={width}")
+def _picture(
+    api: Api, document_id: str, page: int, width: int, after: str | None = None
+) -> pymupdf.Pixmap:
+    query = f"width={width}" + (f"&after={after}" if after else "")
+    response = api.get(f"/documents/{document_id}/pages/{page}?{query}")
     assert response.status_code == 200, response.text
     assert response.headers["cache-control"] == "no-store"
     assert response.json()["media_type"] == "image/jpeg"
@@ -71,6 +74,33 @@ def test_a_picture_of_a_page(api: Api) -> None:
         assert response.status_code == 404
         assert response.json()["error"]["code"] == "page_not_found"
     assert api.get(f"/documents/{document_id}/pages/1?width=99999").status_code == 422
+
+
+def test_a_picture_of_the_page_after_follows_the_review(api: Api) -> None:
+    document_id = _open(api)
+    value, circle = (90, 97), (400, 670)  # on the IIN, on the circle's line
+
+    def dark(after: str) -> list[bool]:
+        picture = _picture(api, document_id, 1, 595, after)
+        around = [
+            min(sum(picture.pixel(x + dx, y + dy)) for dx in range(9) for dy in range(-3, 4))
+            for x, y in (value, circle)
+        ]
+        return [darkest < 30 for darkest in around]
+
+    api.post(f"/documents/{document_id}/areas", {"areas": [_area(1)]})
+    assert dark("blackout") == [True, True]
+    api.post(f"/documents/{document_id}/areas", {"areas": []})
+    assert dark("blackout") == [True, False]
+    [first, *_] = api.get(f"/documents/{document_id}/entities").json()["entities"]
+    before = _picture(api, document_id, 1, 595).samples
+    assert _picture(api, document_id, 1, 595, "placeholder").samples != before
+    api.post(
+        f"/documents/{document_id}/decisions",
+        {"decisions": [{"entity_id": first["id"], "status": "rejected", "scope": "one"}]},
+    )
+    assert _picture(api, document_id, 1, 595, "placeholder").samples == before
+    assert api.get(f"/documents/{document_id}/pages/1?after=other").status_code == 422
 
 
 def test_painted_areas_go_from_the_export(api: Api) -> None:

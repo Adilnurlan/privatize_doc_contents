@@ -116,6 +116,107 @@ test("an area is moved, resized, moved by keys and removed", async ({ app }) => 
   await expect(area).toHaveCount(1);
 });
 
+test("pages are turned by buttons and by the arrow keys", async ({ app }) => {
+  // A tall window: the last page cannot reach its top.
+  await app.page.setViewportSize({ width: 1200, height: 1100 });
+  await pages(app, "turned.pdf");
+  const number = app.page.getByLabel("Страница", { exact: true });
+  const next = app.page.getByRole("button", { name: "Следующая страница" });
+  const previous = app.page.getByRole("button", { name: "Предыдущая страница" });
+  await expect(previous).toBeDisabled();
+  await next.click();
+  await next.click(); // at once: it does not wait for the scroll
+  await expect(number).toHaveValue("3");
+  await expect(next).toBeDisabled();
+  await expect(app.page.getByTestId("page-3")).toBeInViewport();
+  await app.page.waitForTimeout(400); // the look at the page after a scroll
+  await expect(number).toHaveValue("3");
+  await app.page.keyboard.press("ArrowLeft");
+  await expect(number).toHaveValue("2");
+  await previous.click();
+  await expect(number).toHaveValue("1");
+
+  // Typing and a chosen area keep the arrows for themselves.
+  await number.focus();
+  await app.page.keyboard.press("ArrowRight");
+  await expect(number).toHaveValue("1");
+  const first = app.page.getByTestId("page-1");
+  await drag(app, first, [0.1, 0.44], [0.3, 0.54]);
+  await expect(message(app)).toContainText("Закрашено на стр. 1");
+  await app.page.keyboard.press("ArrowRight");
+  await expect(message(app)).toContainText("Область передвинута");
+  await expect(number).toHaveValue("1");
+  await app.page.keyboard.press("Escape");
+  await app.page.keyboard.press("ArrowRight");
+  await expect(number).toHaveValue("2");
+  await app.page.keyboard.press("ArrowLeft");
+  await expect(number).toHaveValue("1");
+
+  // The text has the same.
+  await app.page.getByRole("button", { name: "Текст", exact: true }).click();
+  await expect(number).toHaveValue("1");
+  await next.click();
+  await expect(number).toHaveValue("2");
+  await app.page.keyboard.press("ArrowRight");
+  await expect(number).toHaveValue("3");
+});
+
+test("the page after is what the export writes, and follows the review", async ({ app }) => {
+  await app.page.setViewportSize({ width: 1600, height: 900 });
+  await pages(app, "after.pdf");
+  // A wide window shows both.
+  const before = app.page.getByTestId("page-1");
+  const after = app.page.getByTestId("page-after-1");
+  await expect(after).toHaveAttribute("data-fresh", "true");
+  const value = async () => {
+    const box = (await after.locator(".mark").first().getAttribute("style"))!;
+    return [...box.matchAll(/([\d.]+)%/g)].map((m) => Number(m[1]) / 100);
+  };
+  const [left, top, width, height] = await value();
+  const inValue: [number, number] = [left! + width! / 2, top! + height! / 2];
+  await app.page.getByRole("button", { name: "Закрасить", exact: true }).click();
+  await expect.poll(() => darkness(after, inValue)).toBe(1);
+  expect(await darkness(before, inValue)).toBeLessThan(0.7);
+
+  // The value is left as it is: its place is not black any more.
+  await after.locator(".mark").first().click();
+  await app.value("900101300126").getByRole("switch").click();
+  await expect.poll(() => darkness(after, inValue)).toBeLessThan(0.7);
+
+  // An area is painted on the page before, and the picture of the one after has it.
+  const signature: [number, number] = [0.27, 0.51];
+  await drag(app, before, [0.1, 0.44], [0.42, 0.58]);
+  await expect(after.locator("[data-area]")).toHaveCount(1);
+  await expect.poll(() => darkness(after, signature)).toBe(1);
+  expect(await darkness(before, signature)).toBeLessThan(0.7);
+  await expect(app.page.getByTestId("area-menu")).toHaveCount(1);
+
+  // One of the two alone; areas are painted there as well.
+  await app.page.getByRole("button", { name: "После", exact: true }).click();
+  await expect(before).toHaveCount(0);
+  await drag(app, after, [0.6, 0.7], [0.8, 0.8]);
+  await expect(after.locator("[data-area]")).toHaveCount(2);
+  await app.page.getByRole("button", { name: "До", exact: true }).click();
+  await expect(after).toHaveCount(0);
+  await expect(before.locator("[data-area]")).toHaveCount(2);
+});
+
+/** How much of the picture is black around a place: 0 to 1. */
+const darkness = (sheet: Locator, [x, y]: [number, number]) =>
+  sheet.locator("img").evaluate(
+    (image: HTMLImageElement, [x, y]) => {
+      const canvas = document.createElement("canvas");
+      [canvas.width, canvas.height] = [image.naturalWidth, image.naturalHeight];
+      const context = canvas.getContext("2d")!;
+      context.drawImage(image, 0, 0);
+      const { data } = context.getImageData(x! * canvas.width - 10, y! * canvas.height - 3, 20, 6);
+      let black = 0;
+      for (let i = 0; i < data.length; i += 4) if (data[i]! + data[i + 1]! + data[i + 2]! < 90) black += 1;
+      return black / (data.length / 4);
+    },
+    [x, y],
+  );
+
 test("a document without pages has only its text", async ({ app }) => {
   const card = await app.analyzed(join(DOCUMENTS, "contract.txt"), "contract.txt");
   await card.getByRole("button", { name: "Перейти к проверке" }).click();

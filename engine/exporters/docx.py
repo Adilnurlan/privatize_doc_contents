@@ -10,7 +10,7 @@ Only parts that change are serialized again; every other part is copied unchange
 
 from __future__ import annotations
 
-from engine.core.anonymization.anonymizer import ReplacementPlan
+from engine.core.anonymization.plan import ReplacementPlan
 from engine.core.document_ir.models import DocumentIR
 from engine.exporters.base import ExportResult
 from engine.exporters.ooxml import (

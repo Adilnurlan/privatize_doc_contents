@@ -473,9 +473,12 @@ export class Document {
     return this.#client.call<Layout>("GET", this.#path("/layout"));
   }
 
-  /** A picture of page `number` (from 1), `width` pixels wide (100 to 3000). */
-  page(number: number, width = 1200): Promise<PagePicture> {
-    return this.#client.call<PagePicture>("GET", this.#path(`/pages/${number}?width=${width}`));
+  /** A picture of page `number` (from 1), `width` pixels wide (100 to 3000). With
+   * `after`: as the export would leave it now, the values replaced that way. Only the
+   * export itself is checked. */
+  page(number: number, width = 1200, after?: Mode): Promise<PagePicture> {
+    const query = `width=${width}${after === undefined ? "" : `&after=${after}`}`;
+    return this.#client.call<PagePicture>("GET", this.#path(`/pages/${number}?${query}`));
   }
 
   async areas(): Promise<PageArea[]> {

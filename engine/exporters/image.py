@@ -9,9 +9,9 @@ over by hand.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
-from engine.core.anonymization.anonymizer import ReplacementPlan
+from engine.core.anonymization.plan import Replacement, ReplacementPlan
 from engine.core.detection.models import ProcessingWarning
 from engine.core.document_ir.layout import PageArea
 from engine.core.document_ir.models import DocumentIR
@@ -19,11 +19,11 @@ from engine.exporters.base import ExportResult
 from engine.ocr.base import OcrSource
 from engine.ocr.image_text import ImageEdit, rewrite_picture
 from engine.ocr.images import Cut, ImageFormat, Picture, encode, redact, without_metadata
-from engine.ocr.layout import Box
+from engine.ocr.layout import Box, OcrBlock
 from engine.parsers.base import DocumentError, SourceFile
 from engine.parsers.image import block_id, decode_file, read_image_file
 
-__all__ = ["ImageExporter", "drawing_warnings", "failed_image_areas"]
+__all__ = ["ImageExporter", "drawing_warnings", "failed_image_areas", "redacted_picture"]
 
 
 class ImageExporter:
@@ -38,13 +38,42 @@ class ImageExporter:
         for ir_block in document.blocks:
             if ir_block.id not in by_id or by_id[ir_block.id].text != ir_block.text:
                 raise DocumentError("the file changed since it was parsed")
-        edits = [ImageEdit(by_id[r.block_id], r.start, r.end, r.text) for r in plan.replacements]
-        if not edits and not plan.areas:
+        if not plan.replacements and not plan.areas:
             return ExportResult(without_metadata(source.data))
-        small, undrawable = rewrite_picture(picture, edits, plan.mode.value == "blackout")
-        cuts = [Cut((_pixels(area, picture),)) for area in plan.areas if area.on(1)]
-        redact(picture, cuts, blackout=True)
-        return ExportResult(encode(picture), drawing_warnings(small, undrawable))
+        drawn = _redact(picture, by_id, plan.replacements, plan.areas, plan.mode.value)
+        return ExportResult(encode(picture), drawing_warnings(*drawn))
+
+
+def redacted_picture(
+    data: bytes,
+    ocr: OcrSource | None,
+    replacements: Sequence[Replacement],
+    areas: Sequence[PageArea],
+    mode: str,
+) -> Picture:
+    """The image as the export would leave it, by the export's own code. Nothing is
+    checked or written."""
+    picture, blocks, _ = read_image_file(data, ocr)
+    by_id = {block_id(b.number): b for b in blocks}
+    if any(r.block_id not in by_id for r in replacements):
+        raise DocumentError("the image does not read as it did")
+    _redact(picture, by_id, replacements, areas, mode)
+    return picture
+
+
+def _redact(
+    picture: Picture,
+    blocks: Mapping[str, OcrBlock],
+    replacements: Sequence[Replacement],
+    areas: Sequence[PageArea],
+    mode: str,
+) -> tuple[int, int]:
+    """Change the picture; returns placeholders (drawn small, not drawn)."""
+    edits = [ImageEdit(blocks[r.block_id], r.start, r.end, r.text) for r in replacements]
+    drawn = rewrite_picture(picture, edits, mode == "blackout")
+    cuts = [Cut((_pixels(area, picture),)) for area in areas if area.on(1)]
+    redact(picture, cuts, blackout=True)
+    return drawn
 
 
 def _pixels(area: PageArea, picture: Picture) -> Box:

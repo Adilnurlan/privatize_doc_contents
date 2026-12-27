@@ -12,7 +12,7 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Iterable, Iterator
 
-from engine.core.anonymization.anonymizer import Replacement, ReplacementPlan
+from engine.core.anonymization.plan import Replacement, ReplacementPlan
 from engine.core.detection.models import ProcessingWarning
 from engine.core.document_ir.models import DocumentIR
 from engine.exporters.image import drawing_warnings

@@ -11,7 +11,7 @@
     POST   /api/v1/documents/{id}/decisions     approve / reject / change replacements
     POST   /api/v1/documents/{id}/manual        add a value the detection missed
     GET    /api/v1/documents/{id}/layout        page sizes, and where detections are on them
-    GET    /api/v1/documents/{id}/pages/{n}     a picture of a page, for a preview
+    GET    /api/v1/documents/{id}/pages/{n}     a picture of a page, before or after the export
     GET    /api/v1/documents/{id}/areas         areas of pages painted over by hand
     POST   /api/v1/documents/{id}/areas         all of them anew (undo: send the old ones)
     GET    /api/v1/documents/{id}/report        counts and warnings, no values
@@ -76,6 +76,7 @@ from engine.api.schemas import (
 from engine.api.security import DEFAULT_ORIGINS, PathPolicy, RequestGuard
 from engine.api.service import DocumentState, DocumentStatus, Engine, ExportRequest, Job
 from engine.config import EngineSettings
+from engine.core.anonymization.anonymizer import plan_replacements
 from engine.core.anonymization.mapping import restore as restore_text
 from engine.core.anonymization.models import AnonymizationMode, PendingPolicy
 from engine.core.detection.entity_types import BUILTIN_ENTITY_TYPES, DEFAULT_ENTITY_TYPES
@@ -335,15 +336,20 @@ def create_app(
         number: int,
         response: Response,
         width: Annotated[int, Query(ge=MIN_WIDTH, le=MAX_WIDTH)] = 1200,
+        after: AnonymizationMode | None = None,
     ) -> PagePictureView:
+        """``after``: the page as the export would leave it now, with this replacement."""
         response.headers.update(_NO_STORE)
         state = engine.document(document_id)
         with state.lock:
-            loaded, _ = _analyzed(state)
-        if not 1 <= number <= _page_count(loaded):
-            raise ApiError(404, "page_not_found", "No such page in this document.")
+            loaded, analysis = _analyzed(state)
+            if not 1 <= number <= _page_count(loaded):
+                raise ApiError(404, "page_not_found", "No such page in this document.")
+            plan = None
+            if after is not None:
+                plan = plan_replacements(loaded.document, analysis, after)
         # Without the lock: decisions go on while a page is drawn.
-        picture = engine.page_picture(document_id, loaded, number, width)
+        picture = engine.page_picture(document_id, loaded, number, width, plan)
         return PagePictureView(
             media_type="image/jpeg", data=base64.b64encode(picture).decode("ascii")
         )

@@ -34,3 +34,4 @@ not by editing it. Phase write-ups (`docs/architecture/`) describe what was buil
 | [0026](0026-typescript-sdk.md) | The TypeScript SDK: one client for Node.js and the window, with no dependencies | Accepted |
 | [0027](0027-packaging.md) | Packaging: the engine inside the application, the models as a checked file | Accepted |
 | [0028](0028-painted-areas.md) | Areas of pages painted over by hand, on the real page | Accepted |
+| [0029](0029-page-after.md) | The page after, drawn by the export's own code | Accepted |

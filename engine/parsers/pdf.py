@@ -87,6 +87,7 @@ SCAN_COVERAGE = 0.5
 BLANK_DARK_SHARE = 0.0005
 
 INFO_TEXT_FIELDS = ("title", "subject", "keywords", "creator", "producer")
+IMAGE_BLOCK = "img"  # how the ids of blocks read from an image object begin
 ALT_TEXT_KEYS = ("Alt", "ActualText", "E")
 # Annotation types that carry a file, sound or video.
 _EMBEDDING_ANNOTATIONS = frozenset({"FileAttachment", "Sound", "Movie", "RichMedia", "Screen"})
@@ -202,17 +203,28 @@ def open_pdf(data: bytes) -> Any:
     return document
 
 
-def read_pdf(data: bytes, ocr: OcrSource | None = None, *, output: bool = False) -> PdfModel:
+def read_pdf(
+    data: bytes,
+    ocr: OcrSource | None = None,
+    *,
+    output: bool = False,
+    only: int | None = None,
+) -> PdfModel:
     """Read a PDF; scanned pages are read with the engine ``ocr`` gives, if any (it is
     asked only when there is a scanned page).
 
     ``output``: the file is an exported one being checked, so pages that look like scans
     are read with OCR even when they have some text (the placeholders drawn on them).
+
+    ``only``: one page (from 0), without what belongs to the whole document.
     """
     document = open_pdf(data)
     model = PdfModel(document)
     _show_all_layers(model)
     counts = _Counts()
+    if only is not None:
+        _read_page(model, only, counts, ocr, output)
+        return model
     for index in range(document.page_count):
         _read_page(model, index, counts, ocr, output)
     _read_outline(model)
@@ -362,7 +374,7 @@ def _read_images(
         for block in read_picture(picture, engine, counts) or ():
             model.add(
                 _Block(
-                    f"img{image.xref}#ocr{block.number}",
+                    f"{IMAGE_BLOCK}{image.xref}#ocr{block.number}",
                     BlockKind.IMAGE_TEXT,
                     block.text,
                     BlockOrigin(page=number),

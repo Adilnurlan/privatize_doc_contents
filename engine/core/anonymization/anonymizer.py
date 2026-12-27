@@ -26,7 +26,6 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Sequence
-from dataclasses import dataclass, field
 
 from engine.core.anonymization.models import (
     AnonymizationMode,
@@ -37,6 +36,7 @@ from engine.core.anonymization.models import (
     VerificationReport,
 )
 from engine.core.anonymization.placeholders import fill_missing_placeholders
+from engine.core.anonymization.plan import Replacement, ReplacementPlan
 from engine.core.detection.conflicts import priority
 from engine.core.detection.entity_types import DATE_OF_BIRTH, ORGANIZATION
 from engine.core.detection.models import (
@@ -45,7 +45,6 @@ from engine.core.detection.models import (
     ProcessingWarning,
     ReviewStatus,
 )
-from engine.core.document_ir.layout import PageArea
 from engine.core.document_ir.models import DocumentIR
 from engine.core.verification.residual import default_scanners, document_dates, verify_output
 from engine.recognizers.base import REDACTION_MARK, DeterministicRecognizer
@@ -65,46 +64,6 @@ __all__ = [
 BLACKOUT_TEXT = REDACTION_MARK * 5
 # Surfaces are joined with a blank line so that no value can run across two of them.
 SURFACE_SEPARATOR = "\n\n"
-
-
-@dataclass(frozen=True, slots=True)
-class Replacement:
-    """Replace ``[start, end)`` of a block with ``text``. Holds no original value."""
-
-    block_id: str
-    start: int
-    end: int
-    text: str
-    entity_type: str
-
-
-@dataclass(frozen=True)
-class ReplacementPlan:
-    mode: AnonymizationMode
-    pending_policy: PendingPolicy
-    # Sorted by block order then start; never overlapping inside a block.
-    replacements: tuple[Replacement, ...]
-    # The entities behind the plan, for verification. They hold original values.
-    replaced: tuple[DetectedEntity, ...] = field(repr=False)
-    rejected: tuple[DetectedEntity, ...] = field(repr=False)
-    approved: int = 0
-    pending_redacted: int = 0
-    # Pending suggestions, kept: what a model found that nobody approved.
-    suggestions_kept: int = 0
-    # Every date, month and year of the source document: a date of birth the fresh scan
-    # finds among them was seen by the analysis (see verify_output). Values, kept in memory.
-    known_dates: frozenset[str] = field(default=frozenset(), repr=False)
-    # The changed blocks with the plan applied, a replaced date of birth as a redaction
-    # mark: what the date-of-birth scan reads again (see verify_output).
-    rescans: tuple[str, ...] = field(default=(), repr=False)
-    # Areas of pages painted over by hand: everything under them is removed.
-    areas: tuple[PageArea, ...] = ()
-
-    def by_block(self) -> dict[str, list[Replacement]]:
-        grouped: dict[str, list[Replacement]] = {}
-        for replacement in self.replacements:
-            grouped.setdefault(replacement.block_id, []).append(replacement)
-        return grouped
 
 
 def plan_replacements(

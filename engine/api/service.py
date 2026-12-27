@@ -31,6 +31,7 @@ from engine.core.anonymization.models import (
     PendingPolicy,
     PendingReviewError,
 )
+from engine.core.anonymization.plan import ReplacementPlan
 from engine.core.detection.analyzer import AnalysisTooLong, Analyzer
 from engine.core.detection.models import AnalysisResult
 from engine.core.pipeline.documents import (
@@ -181,11 +182,17 @@ class Engine:
             self._pages.forget(document_id)
 
     def page_picture(
-        self, document_id: UUID, loaded: LoadedDocument, page: int, width: int
+        self,
+        document_id: UUID,
+        loaded: LoadedDocument,
+        page: int,
+        width: int,
+        after: ReplacementPlan | None = None,
     ) -> bytes:
-        """A JPEG of a page as shown, drawn in a child process."""
+        """A JPEG of a page as shown, drawn in a child process; with ``after``, as the
+        export of that plan would leave it."""
         try:
-            return self._pages.page(document_id, loaded.source, loaded.document.format, page, width)
+            return self._pages.page(document_id, loaded.source, loaded.document, page, width, after)
         except PageNotDrawn:
             raise ApiError(422, "page_not_drawn", "The page cannot be drawn.") from None
 

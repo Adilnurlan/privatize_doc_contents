@@ -147,7 +147,28 @@ Run for it: pytest, 2112 passed (the hostile documents among them); lint and typ
 the window's types, 47 unit and 41 end-to-end tests; Rust, 13 passed, clippy clean; the
 bundle, 9 of 9; the SDKs against the packaged engine, 69 of 69; the offline check of the
 packaged application, passed; the signature. Not run again, since detection did not change:
-the benchmarks. Not done yet: starting the built application by hand.
+the benchmarks. The built application was started by hand on 2026-12-27: `/health` ok, engine
+0.1.3, offline and sandboxed. Its window was tried only in a browser, not in the application.
+
+## 0.4.0 (2026-12-27)
+
+The review shows a page as it will be in the file, beside the page as it is (ADR 0029),
+and pages are turned by "‹ ›" and the keys ← →. The engine is 0.1.4: it draws that page with
+the export's own code, and no longer reads scans of more than 64 pages again at export. In
+the SDKs `page` and `page_picture` take `after`; the model pack is that of 0.1.0.
+
+| File | Size | SHA-256 |
+| --- | --- | --- |
+| `Privacy Engine_0.4.0_aarch64.dmg` | 224 041 866 bytes | `723c2c4a0d9bd3f3524ced5aedd026d66bf3924a55a610936f473a4ed84074df` |
+| the packaged engine (`bundle.json`, `bundle_digest`) | 13 914 files | `d798152493b36fcf3020964f4fa05d7c3a9a3240ebd46ef8f57ec623837f1f3c` |
+
+Run for it: pytest, 2124 passed (the hostile documents among them); lint and types clean;
+the window's types, 47 unit and 43 end-to-end tests; Rust, 13 passed, clippy clean; the
+bundle, 9 of 9; the SDKs against the packaged engine, 69 of 69; the offline check of the
+packaged application, passed; the signature. The offline check failed once by its own
+mistake, now corrected: as a run ended it could ask for the sockets of no process, and got
+those of every program on the computer. Not run again, since detection did not change: the
+benchmarks. Not done yet: starting the built application by hand.
 
 ## Afterwards
 

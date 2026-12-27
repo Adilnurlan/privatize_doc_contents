@@ -5,7 +5,7 @@ from dataclasses import replace
 import pytest
 
 from engine.config import EngineSettings
-from engine.core.anonymization.anonymizer import ReplacementPlan
+from engine.core.anonymization.plan import ReplacementPlan
 from engine.core.detection.analyzer import Analyzer
 from engine.core.document_ir.models import DocumentIR
 from engine.core.pipeline.documents import LoadedDocument, export_document, load_document

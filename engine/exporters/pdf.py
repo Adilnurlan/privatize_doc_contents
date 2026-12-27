@@ -43,10 +43,10 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any
 
-from engine.core.anonymization.anonymizer import Replacement, ReplacementPlan
+from engine.core.anonymization.plan import Replacement, ReplacementPlan
 from engine.core.detection.models import ProcessingWarning
 from engine.core.document_ir.layout import PageArea
 from engine.core.document_ir.models import DocumentIR
@@ -65,6 +65,7 @@ from engine.ocr.image_text import ImageEdit, rewrite_picture
 from engine.ocr.images import ImageError
 from engine.parsers.base import DocumentError, SourceFile
 from engine.parsers.pdf import (
+    IMAGE_BLOCK,
     OcrSource,
     PdfModel,
     TextChar,
@@ -76,7 +77,7 @@ from engine.parsers.pdf import (
 )
 from engine.parsers.pdf_images import PdfImage, load_picture, remove_metadata, write_picture
 
-__all__ = ["PdfExporter", "failed_pdf_areas"]
+__all__ = ["PdfExporter", "failed_pdf_areas", "redacted_page"]
 
 AUTHOR = "Author"
 MIN_FONT_SIZE = 4.0
@@ -87,6 +88,8 @@ _FILL = 0.95  # share of the removed text's width a placeholder may take
 _TOLERANCE = 1.0  # points a kept character may move before it counts as moved
 # Margin around OCR text removed from the image, as a share of the line height.
 _OCR_MARGIN = 0.2
+
+Position = tuple[str, float, float]  # character, x, baseline y
 
 
 class PdfExporter:
@@ -115,79 +118,129 @@ class PdfExporter:
             for replacement in plan.replacements:
                 by_block[replacement.block_id].append(replacement)
 
-            for block_id, replacements in by_block.items():
-                block = blocks[block_id]
-                if block.setter is not None:
-                    edits = [(r.start, r.end, r.text) for r in replacements]
-                    block.setter(apply_to_value(block.text, edits))
-            _remove_identity(model)
-            blackout = plan.mode.value == "blackout"
-            # Before the page redaction: it blanks image pixels under removed page text,
-            # which writing the image afterwards would bring back.
-            in_images = _rewrite_images(model, by_block, blackout)
-
-            # Areas painted over by hand; their annotations go before anything is read.
-            painted: dict[int, list[Any]] = {}
-            for page in model.document if plan.areas else ():
-                boxes = page_areas(page, plan.areas)
-                if boxes:
-                    painted[page.number] = boxes
-                    remove_annotations(page, boxes)
-
-            expected = _kept_characters(model, by_block, _source_marks(model), painted)
-            areas: dict[int, list[Any]] = defaultdict(list)
-            drawings: dict[int, list[_Drawing]] = defaultdict(list)
-            for block_id, replacements in by_block.items():
-                block = blocks[block_id]
-                if block.page is None:
-                    continue
-                for replacement in replacements:
-                    drawing = _plan_redaction(block, replacement, blackout, areas[block.page])
-                    if drawing is not None:
-                        drawings[block.page].append(drawing)
-            small = undrawable = 0
-            drawings_lost: list[int] = []
-            for page in model.document:
-                boxes = painted.get(page.number, [])
-                if areas.get(page.number):
-                    _mark(page, areas[page.number])
-                # Marks the source left unapplied go too, as the parser's warning says.
-                if page.first_annot is not None and any(
-                    a.type[1] == "Redact" for a in page.annots()
-                ):
-                    page.apply_redactions(
-                        images=_constant("PDF_REDACT_IMAGE_PIXELS"),
-                        graphics=_constant("PDF_REDACT_LINE_ART_NONE"),
-                        text=_constant("PDF_REDACT_TEXT_REMOVE"),
-                    )
-                if boxes and clear_areas(page, boxes, _mark, _character_boxes):
-                    drawings_lost.append(page.number + 1)
-                for drawing in drawings.get(page.number, ()):
-                    s, u = _draw(page, _outside(drawing, boxes) if boxes else drawing)
-                    small += s
-                    undrawable += u
-                draw_bars(page, boxes)
-            _restore_layers(model)
-            _remove_thumbnails(model)
+            done = _redact(model, by_block, plan.areas, plan.mode.value == "blackout")
             data = model.document.tobytes(
                 garbage=4, deflate=True, encryption=_constant("PDF_ENCRYPT_KEEP")
             )
         finally:
             model.document.close()
 
-        warnings = _warnings(small, undrawable, _changed_pages(data, expected))
-        warnings.extend(drawing_warnings(*in_images))
-        if drawings_lost:
-            pages = ", ".join(str(p) for p in drawings_lost[:10])
+        warnings = _warnings(done.small, done.undrawable, _changed_pages(data, done.expected))
+        warnings.extend(drawing_warnings(*done.in_images))
+        if done.drawings_lost:
+            pages = ", ".join(str(p) for p in done.drawings_lost[:10])
             warnings.append(
                 ProcessingWarning(
                     code="pdf_area_drawings_removed",
-                    pages=tuple(drawings_lost),
+                    pages=tuple(done.drawings_lost),
                     message=f"On page(s) {pages}, a drawing that reached outside an area "
                     "painted over was removed whole. Check those pages.",
                 )
             )
         return ExportResult(data, warnings)
+
+
+@dataclass
+class _Done:
+    """What the redaction left to say, and to check in the file."""
+
+    expected: dict[int, list[Position]]
+    in_images: tuple[int, int]
+    small: int = 0
+    undrawable: int = 0
+    drawings_lost: list[int] = field(default_factory=list)
+
+
+def _redact(
+    model: PdfModel,
+    by_block: dict[str, list[Replacement]],
+    areas: Sequence[PageArea],
+    blackout: bool,
+    only: int | None = None,
+) -> _Done:
+    """Apply the replacements and the areas to the open document; ``only``: to one page
+    (from 0), the one page the model was read for."""
+    blocks = model.block_map()
+    for block_id, replacements in by_block.items():
+        block = blocks[block_id]
+        if block.setter is not None:
+            edits = [(r.start, r.end, r.text) for r in replacements]
+            block.setter(apply_to_value(block.text, edits))
+    _remove_identity(model)
+    # Before the page redaction: it blanks image pixels under removed page text, which
+    # writing the image afterwards would bring back.
+    in_images = _rewrite_images(model, by_block, blackout)
+    pages = [model.document[only]] if only is not None else list(model.document)
+
+    # Areas painted over by hand; their annotations go before anything is read.
+    painted: dict[int, list[Any]] = {}
+    for page in pages if areas else ():
+        boxes = page_areas(page, areas)
+        if boxes:
+            painted[page.number] = boxes
+            remove_annotations(page, boxes)
+
+    done = _Done(_kept_characters(model, by_block, _source_marks(pages), painted), in_images)
+    removed: dict[int, list[Any]] = defaultdict(list)
+    drawings: dict[int, list[_Drawing]] = defaultdict(list)
+    for block_id, replacements in by_block.items():
+        block = blocks[block_id]
+        if block.page is None:
+            continue
+        for replacement in replacements:
+            drawing = _plan_redaction(block, replacement, blackout, removed[block.page])
+            if drawing is not None:
+                drawings[block.page].append(drawing)
+    for page in pages:
+        boxes = painted.get(page.number, [])
+        if removed.get(page.number):
+            _mark(page, removed[page.number])
+        # Marks the source left unapplied go too, as the parser's warning says.
+        if page.first_annot is not None and any(a.type[1] == "Redact" for a in page.annots()):
+            page.apply_redactions(
+                images=_constant("PDF_REDACT_IMAGE_PIXELS"),
+                graphics=_constant("PDF_REDACT_LINE_ART_NONE"),
+                text=_constant("PDF_REDACT_TEXT_REMOVE"),
+            )
+        if boxes and clear_areas(page, boxes, _mark, _character_boxes):
+            done.drawings_lost.append(page.number + 1)
+        for drawing in drawings.get(page.number, ()):
+            s, u = _draw(page, _outside(drawing, boxes) if boxes else drawing)
+            done.small += s
+            done.undrawable += u
+        draw_bars(page, boxes)
+    _restore_layers(model)
+    _remove_thumbnails(model)
+    return done
+
+
+def redacted_page(
+    data: bytes,
+    ocr: OcrSource | None,
+    number: int,
+    replacements: Sequence[Replacement],
+    areas: Sequence[PageArea],
+    blackout: bool,
+) -> Any:
+    """An open document whose page ``number`` (from 1) is as the export would leave it,
+    by the export's own code, for a picture of it. The other pages are not changed, and
+    nothing is checked or written.
+
+    ``replacements``: those of the page's blocks, and those of images. An image that
+    several pages show has its blocks on the first one, so some may not be here.
+    """
+    with mupdf_errors():
+        model = read_pdf(data, ocr, only=number - 1)
+        blocks = model.block_map()
+        by_block: dict[str, list[Replacement]] = defaultdict(list)
+        for replacement in replacements:
+            if replacement.block_id in blocks:
+                by_block[replacement.block_id].append(replacement)
+            elif not replacement.block_id.startswith(IMAGE_BLOCK):
+                raise DocumentError("the page does not read as it did")
+        _redact(model, by_block, areas, blackout, only=number - 1)
+        model.document.reload_page(model.document[number - 1])
+        return model.document
 
 
 # --- images on pages with text -------------------------------------------------------
@@ -452,13 +505,10 @@ def failed_pdf_areas(output: SourceFile, areas: Sequence[PageArea]) -> list[int]
             document.close()
 
 
-Position = tuple[str, float, float]  # character, x, baseline y
-
-
-def _source_marks(model: PdfModel) -> dict[int, list[Any]]:
+def _source_marks(pages: Sequence[Any]) -> dict[int, list[Any]]:
     """Per page, the areas of redaction marks the source left unapplied (unrotated)."""
     marks: dict[int, list[Any]] = defaultdict(list)
-    for page in model.document:
+    for page in pages:
         if page.first_annot is None:
             continue
         for annot in page.annots():

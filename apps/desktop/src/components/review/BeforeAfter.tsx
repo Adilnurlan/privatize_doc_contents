@@ -85,11 +85,12 @@ export function BeforeAfter(props: Props) {
   );
   const parts = useMemo(() => sections(shown), [shown]);
   const lastPage = useMemo(() => Math.max(0, ...parts.map((p) => p.page ?? 0)), [parts]);
+  const firstPage = useMemo(() => Math.min(lastPage, ...parts.flatMap((p) => p.page ?? [])), [parts, lastPage]);
   const pages = useMemo(
     () => [...new Set(blocks.map((b) => b.origin.page).filter((p) => p !== null))],
     [blocks],
   );
-  const { page, onScroll, toPage } = usePages(scroller, documentId, pages, HEADS, onSeen);
+  const { page, onScroll, toPage, turn } = usePages(scroller, documentId, pages, HEADS, onSeen);
   const current = currentOf(group, target);
 
   // --- the chosen occurrence into view
@@ -167,7 +168,7 @@ export function BeforeAfter(props: Props) {
             onChange={(event) => setOnlyFound(event.target.checked)}
           />
         )}
-        <PageNumber page={page} last={lastPage} onPage={toPage} />
+        <PageNumber page={page} first={firstPage} last={lastPage} onPage={toPage} onTurn={turn} />
       </Stack>
 
       <Box sx={{ position: "relative", flex: 1, minHeight: 0 }}>

@@ -1,8 +1,8 @@
 // The review of one analysed document: its text, its detections, and decisions on them.
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { client } from "./client";
-import type { Decision, PageArea } from "./types";
+import type { Decision, Mode, PageArea } from "./types";
 
 export function useEntities(documentId: string | null) {
   return useQuery({
@@ -32,10 +32,18 @@ function useRefresh(documentId: string) {
     ]);
 }
 
+const changing = (documentId: string) => ["review", documentId];
+
+/** Whether the engine has every change of the review, and the window its answer. */
+export function useSettled(documentId: string): boolean {
+  return useIsMutating({ mutationKey: changing(documentId) }) === 0;
+}
+
 /** Send decisions; returns how many detections changed. */
 export function useDecide(documentId: string) {
   const refresh = useRefresh(documentId);
   return useMutation({
+    mutationKey: changing(documentId),
     // The SDK sends them in batches the engine accepts.
     mutationFn: (decisions: Decision[]) => client.document(documentId).decide(decisions),
     onSettled: refresh,
@@ -47,6 +55,7 @@ export function useAddManual(documentId: string) {
   const queries = useQueryClient();
   const refresh = useRefresh(documentId);
   return useMutation({
+    mutationKey: changing(documentId),
     mutationFn: (body: { value: string; entity_type: string }) =>
       client.document(documentId).add(body.value, body.entity_type),
     onSettled: () =>
@@ -66,18 +75,32 @@ export function useLayout(documentId: string | null) {
   });
 }
 
-/** A picture of a page, as an address for `<img>`; kept for a short while only. */
-export function usePagePicture(documentId: string, page: number, width: number, enabled: boolean) {
+/** The page as the export would leave it. `revision` names the state of the review it
+ * shows: another state, another picture. */
+export interface After {
+  mode: Mode;
+  revision: number;
+}
+
+/** A picture of a page, before or `after`, as an address for `<img>`; kept for a short
+ * while only. */
+export function usePagePicture(
+  documentId: string,
+  page: number,
+  width: number,
+  after: After | null,
+  enabled: boolean,
+) {
   return useQuery({
-    queryKey: ["page", documentId, page, width],
+    queryKey: ["page", documentId, page, width, after?.mode, after?.revision],
     queryFn: async () => {
-      const picture = await client.document(documentId).page(page, width);
+      const picture = await client.document(documentId).page(page, width, after?.mode);
       return `data:${picture.media_type};base64,${picture.data}`;
     },
     enabled,
     staleTime: Infinity,
     gcTime: 20_000,
-    placeholderData: keepPreviousData, // while a sharper one is drawn
+    placeholderData: keepPreviousData, // while a sharper or a newer one is drawn
     retry: false,
   });
 }
@@ -97,6 +120,7 @@ export function useSetAreas(documentId: string) {
   const queries = useQueryClient();
   const key = ["areas", documentId];
   return useMutation({
+    mutationKey: changing(documentId),
     scope: { id: `areas ${documentId}` },
     mutationFn: (areas: PageArea[]) => client.document(documentId).setAreas(areas),
     onMutate: (areas) => {

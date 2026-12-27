@@ -12,12 +12,17 @@ import numpy as np
 import pymupdf
 import pytest
 
-from engine.core.document_ir.models import DocumentFormat
+from engine.core.document_ir.models import DocumentFormat, DocumentIR
 from engine.core.pipeline import render
 from engine.core.pipeline.render import PageNotDrawn, PageRenderer
 from engine.parsers.base import SourceFile
 
-PDF, IMAGE = DocumentFormat.PDF, DocumentFormat.IMAGE
+
+def _empty(document_format: DocumentFormat) -> DocumentIR:
+    return DocumentIR(format=document_format, source_name="a", source_sha256="0" * 64, blocks=())
+
+
+PDF, IMAGE = _empty(DocumentFormat.PDF), _empty(DocumentFormat.IMAGE)
 
 
 def _source(text: str = "Invented text", rotation: int = 0) -> SourceFile:
@@ -101,11 +106,13 @@ def _instead(monkeypatch: pytest.MonkeyPatch, code: str) -> None:
     [
         "import os; os.abort()",
         "import time; time.sleep(60)",
-        "import sys; sys.stdout.buffer.write(bytes(7) + b'x' + b'\\xff'); sys.stdout.flush()",
+        "import sys; sys.stdout.buffer.write(b'P' + bytes(7) + b'x' + b'\\xff'); "
+        "sys.stdout.flush()",
+        "import sys; sys.stdout.buffer.write(b'X' + bytes(8)); sys.stdout.flush()",
         "import time; b = bytearray(400 * 2**20); b[::4096] = b'x' * len(b[::4096]); "
         "time.sleep(60)",
     ],
-    ids=["crash", "endless", "half an answer", "memory"],
+    ids=["crash", "endless", "half an answer", "another protocol", "memory"],
 )
 def test_a_child_that_goes_wrong_is_stopped(monkeypatch: pytest.MonkeyPatch, code: str) -> None:
     _instead(monkeypatch, code)

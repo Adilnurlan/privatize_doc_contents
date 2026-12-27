@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from engine.core.anonymization.anonymizer import ReplacementPlan
+from engine.core.anonymization.plan import ReplacementPlan
 from engine.core.detection.models import ProcessingWarning
 from engine.core.document_ir.models import DocumentIR
 from engine.parsers.base import SourceFile

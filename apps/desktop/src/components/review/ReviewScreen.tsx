@@ -279,6 +279,8 @@ function Review({ documentId, types: found, mode, onMode }: ReviewProps) {
           busy={busy}
           areas={painted}
           area={area}
+          mode={mode}
+          onMode={onMode}
           onArea={setArea}
           onPaint={paint}
           onRemoveArea={removeArea}

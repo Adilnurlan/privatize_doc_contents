@@ -301,10 +301,14 @@ class Document:
         layout: dict[str, Any] = self._client._call("GET", f"/documents/{self.id}/layout")
         return layout
 
-    def page_picture(self, number: int, *, width: int = 1200) -> bytes:
+    def page_picture(self, number: int, *, width: int = 1200, after: Mode | None = None) -> bytes:
         """A JPEG of a page (from 1), ``width`` pixels wide (100 to 3000). It shows what
-        the document says: keep it on this computer."""
+        the document says: keep it on this computer. With ``after``: the page as the
+        export would leave it now, the values replaced that way. Only the export itself
+        is checked."""
         path = f"/documents/{self.id}/pages/{int(number)}?width={int(width)}"
+        if after is not None:
+            path += f"&after={Mode(after).value}"
         return base64.b64decode(self._client._call("GET", path)["data"])
 
     def areas(self) -> list[PageArea]:

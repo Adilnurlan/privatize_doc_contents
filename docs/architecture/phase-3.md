@@ -46,7 +46,7 @@ page images of PDFs later.
 | `POST /documents/{id}/decisions` | approve / reject / back to pending, one occurrence or every one, a replacement |
 | `POST /documents/{id}/manual` `{value, entity_type}` | a value the detection missed, everywhere |
 | `GET /documents/{id}/layout` | page sizes, and where each detection is on them (ADR 0028, `no-store`) |
-| `GET /documents/{id}/pages/{n}?width=` | a picture of a page (`no-store`) |
+| `GET /documents/{id}/pages/{n}?width=&after=` | a picture of a page, as it is or, with `after=placeholder` or `blackout`, as the export would leave it (ADR 0029, `no-store`) |
 | `GET`, `POST /documents/{id}/areas` | areas of pages painted over by hand; POST replaces the whole list |
 | `POST /redact` `{document_id, output_path, mode, pending, allow_unsupported, overwrite}` | 202, export with verification |
 | `POST /process` `{path, output_path, …}` | 202, analyze and export without review |
@@ -225,7 +225,7 @@ decides on values and reads the document before and after.
 | `src/components/review/ValueList.tsx` | the values, by category; what a person should look at; search and add |
 | `src/components/review/ValueDetails.tsx` | the selected value: replacement, spellings, how it was found |
 | `src/components/review/BeforeAfter.tsx` | the text before and after, pages, occurrences, marking by hand |
-| `src/components/review/PageView.tsx` | the real pages (PDF, images): highlights, painting over areas |
+| `src/components/review/PageView.tsx` | the real pages (PDF, images), before and after: highlights, painting over areas |
 | `src/components/review/toolbar.tsx` | what both views share: occurrences, the page number, pages seen |
 | `src/review/areas.ts` | drawing, moving and resizing areas, tested the same way |
 | `src/review/model.ts` | the logic, tested with `npm test` (Node's own runner) |
@@ -255,6 +255,15 @@ decides on values and reads the document before and after.
   its corners, spread to every page, removed; arrows, Delete and "Отменить" work too. The
   area is dark but not solid on the screen, so that one sees what it covers; in the file
   the place is black and empty (ADR 0028).
+* **"Рядом / До / После" for pages (since 0.4.0).** "После" is the page as the export would
+  leave it, drawn by the engine with the export's own code (ADR 0029), so placeholders have
+  their real size and place. It is drawn again after each change of the review, once the
+  engine has the change; until then the older picture stays, marked "обновляется…". A window
+  1400 pixels wide or more opens with both pages, a narrower one with "До". The same clicks
+  and drags work on either page; the corners and the menu of an area are on "До" when both
+  are shown. It is still a preview: only the export checks the file.
+* **Turning pages (since 0.4.0).** "‹ ›" beside the page number, in both views, and the
+  keys ← →. While a painted area is chosen the keys move it; "Esc" lets go of it.
 * **Line ends of a PDF** inside a paragraph are shown as spaces, one for one, so offsets
   hold; a line clearly shorter than the block's longest keeps its end.
 * **Offsets.** The engine counts code points; the window converts them to UTF-16
@@ -286,8 +295,7 @@ Tests: `src/review/model.test.ts`, `e2e/review.spec.ts` (14, one on a PDF of twe
 
 ### Not yet (step 4)
 
-* The page after the export is not shown, only the page as it is: planned next. Then hints
-  where to look (pages with pictures, badly read text).
+* No hints where to look (pages with pictures, badly read text): planned next.
 * No pages for DOCX and XLSX: their layout is known only to Word and Excel.
 * No keyboard shortcuts.
 * Marking by hand does not find a value spread over two blocks (over a page break, say).

@@ -15,7 +15,7 @@ import threading
 from collections import OrderedDict
 from functools import cache
 
-from engine.ocr.base import OcrEngine, OcrError, OcrPage, OcrUnavailableError, OcrWord
+from engine.ocr.base import OcrEngine, OcrError, OcrPage, OcrSource, OcrUnavailableError, OcrWord
 
 __all__ = [
     "OCR_DISABLED_ENV",
@@ -23,6 +23,7 @@ __all__ = [
     "OcrEngine",
     "OcrError",
     "OcrPage",
+    "OcrSource",
     "OcrUnavailableError",
     "OcrWord",
     "default_ocr",
@@ -31,7 +32,9 @@ __all__ = [
 
 # Set to 1 to run without OCR (scanned pages then block export, as without an engine).
 OCR_DISABLED_ENV = "PRIVACY_ENGINE_NO_OCR"
-_CACHE_PAGES = 64
+# A page read in the review is read again by the export, and by its check: with fewer
+# than a long scan has, each of them would wait for OCR of the whole document anew.
+_CACHE_PAGES = 512
 
 
 class CachingOcr:

@@ -2,6 +2,7 @@ import Box from "@mui/joy/Box";
 import Button from "@mui/joy/Button";
 import Sheet from "@mui/joy/Sheet";
 import Stack from "@mui/joy/Stack";
+import ToggleButtonGroup from "@mui/joy/ToggleButtonGroup";
 import Typography from "@mui/joy/Typography";
 import {
   memo,
@@ -16,7 +17,7 @@ import {
 } from "react";
 
 import { errorBody } from "../../api/client";
-import { usePagePicture } from "../../api/review";
+import { type After, usePagePicture, useSettled } from "../../api/review";
 import type { DetectedEntity, Layout, PageArea, PageSize } from "../../api/types";
 import {
   between,
@@ -35,11 +36,15 @@ import {
   resized,
 } from "../../review/areas";
 import { isHidden, type ValueGroup } from "../../review/model";
+import type { Mode } from "../../settings";
 import { entityName, errorText, t } from "../../strings";
 import { currentOf, Occurrences, PageNumber, type Target, usePages } from "./toolbar";
 
-/** The height kept free above a page that was scrolled to. */
-const HEADS = 8;
+/** The height of the headings that stay above the pages. */
+const HEADS = 48;
+/** Below this width of the window two pages side by side are too small to read. */
+const WIDE = 1400;
+const GAP = 14; // pixels between the page before and after
 const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5];
 /** A pointer that moved less than this (in pixels) clicked. */
 const CLICK = 4;
@@ -52,6 +57,12 @@ export interface AreaTarget {
   from: "list" | "page";
 }
 
+type View = "both" | "before" | "after";
+type Side = "before" | "after";
+
+// States of the review, numbered for the pictures of the pages after.
+let revisions = 0;
+
 interface Props {
   documentId: string;
   layout: Layout;
@@ -61,6 +72,8 @@ interface Props {
   busy: boolean;
   areas: PageArea[];
   area: AreaTarget | null;
+  mode: Mode;
+  onMode: (mode: Mode) => void;
   onArea: (area: AreaTarget | null) => void;
   onPaint: (areas: PageArea[], message: string) => void;
   onRemoveArea: (area: PageArea) => void;
@@ -71,16 +84,23 @@ interface Props {
   children?: ReactNode;
 }
 
-/** The document's real pages: what was found is highlighted, and areas are painted over. */
+/** The document's real pages, before and after: what was found is highlighted, and areas
+ * are painted over. */
 export function PageView(props: Props) {
   const { documentId, layout, entities, group, target, busy, areas, area, onArea, onPaint, onRemoveArea } = props;
-  const { onPick, onStep, onHideHere, onSeen, children } = props;
+  const { mode, onMode, onPick, onStep, onHideHere, onSeen, children } = props;
   const scroller = useRef<HTMLDivElement>(null);
   const [painting, setPainting] = useState(true);
   const [zoom, setZoom] = useState(1);
+  const [view, setView] = useState<View>(() => (window.innerWidth < WIDE ? "before" : "both"));
+
+  // A new picture of the pages after for each state of the review, once the engine has it.
+  const revision = useMemo(() => ++revisions, [entities, areas]);
+  const settled = useSettled(documentId);
+  const after = useMemo<After>(() => ({ mode, revision }), [mode, revision]);
 
   const numbers = useMemo(() => layout.pages.map((_, i) => i + 1), [layout.pages]);
-  const { page, look, onScroll, toPage } = usePages(scroller, documentId, numbers, HEADS, onSeen, 0.4);
+  const { page, look, onScroll, toPage, turn } = usePages(scroller, documentId, numbers, HEADS, onSeen, 0.4);
   const marks = useMemo(() => marksByPage(entities, layout.places), [entities, layout.places]);
   const current = currentOf(group, target);
   const nowhere = current !== null && (layout.places[current.id] ?? []).length === 0;
@@ -94,7 +114,8 @@ export function PageView(props: Props) {
     observer.observe(box);
     return () => observer.disconnect();
   }, []);
-  const width = Math.round(Math.max(200, Math.min(room - 40, 860)) * zoom);
+  const free = view === "both" ? (room - 40 - GAP) / 2 : room - 40;
+  const width = Math.round(Math.max(200, Math.min(free, 860)) * zoom);
 
   // The same place stays on screen when the pages change size.
   const before = useRef({ width: 0, page: 1 });
@@ -166,7 +187,16 @@ export function PageView(props: Props) {
         >
           {t.review.paint}
         </Button>
-        <Occurrences group={group} target={target} busy={busy} onStep={onStep} onHideHere={onHideHere} />
+        <ToggleButtonGroup
+          size="sm"
+          value={view}
+          onChange={(_, next) => next !== null && setView(next)}
+          aria-label={t.review.view}
+        >
+          <Button value="both">{t.review.both}</Button>
+          <Button value="before">{t.review.before}</Button>
+          <Button value="after">{t.review.after}</Button>
+        </ToggleButtonGroup>
         <Box sx={{ flex: 1 }} />
         <Stack direction="row" alignItems="center" spacing={0.5}>
           <Button size="sm" variant="outlined" color="neutral" aria-label={t.review.zoomOut} disabled={zoom === ZOOMS[0]} onClick={() => step(-1)}>
@@ -179,24 +209,51 @@ export function PageView(props: Props) {
             +
           </Button>
         </Stack>
-        <PageNumber page={page} last={pages} onPage={toPage} />
       </Stack>
-      {(nowhere || painting) && (
-        <Typography level="body-xs" color={nowhere ? "warning" : "neutral"}>
-          {nowhere ? t.review.notOnPage : t.review.paintHint}
+      <Stack direction="row" alignItems="center" flexWrap="wrap" useFlexGap columnGap={1} rowGap={0.5}>
+        <Occurrences group={group} target={target} busy={busy} onStep={onStep} onHideHere={onHideHere} />
+        <Typography level="body-xs" color={nowhere ? "warning" : "neutral"} sx={{ flex: 1 }}>
+          {nowhere ? t.review.notOnPage : painting && group === null && t.review.paintHint}
         </Typography>
-      )}
+        <PageNumber page={page} last={pages} onPage={toPage} onTurn={turn} />
+      </Stack>
       <Sheet
         ref={scroller}
         variant="soft"
         data-testid="document-pages"
         data-painting={painting || undefined}
         onScroll={onScroll}
+        data-view={view}
         sx={PAPER}
       >
+        <div className="heads" style={{ minWidth: view === "both" ? 2 * width + GAP : width }}>
+          {view !== "after" && (
+            <div style={{ width }}>
+              <Typography level="title-sm">{t.review.before}</Typography>
+              <Typography level="body-xs">{t.review.beforeHint}</Typography>
+            </div>
+          )}
+          {view !== "before" && (
+            <div style={{ width }}>
+              <Typography level="title-sm">{t.review.after}</Typography>
+              <Typography level="body-xs" noWrap sx={{ flex: 1 }} title={t.review.afterPageHint}>
+                {t.review.afterPage}
+              </Typography>
+              <ToggleButtonGroup
+                size="sm"
+                value={mode}
+                onChange={(_, next) => next !== null && onMode(next)}
+                aria-label={t.review.replaceWith}
+              >
+                <Button value="placeholder">{t.review.placeholders}</Button>
+                <Button value="blackout">{t.review.blackout}</Button>
+              </ToggleButtonGroup>
+            </div>
+          )}
+        </div>
         {room > 0 &&
           layout.pages.map((size, i) => (
-            <PageSheet
+            <PageRow
               key={i}
               documentId={documentId}
               number={i + 1}
@@ -208,6 +265,9 @@ export function PageView(props: Props) {
               areas={byPage[i]}
               selected={chosen !== null && area?.page === i + 1 ? chosen.id : null}
               painting={painting}
+              view={view}
+              after={after}
+              settled={settled}
               on={handlers}
             />
           ))}
@@ -239,7 +299,32 @@ interface SheetHandlers {
   remove: (area: PageArea) => void;
 }
 
+interface RowProps extends Omit<SheetProps, "side" | "acting" | "near"> {
+  view: View;
+}
+
+/** One page: as it is, as it will be, or both side by side. */
+const PageRow = memo(function PageRow({ view, ...sheet }: RowProps) {
+  const row = useRef<HTMLElement>(null);
+  const near = useNear(row);
+  return (
+    <section ref={row} data-page={sheet.number}>
+      <Typography level="body-xs" sx={{ mb: 0.5 }}>{t.review.page(sheet.number)}</Typography>
+      <div className="row">
+        {view !== "after" && <PageSheet {...sheet} side="before" acting near={near} />}
+        {view !== "before" && <PageSheet {...sheet} side="after" acting={view === "after"} near={near} />}
+      </div>
+    </section>
+  );
+});
+
 interface SheetProps {
+  side: Side;
+  /** The chosen area has its corners and its menu here. */
+  acting: boolean;
+  near: boolean; // on screen, or almost
+  after: After;
+  settled: boolean;
   documentId: string;
   number: number;
   pages: number;
@@ -271,11 +356,18 @@ const place = (box: Shares) => ({
   height: `${100 * box.height}%`,
 });
 
-const PageSheet = memo(function PageSheet(props: SheetProps) {
+function PageSheet(props: SheetProps) {
+  const { side, acting, near, after, settled } = props;
   const { documentId, number, pages, size, width, marks, currentId, areas, selected, painting, on } = props;
   const sheet = useRef<HTMLDivElement>(null);
-  const near = useNear(sheet);
-  const picture = usePagePicture(documentId, number, pictureWidth(width, window.devicePixelRatio), near);
+  const done = side === "after";
+  const picture = usePagePicture(
+    documentId,
+    number,
+    pictureWidth(width, window.devicePixelRatio),
+    done ? after : null,
+    near && (!done || settled),
+  );
 
   const gesture = useRef<Gesture | null>(null);
   // What the gesture would leave: a new box, or the area as moved so far.
@@ -346,66 +438,67 @@ const PageSheet = memo(function PageSheet(props: SheetProps) {
   };
 
   return (
-    <section data-page={number}>
-      <Typography level="body-xs" sx={{ mb: 0.5 }}>{t.review.page(number)}</Typography>
-      <div
-        ref={sheet}
-        className="sheet"
-        data-testid={`page-${number}`}
-        style={{ width, aspectRatio: `${size.width} / ${size.height}` }}
-        onPointerDown={down}
-        onPointerMove={move}
-        onPointerUp={up}
-        onPointerCancel={cancel}
-      >
-        {picture.data !== undefined ? (
-          <img src={picture.data} alt={t.review.pageAlt(number)} draggable={false} />
-        ) : (
-          <div className="wait">
-            {picture.error ? (
-              <>
-                {errorText(errorBody(picture.error).code, errorBody(picture.error).message)}
-                <Button size="sm" variant="outlined" onClick={() => void picture.refetch()}>
-                  {t.review.pageAgain}
-                </Button>
-              </>
-            ) : (
-              t.review.pageLoading
-            )}
-          </div>
-        )}
-        {marks.map(({ entity, place: at }, i) => (
-          <span
-            key={`${entity.id}-${i}`}
-            className={entity.id === currentId ? "mark on" : "mark"}
-            style={place(at)}
-            data-entity={entity.id}
-            data-hidden={isHidden(entity)}
-            title={`${entityName(entity.entity_type)}: ${t.review.state[isHidden(entity) ? "all" : "none"]}`}
-          />
-        ))}
-        {areas.map((area) => (
-          <Area
-            key={area.id}
-            area={area}
-            box={draft?.id === area.id ? draft.box : area}
-            selected={area.id === selected}
-            page={number}
-            pages={pages}
-            menu={draft === null}
-            on={on}
-          />
-        ))}
-        {draft !== null && draft.id === null && <div className="draft" style={place(draft.box)} />}
-      </div>
-    </section>
+    <div
+      ref={sheet}
+      className={`sheet ${side}`}
+      data-testid={done ? `page-after-${number}` : `page-${number}`}
+      data-fresh={(picture.data !== undefined && !picture.isPlaceholderData) || undefined}
+      style={{ width, aspectRatio: `${size.width} / ${size.height}` }}
+      onPointerDown={down}
+      onPointerMove={move}
+      onPointerUp={up}
+      onPointerCancel={cancel}
+    >
+      {picture.data !== undefined ? (
+        <img src={picture.data} alt={t.review.pageAlt(number)} draggable={false} />
+      ) : (
+        <div className="wait">
+          {picture.error ? (
+            <>
+              {errorText(errorBody(picture.error).code, errorBody(picture.error).message)}
+              <Button size="sm" variant="outlined" onClick={() => void picture.refetch()}>
+                {t.review.pageAgain}
+              </Button>
+            </>
+          ) : (
+            t.review.pageLoading
+          )}
+        </div>
+      )}
+      {marks.map(({ entity, place: at }, i) => (
+        <span
+          key={`${entity.id}-${i}`}
+          className={entity.id === currentId ? "mark on" : "mark"}
+          style={place(at)}
+          data-entity={entity.id}
+          data-hidden={isHidden(entity)}
+          title={`${entityName(entity.entity_type)}: ${t.review.state[isHidden(entity) ? "all" : "none"]}`}
+        />
+      ))}
+      {areas.map((area) => (
+        <Area
+          key={area.id}
+          area={area}
+          box={draft?.id === area.id ? draft.box : area}
+          selected={area.id === selected}
+          acting={acting}
+          page={number}
+          pages={pages}
+          menu={draft === null}
+          on={on}
+        />
+      ))}
+      {draft !== null && draft.id === null && <div className="draft" style={place(draft.box)} />}
+      {done && picture.isPlaceholderData && <div className="note">{t.review.pageUpdating}</div>}
+    </div>
   );
-});
+}
 
 interface AreaProps {
   area: PageArea;
   box: Shares;
   selected: boolean;
+  acting: boolean;
   page: number;
   pages: number;
   menu: boolean;
@@ -420,11 +513,11 @@ const ARROWS: Record<string, [number, number]> = {
 };
 
 /** A painted area; the chosen one has corners to drag, a menu, and answers to keys. */
-function Area({ area, box, selected, page, pages, menu, on }: AreaProps) {
+function Area({ area, box, selected, acting, page, pages, menu, on }: AreaProps) {
   const element = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (selected) element.current?.focus({ preventScroll: true });
-  }, [selected]);
+    if (selected && acting) element.current?.focus({ preventScroll: true });
+  }, [selected, acting]);
 
   const keys = (event: KeyboardEvent) => {
     if (event.target !== element.current) return; // a button of the menu
@@ -436,6 +529,7 @@ function Area({ area, box, selected, page, pages, menu, on }: AreaProps) {
       on.remove(area);
     } else if (event.key === "Escape") {
       on.select(null, page);
+      element.current?.blur(); // the arrows turn pages again
     } else if (event.key === "Enter" || event.key === " ") {
       on.select(area.id, page);
     } else {
@@ -458,8 +552,8 @@ function Area({ area, box, selected, page, pages, menu, on }: AreaProps) {
       aria-pressed={selected}
       onKeyDown={keys}
     >
-      {selected && CORNERS.map((corner) => <i key={corner} data-corner={corner} className={corner} />)}
-      {selected && menu && (
+      {selected && acting && CORNERS.map((corner) => <i key={corner} data-corner={corner} className={corner} />)}
+      {selected && acting && menu && (
         <div
           className="menu"
           data-menu
@@ -517,7 +611,22 @@ const PAPER = {
   borderRadius: "md",
   px: 2,
   pb: 6,
-  "& section": { pt: 1, width: "max-content", mx: "auto" },
+  "& .heads": {
+    position: "sticky",
+    top: 0,
+    zIndex: 5,
+    display: "flex",
+    gap: `${GAP}px`,
+    width: "max-content",
+    mx: "auto",
+    py: 0.75,
+    backgroundColor: "neutral.softBg",
+    // The shadows of the pages below end beside the headings, not under them.
+    boxShadow: "-6px 0 var(--joy-palette-neutral-softBg), 6px 0 var(--joy-palette-neutral-softBg)",
+  },
+  "& .heads > div": { display: "flex", alignItems: "center", gap: 1, height: 34, minWidth: 0 },
+  "& section": { pb: 1, width: "max-content", mx: "auto" },
+  "& .row": { display: "flex", gap: `${GAP}px` },
   "& .sheet": {
     position: "relative",
     backgroundColor: "#fff", // paper, in the dark theme too
@@ -552,6 +661,21 @@ const PAPER = {
     border: "1.5px solid #111",
     cursor: "move",
     touchAction: "none",
+  },
+  // What the file will have there.
+  "& .after .area": { backgroundColor: "#000", borderColor: "#000" },
+  "& .after .mark, & .after .mark.on": { backgroundColor: "transparent", borderBottom: "none" },
+  "& .note": {
+    position: "absolute",
+    top: 6,
+    right: 6,
+    px: 1,
+    borderRadius: "sm",
+    fontSize: "xs",
+    backgroundColor: "background.popup",
+    color: "text.secondary",
+    boxShadow: "sm",
+    pointerEvents: "none",
   },
   "& .area:focus": { outline: "none" },
   "& .area.on, & .area:focus-visible": {

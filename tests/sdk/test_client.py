@@ -150,6 +150,10 @@ def test_painting_over_an_area_of_a_page(server: Server) -> None:
     assert document.page_picture(1, width=200).startswith(b"\xff\xd8\xff")
     area = PageArea(page=1, x=0.1, y=0.8, width=0.3, height=0.05)
     assert document.set_areas([area]) == [area] == document.areas()
+    before = document.page_picture(1, width=200)
+    after = document.page_picture(1, width=200, after=Mode.BLACKOUT)
+    assert after.startswith(b"\xff\xd8\xff")
+    assert after != before
     result = document.redact(server.documents / "signed.out.pdf")
     assert result.verified
     assert result.report.areas == 1
