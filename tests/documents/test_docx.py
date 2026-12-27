@@ -628,3 +628,123 @@ def test_cells_and_rows_in_content_controls_are_read_and_exported(wrapped: str) 
     outcome = export_document(loaded, _deterministic().analyze(loaded.document))
     assert outcome.report.verification.passed
     assert IIN not in _xml(outcome.data, "word/document.xml")
+
+
+# --- about which page ----------------------------------------------------------------
+
+_MARK = "<w:r><w:lastRenderedPageBreak/></w:r>"
+_BREAK = '<w:r><w:br w:type="page"/></w:r>'
+
+
+def _t(text: str) -> str:
+    return f"<w:r><w:t>{text}</w:t></w:r>"
+
+
+def _p(*runs: str, properties: str = "") -> str:
+    return f"<w:p><w:pPr>{properties}</w:pPr>{''.join(runs)}</w:p>"
+
+
+def _about_pages(*body: str) -> dict[str, int | None]:
+    from docx.oxml import parse_xml
+
+    document = docx.Document()
+    for i, xml in enumerate(body):
+        element = parse_xml(xml.replace(">", f" {_W}>", 1))
+        document.element.body.insert(i, element)
+    buffer = io.BytesIO()
+    document.save(buffer)
+    loaded = load_document(SourceFile("a.docx", buffer.getvalue()))
+    assert all(b.origin.page is None for b in loaded.document.blocks)  # never as exact
+    return {
+        b.text.strip(): b.origin.about_page
+        for b in loaded.document.blocks
+        if b.origin.part == "word/document.xml" and b.origin.paragraph
+    }
+
+
+def test_the_marks_of_word_say_about_which_page() -> None:
+    assert _about_pages(
+        _p(_t("one")),
+        _p(_MARK, _t("two")),
+        _p(_t("over the edge"), _MARK, _t(" of a page")),
+        _p(_t("three")),
+        # A break and the mark Word leaves behind it are one new page …
+        _p(_BREAK),
+        _p(_MARK, _t("four")),
+        # … and two breaks are an empty page.
+        _p(_BREAK, _MARK, _BREAK),
+        _p(_MARK, _t("six")),
+        _p(_MARK, _t("seven"), properties="<w:pageBreakBefore/>"),
+        _p(_t("still seven"), properties='<w:pageBreakBefore w:val="0"/>'),
+        _p(f"<w:del w:id='1' w:author='x'>{_BREAK}</w:del>", _t("not broken")),
+    ) == {
+        "one": 1,
+        "two": 2,
+        "over the edge of a page": 2,
+        "three": 3,
+        "four": 4,
+        "six": 6,
+        "seven": 7,
+        "still seven": 7,
+        "not broken": 7,
+    }
+
+
+def test_sections_start_pages_unless_continuous() -> None:
+    def ends(kind: str) -> str:
+        return f'<w:sectPr><w:type w:val="{kind}"/></w:sectPr>'
+
+    # How a section starts is written at its own end; the last one is the document's.
+    assert _about_pages(
+        _p(_t("first"), properties=ends("nextPage")),
+        _p(_t("second"), properties=ends("continuous")),
+        _p(_t("third"), properties=ends("nextPage")),
+        _p(_t("fourth")),
+    ) == {"first": 1, "second": 1, "third": 2, "fourth": 3}
+
+
+def test_a_row_is_on_the_page_where_it_begins() -> None:
+    def row(*cells: str) -> str:
+        return "<w:tr>" + "".join(f"<w:tc>{c}</w:tc>" for c in cells) + "</w:tr>"
+
+    table = "<w:tbl><w:tblPr/>" + "".join(
+        [
+            row(_p(_t("a1")), _p(_t("b1"))),
+            # Both cells go on over the same edge.
+            row(_p(_t("a2"), _MARK, _t("x")), _p(_t("b2")) + _p(_MARK, _t("b2 more"))),
+            row(_p(_t("a3")), _p(_t("b3"))),
+            # This one begins a page: some cells say so, some do not; one is a page longer.
+            row(_p(""), _p(_MARK, _t("b4")), _p(_MARK, _t("c4")), _p(_t("d4"), _MARK, _t("y"))),
+            row(_p(_t("a5"))),
+            row(_p(_MARK, _t("a6"))),
+        ]
+    )
+    pages = _about_pages(table + "</w:tbl>", _p(_t("after")))
+    assert pages == {
+        "a1": 1, "b1": 1,
+        "a2x": 1, "b2": 1, "b2 more": 1,
+        "a3": 2, "b3": 2,
+        "b4": 3, "c4": 3, "d4y": 3,
+        "a5": 4,
+        "a6": 5, "after": 5,
+    }  # fmt: skip
+
+
+def test_pages_are_not_made_up() -> None:
+    long = [_p(_t("word " * 400 + str(i))) for i in range(5)]
+    # No marks: the breaks alone are believed while the pages between them are possible.
+    assert set(_about_pages(_p(_t("a")), _p(_BREAK), _p(_t("b"))).values()) == {1, 2}
+    assert set(_about_pages(_p(_t("a")), _p(_BREAK), *long).values()) == {None}
+    assert set(_about_pages(_p(_t("a")), _p(_BREAK), *long, _p(_MARK, _t("b"))).values()) == {
+        1,
+        2,
+        3,
+    }
+    assert set(_about_pages(_p(_t("a")), _p(_t("b"))).values()) == {None}
+
+
+def test_a_text_box_is_on_the_page_of_its_paragraph() -> None:
+    box = f"<w:r><w:pict><w:txbxContent>{_p(_t('inside'))}</w:txbxContent></w:pict></w:r>"
+    assert _about_pages(_p(_t("a")), _p(_MARK, box, _t("b")), _p(_t("c"))) == {
+        "a": 1, "inside": 2, "b": 2, "c": 2,
+    }  # fmt: skip

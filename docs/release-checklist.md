@@ -205,8 +205,28 @@ model pack is that of 0.1.0.
 Run for it: pytest, 2128 passed; lint and types clean; the window's types, 58 unit and 48
 end-to-end tests; Rust, 13 passed, clippy clean; the bundle, 9 of 9; the SDKs against the
 packaged engine, 69 of 69; the offline check of the packaged application, passed; the
-signature. Not run again, since detection did not change: the benchmarks. Not done yet:
-starting the built application by hand.
+signature. Not run again, since detection did not change: the benchmarks. The built
+application was started by hand on 2026-12-27: `/health` ok, engine 0.1.5, offline and
+sandboxed. Its window was tried only in a browser, not in the application.
+
+## 0.7.0 (2026-12-27)
+
+A Word file is turned page by page in the review, with small pages beside it, about where
+Word broke it when it last saved the file (ADR 0031). Going to a place far away now ends
+exactly there. The engine is 0.1.6: blocks of a DOCX say about which page they are on
+(`about_page`, also in the SDKs). The model pack is that of 0.1.0.
+
+| File | Size | SHA-256 |
+| --- | --- | --- |
+| `Privacy Engine_0.7.0_aarch64.dmg` | 224 056 400 bytes | `f5e7b76577e69ba3551b7237b5ce56b8e004d6051ac89538e9c7294f0ed8861b` |
+| the packaged engine (`bundle.json`, `bundle_digest`) | 13 916 files | `41f25782bccd4302958dff6adeee997d32e190a0470bfe606d32bc8bbea4d7c3` |
+
+Run for it: pytest, 2133 passed; lint and types clean; the window's types, 63 unit and 51
+end-to-end tests; Rust, 13 passed, clippy clean; the bundle, 9 of 9; the SDKs against the
+packaged engine, 69 of 69; the offline check of the packaged application, passed; the
+signature. Not run again, since detection did not change: the benchmarks. Not tried: a file
+saved by Word itself, only synthetic ones with its marks. Not done yet: starting the built
+application by hand.
 
 ## Afterwards
 

@@ -316,6 +316,7 @@ class Entity:
 @dataclass(frozen=True)
 class BlockOrigin:
     page: int | None = None
+    about_page: int | None = None  # of a DOCX, which has no exact ones
     part: str | None = None
     sheet: str | None = _field(default=None, repr=False)
     cell: str | None = None
@@ -331,6 +332,7 @@ class BlockOrigin:
     def from_json(cls, data: JSON) -> BlockOrigin:
         return cls(
             page=data.get("page"),
+            about_page=data.get("about_page"),
             part=data.get("part"),
             sheet=data.get("sheet"),
             cell=data.get("cell"),

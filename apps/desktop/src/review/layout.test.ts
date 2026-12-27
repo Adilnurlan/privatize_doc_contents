@@ -3,10 +3,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { Block, BlockOrigin } from "../api/types.ts";
-import { chunkOfBlocks, layout, lettersOf, type Part, type Table } from "./layout.ts";
+import { blocksOf, chunkOfBlocks, layout, lettersOf, type Part, type Table } from "./layout.ts";
 
 const NOWHERE: BlockOrigin = {
   page: null,
+  about_page: null,
   part: null,
   sheet: null,
   cell: null,
@@ -37,6 +38,14 @@ const shape = (table: Table) =>
 test("pages follow each other; the rest has no page", () => {
   const parts = layout([block("a", { page: 1 }), block("b", { page: 1 }), block("c", { page: 2 }), block("d")]);
   assert.deepEqual(parts.map((p) => p.page), [1, 2, null]);
+});
+
+test("pages that are only about right say so, and cut a table between its rows", () => {
+  const at = (row: number, about_page: number) => cell(row, 1, { table: "t1", about_page });
+  const parts = layout([block("a", { about_page: 1 }), at(1, 1), at(2, 2), at(3, 2), block("c")]);
+  assert.deepEqual(parts.map((p) => [p.page, p.about]), [[1, true], [2, true], [null, false]]);
+  assert.deepEqual(tables(parts).map((t) => rowsOf(t).map((r) => r.number)), [[1], [2, 3]]);
+  assert.deepEqual(parts.map((p) => blocksOf(p).length), [2, 2, 1]);
 });
 
 test("a table between paragraphs is put back together", () => {

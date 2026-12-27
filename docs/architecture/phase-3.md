@@ -229,9 +229,11 @@ decides on values and reads the document before and after.
 | `src/components/review/TableRows.tsx` | rows of a table, before and after level with each other |
 | `src/components/review/Lazy.tsx` | draws a chunk when it is near the view, keeps the place while scrolling |
 | `src/components/review/PageView.tsx` | the real pages (PDF, images), before and after: highlights, painting over areas |
-| `src/components/review/Thumbnails.tsx` | every page, small, beside the pages |
+| `src/components/review/settle.ts` | keeps a place in view while what is around it is drawn |
+| `src/components/review/Thumbnails.tsx` | every page, small, beside the pages: pictures of a PDF, sketches of a DOCX |
 | `src/components/review/toolbar.tsx` | what both views share: occurrences, the page number, pages seen |
 | `src/review/layout.ts` | blocks into pages, sheets, tables and chunks, tested the same way |
+| `src/review/sketch.ts` | a page of a DOCX drawn very small, tested the same way |
 | `src/review/areas.ts` | drawing, moving and resizing areas, tested the same way |
 | `src/review/model.ts` | the logic, tested with `npm test` (Node's own runner) |
 | `src/api/review.ts` | `entities`, `blocks`, `decisions`, `manual`, `layout`, `pages`, `areas` |
@@ -258,6 +260,9 @@ decides on values and reads the document before and after.
   each row level before and after (ADR 0030). Sheets have their letters and numbers, a
   hidden sheet says so. A long table keeps its first row in view; a wide one scrolls
   sideways on both sides at once.
+* **Pages of a Word file (since 0.7.0)** come from the marks Word leaves in it, and are
+  called approximate everywhere (ADR 0031). They are turned and shown small like those of
+  a PDF. A file without marks has none.
 * **"Страница" (since 0.3.0)** shows a PDF or an image file as it is, and opens first for
   them; "Текст" is the view before and after. What will be hidden is highlighted, a click
   chooses the value in the list. A drag paints an area over: it can be moved, resized by
@@ -310,15 +315,15 @@ decides on values and reads the document before and after.
   the whole document is shown from the start; past 1500 blocks "Только фрагменты с
   находками" can filter it.
 
-Tests: `src/review/model.test.ts`, `src/review/layout.test.ts`, `e2e/review.spec.ts` (14, one
-on a PDF of twelve pages), `e2e/tables.spec.ts` (4),
+Tests: `src/review/*.test.ts`, `e2e/review.spec.ts` (14, one
+on a PDF of twelve pages), `e2e/tables.spec.ts` (4), `e2e/word-pages.spec.ts` (3),
 `tests/documents/test_other_text.py` (a whole clause, in every format).
 
 ### Not yet (step 4)
 
 * No hints where to look (pages with pictures, badly read text): planned next.
-* No pages for DOCX and XLSX: their layout is known only to Word and Excel. Planned:
-  approximate pages for DOCX, then headings, bold text, lists and pictures.
+* DOCX and XLSX do not look as in Word and Excel, which alone know their layout. Planned
+  for DOCX: headings, bold text, lists and pictures.
 * No keyboard shortcuts.
 * Marking by hand does not find a value spread over two blocks (over a page break, say).
   A selection over several paragraphs is not hidden; the window says to hide them one by

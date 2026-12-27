@@ -4,11 +4,12 @@ import Button from "@mui/joy/Button";
 import Input from "@mui/joy/Input";
 import Stack from "@mui/joy/Stack";
 import Typography from "@mui/joy/Typography";
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import type { DetectedEntity } from "../../api/types";
 import { isHidden, type ValueGroup } from "../../review/model";
 import { t } from "../../strings";
+import { settle } from "./settle";
 
 /** The occurrence to show; chosen in the document, it is in view already. */
 export interface Target {
@@ -57,7 +58,34 @@ export function Occurrences({ group, target, busy, onStep, onHideHere }: Occurre
   );
 }
 
+/** Fewer pages than this need no overview. */
+const MANY = 4;
+// Whether the small pages are shown; kept while the window is open.
+let lastSmall = true;
+
+/** The button that shows every page small, and whether they are shown. */
+export function useSmallPages(pages: number): { small: boolean; button: ReactNode } {
+  const [small, setSmall] = useState(lastSmall);
+  if (pages < MANY) return { small: false, button: null };
+  const button = (
+    <Button
+      size="sm"
+      variant={small ? "soft" : "outlined"}
+      color="neutral"
+      aria-pressed={small}
+      onClick={() => {
+        lastSmall = !small;
+        setSmall(!small);
+      }}
+    >
+      {t.review.thumbnails}
+    </Button>
+  );
+  return { small, button };
+}
+
 interface PageNumberProps {
+  about?: boolean; // the pages are only about right
   page: number;
   first?: number;
   last: number;
@@ -65,13 +93,15 @@ interface PageNumberProps {
   onTurn: (by: 1 | -1) => void;
 }
 
-export function PageNumber({ page, first = 1, last, onPage, onTurn }: PageNumberProps) {
+export function PageNumber({ about = false, page, first = 1, last, onPage, onTurn }: PageNumberProps) {
   const [typed, setTyped] = useState<string | null>(null);
   if (last <= 1) return null;
   return (
     <Stack direction="row" alignItems="center" spacing={0.75}>
       <TurnButton label={t.review.previousPage} sign="‹" disabled={page <= first} onClick={() => onTurn(-1)} />
-      <Typography level="body-sm">{t.review.pageShort}</Typography>
+      <Typography level="body-sm" title={about ? t.review.aboutPages : undefined}>
+        {about ? `≈ ${t.review.pageShort}` : t.review.pageShort}
+      </Typography>
       <Input
         size="sm"
         value={typed ?? String(page)}
@@ -173,9 +203,11 @@ export function usePages(
       const all = [...(box?.querySelectorAll<HTMLElement>("[data-page]") ?? [])];
       const part = all.find((p) => Number(p.dataset.page) >= wanted) ?? all[all.length - 1];
       if (box !== null && part !== undefined) {
-        box.scrollTop = part.offsetTop - heads + 1 + share * part.offsetHeight;
         const number = Number(part.dataset.page);
-        asked.current = { page: number, top: box.scrollTop };
+        settle(box, () => {
+          box.scrollTop = part.offsetTop - heads + 1 + share * part.offsetHeight;
+          asked.current = { page: number, top: box.scrollTop };
+        });
         setPage(number);
       }
     },

@@ -140,6 +140,8 @@ export interface DetectedEntity {
 
 export interface BlockOrigin {
   page: number | null;
+  /** The page it is about on, in a DOCX: that format has no exact ones. */
+  about_page: number | null;
   part: string | null;
   sheet: string | null;
   cell: string | null;

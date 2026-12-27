@@ -39,7 +39,7 @@ import type { Mode } from "../../settings";
 import { entityName, errorText, t } from "../../strings";
 import { place } from "./place";
 import { Thumbnails } from "./Thumbnails";
-import { currentOf, Occurrences, PageNumber, type Target, usePages } from "./toolbar";
+import { currentOf, Occurrences, PageNumber, type Target, usePages, useSmallPages } from "./toolbar";
 import { useNear } from "./useNear";
 
 /** The height of the headings that stay above the pages. */
@@ -61,11 +61,6 @@ export interface AreaTarget {
 
 type View = "both" | "before" | "after";
 type Side = "before" | "after";
-
-/** Fewer pages than this need no overview. */
-const MANY = 4;
-// Kept while the window is open.
-let lastSmall = true;
 
 // States of the review, numbered for the pictures of the pages after.
 let revisions = 0;
@@ -101,7 +96,6 @@ export function PageView(props: Props) {
   const [zoom, setZoom] = useState(1);
   const [view, setView] = useState<View>(() => (window.innerWidth < WIDE ? "before" : "both"));
 
-  const [small, setSmall] = useState(lastSmall);
 
   // A new picture of the pages after for each state of the review, once the engine has it.
   const revision = useMemo(() => ++revisions, [entities, areas]);
@@ -160,6 +154,7 @@ export function PageView(props: Props) {
   const now = useRef({ areas, onPaint, onArea, onPick, onRemoveArea });
   now.current = { areas, onPaint, onArea, onPick, onRemoveArea };
   const pages = layout.pages.length;
+  const { small, button: smallButton } = useSmallPages(pages);
   const handlers = useMemo<SheetHandlers>(
     () => ({
       select: (id, on) => now.current.onArea(id === null ? null : { id, page: on, from: "page" }),
@@ -220,20 +215,7 @@ export function PageView(props: Props) {
         </Stack>
       </Stack>
       <Stack direction="row" alignItems="center" flexWrap="wrap" useFlexGap columnGap={1} rowGap={0.5}>
-        {pages >= MANY && (
-          <Button
-            size="sm"
-            variant={small ? "soft" : "outlined"}
-            color="neutral"
-            aria-pressed={small}
-            onClick={() => {
-              lastSmall = !small;
-              setSmall(!small);
-            }}
-          >
-            {t.review.thumbnails}
-          </Button>
-        )}
+        {smallButton}
         <Occurrences group={group} target={target} busy={busy} onStep={onStep} onHideHere={onHideHere} />
         <Typography level="body-xs" color={nowhere ? "warning" : "neutral"} sx={{ flex: 1 }}>
           {nowhere ? t.review.notOnPage : painting && group === null && t.review.paintHint}
@@ -241,7 +223,7 @@ export function PageView(props: Props) {
         <PageNumber page={page} last={pages} onPage={toPage} onTurn={turn} />
       </Stack>
       <Stack direction="row" spacing={1} sx={{ flex: 1, minHeight: 0 }}>
-        {pages >= MANY && small && (
+        {small && (
           <Thumbnails
             documentId={documentId}
             sizes={layout.pages}

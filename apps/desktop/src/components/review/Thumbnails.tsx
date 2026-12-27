@@ -1,17 +1,20 @@
 // Every page, small: where something was found or painted over, which pages were on
 // screen, and the way to any of them.
 import Sheet from "@mui/joy/Sheet";
-import { memo, useEffect, useRef } from "react";
+import { memo, type ReactNode, type RefObject, useEffect, useMemo, useRef } from "react";
 
 import { useThumbnail } from "../../api/review";
-import type { PageArea, PageSize } from "../../api/types";
+import type { Block, DetectedEntity, PageArea, PageSize } from "../../api/types";
 import type { Mark } from "../../review/areas";
+import { blocksOf, type Part } from "../../review/layout";
 import { isHidden } from "../../review/model";
+import { HEIGHT, sketch, WIDTH as SKETCH } from "../../review/sketch";
 import { t } from "../../strings";
 import { place } from "./place";
 import { useNear } from "./useNear";
 
 const WIDTH = 64; // pixels, on screen
+const SCROLLER = "[data-testid=thumbnails]";
 
 interface Props {
   documentId: string;
@@ -24,12 +27,8 @@ interface Props {
 }
 
 export function Thumbnails({ documentId, sizes, marks, areas, page, seen, onPage }: Props) {
-  const list = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    list.current?.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" });
-  }, [page]);
   return (
-    <Sheet ref={list} role="group" variant="soft" aria-label={t.review.thumbnails} data-testid="thumbnails" sx={STRIP}>
+    <Strip page={page}>
       {sizes.map((size, i) => (
         <Thumbnail
           key={i}
@@ -43,6 +42,18 @@ export function Thumbnails({ documentId, sizes, marks, areas, page, seen, onPage
           onPage={onPage}
         />
       ))}
+    </Strip>
+  );
+}
+
+function Strip({ page, children }: { page: number; children: ReactNode }) {
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    list.current?.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" });
+  }, [page]);
+  return (
+    <Sheet ref={list} role="group" variant="soft" aria-label={t.review.thumbnails} data-testid="thumbnails" sx={STRIP}>
+      {children}
     </Sheet>
   );
 }
@@ -61,10 +72,35 @@ interface ThumbnailProps {
 const Thumbnail = memo(function Thumbnail(props: ThumbnailProps) {
   const { documentId, number, size, marks = [], areas, current, seen, onPage } = props;
   const element = useRef<HTMLButtonElement>(null);
-  const near = useNear(element, "[data-testid=thumbnails]", "200px 0px");
+  const near = useNear(element, SCROLLER, "200px 0px");
   const picture = useThumbnail(documentId, number, near);
   const hidden = marks.filter(({ entity }) => isHidden(entity));
   const label = t.review.thumbnail(number, seen, new Set(hidden.map((m) => m.entity.id)).size, areas.length);
+  return (
+    <Small element={element} ratio={size.width / size.height} {...{ number, label, seen, current, onPage }}>
+      {picture.data !== undefined && <img src={picture.data} alt="" draggable={false} />}
+      {hidden.map(({ place: at }, i) => (
+        <b key={i} className="found" style={place(at)} />
+      ))}
+      {areas.map((area) => (
+        <b key={area.id} className="painted" style={place(area)} />
+      ))}
+    </Small>
+  );
+});
+
+interface SmallProps {
+  element: RefObject<HTMLButtonElement | null>;
+  number: number;
+  ratio: number; // width to height
+  label: string;
+  seen: boolean;
+  current: boolean;
+  onPage: (page: number) => void;
+  children: ReactNode;
+}
+
+function Small({ element, number, ratio, label, seen, current, onPage, children }: SmallProps) {
   return (
     <button
       ref={element}
@@ -82,18 +118,73 @@ const Thumbnail = memo(function Thumbnail(props: ThumbnailProps) {
         {number}
         <i>{seen ? "✓" : ""}</i>
       </span>
-      <span className="small" style={{ width: WIDTH, aspectRatio: `${size.width} / ${size.height}` }}>
-        {picture.data !== undefined && <img src={picture.data} alt="" draggable={false} />}
-        {hidden.map(({ place: at }, i) => (
-          <b key={i} className="found" style={place(at)} />
-        ))}
-        {areas.map((area) => (
-          <b key={area.id} className="painted" style={place(area)} />
-        ))}
+      <span className="small" style={{ width: WIDTH, aspectRatio: ratio }}>
+        {children}
       </span>
     </button>
   );
+}
+
+interface SketchesProps {
+  parts: readonly Part[]; // one for each page
+  byBlock: ReadonlyMap<string, DetectedEntity[]>;
+  page: number;
+  seen: ReadonlySet<number>;
+  onPage: (page: number) => void;
+}
+
+/** The same for a document whose pages cannot be drawn (DOCX): where its text stands. */
+export function Sketches({ parts, byBlock, page, seen, onPage }: SketchesProps) {
+  return (
+    <Strip page={page}>
+      {parts.map((part) => (
+        <SketchedPage
+          key={part.key}
+          part={part}
+          byBlock={byBlock}
+          current={page === part.page}
+          seen={seen.has(part.page!)}
+          onPage={onPage}
+        />
+      ))}
+    </Strip>
+  );
+}
+
+interface SketchedPageProps {
+  part: Part;
+  byBlock: ReadonlyMap<string, DetectedEntity[]>;
+  current: boolean;
+  seen: boolean;
+  onPage: (page: number) => void;
+}
+
+const SketchedPage = memo(function SketchedPage({ part, byBlock, current, seen, onPage }: SketchedPageProps) {
+  const element = useRef<HTMLButtonElement>(null);
+  const near = useNear(element, SCROLLER, "200px 0px");
+  const hidden = useMemo(() => {
+    const of = (block: Block) => (byBlock.get(block.id) ?? []).filter(isHidden);
+    return { of, count: blocksOf(part).reduce((n, b) => n + of(b).length, 0) };
+  }, [part, byBlock]);
+  const drawn = useMemo(
+    () => (near ? sketch(part, (block) => hidden.of(block).map((e) => [e.start, e.end])) : null),
+    [near, part, hidden],
+  );
+  const label = t.review.thumbnail(part.page!, seen, hidden.count, 0);
+  return (
+    <Small element={element} number={part.page!} ratio={SKETCH / HEIGHT} {...{ label, seen, current, onPage }}>
+      {drawn !== null && (
+        <svg viewBox={`0 0 ${SKETCH} ${HEIGHT}`} aria-hidden>
+          <path d={drawn.grid} fill="#b9c0c8" />
+          <path d={drawn.words} fill="#8a929b" />
+          <path d={drawn.found} fill={FOUND} />
+        </svg>
+      )}
+    </Small>
+  );
 });
+
+const FOUND = "#f09000";
 
 const STRIP = {
   flex: "none",
@@ -131,9 +222,9 @@ const STRIP = {
     boxShadow: "xs",
   },
   "& button[aria-current] .small": { boxShadow: "0 0 0 2px var(--joy-palette-primary-solidBg)" },
-  "& img": { position: "absolute", inset: 0, width: "100%", height: "100%", display: "block" },
+  "& img, & svg": { position: "absolute", inset: 0, width: "100%", height: "100%", display: "block" },
   "& b": { position: "absolute" },
   // A line of text is about a pixel high here.
-  "& .found": { minWidth: 4, minHeight: 3, backgroundColor: "#f09000" },
+  "& .found": { minWidth: 4, minHeight: 3, backgroundColor: FOUND },
   "& .painted": { minWidth: 3, minHeight: 3, backgroundColor: "#111" },
 } as const;

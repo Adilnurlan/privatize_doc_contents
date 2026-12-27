@@ -23,7 +23,9 @@ import { t } from "../../strings";
 import { BlockRow, Caption, type Drawing } from "./BlockRow";
 import { Lazy } from "./Lazy";
 import { TABLE, TableRows } from "./TableRows";
-import { currentOf, Occurrences, PageNumber, type Target, usePages } from "./toolbar";
+import { settle } from "./settle";
+import { Sketches } from "./Thumbnails";
+import { currentOf, Occurrences, PageNumber, type Target, usePages, useSmallPages } from "./toolbar";
 import { TypeSelect } from "./ValueList";
 
 /** Past this many blocks, one may ask to see only those with detections. */
@@ -90,10 +92,12 @@ export function BeforeAfter(props: Props) {
   const lastPage = useMemo(() => Math.max(0, ...parts.map((p) => p.page ?? 0)), [parts]);
   const firstPage = useMemo(() => Math.min(lastPage, ...parts.flatMap((p) => p.page ?? [])), [parts, lastPage]);
   const pages = useMemo(
-    () => [...new Set(blocks.map((b) => b.origin.page).filter((p) => p !== null))],
+    () => [...new Set(blocks.map((b) => b.origin.page ?? b.origin.about_page).filter((p) => p !== null))],
     [blocks],
   );
-  const { page, onScroll, toPage, turn } = usePages(scroller, documentId, pages, HEADS, onSeen);
+  const about = useMemo(() => parts.filter((p) => p.about), [parts]);
+  const { small, button: smallButton } = useSmallPages(about.length);
+  const { page, seen, onScroll, toPage, turn } = usePages(scroller, documentId, pages, HEADS, onSeen);
   const current = currentOf(group, target);
   // Drawn wherever it is, so that it can be scrolled to.
   const wanted = current === null ? null : (chunkOf.get(current.block_id) ?? null);
@@ -104,18 +108,24 @@ export function BeforeAfter(props: Props) {
 
   // --- the chosen occurrence into view
   useEffect(() => {
-    if (target === null) return;
-    const frame = requestAnimationFrame(() => {
-      const box = scroller.current;
+    const box = scroller.current;
+    if (target === null || box === null) return;
+    const show = () => {
       const found = [
-        ...(box?.querySelectorAll<HTMLElement>(
-          `[data-entity="${target.id}"], [data-after~="${target.id}"]`,
-        ) ?? []),
+        ...box.querySelectorAll<HTMLElement>(`[data-entity="${target.id}"], [data-after~="${target.id}"]`),
       ].find((e) => e.offsetParent !== null);
-      const place = found ?? box?.querySelector(`[data-has~="${target.id}"]`);
+      const place = found ?? box.querySelector(`[data-has~="${target.id}"]`);
       place?.scrollIntoView({ block: target.from === "text" ? "nearest" : "center" });
+    };
+    let stop = () => {};
+    const frame = requestAnimationFrame(() => {
+      if (target.from === "text") show();
+      else stop = settle(box, show);
     });
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(frame);
+      stop();
+    };
   }, [target]);
 
   // --- the pieces of a wide table, before and after, scroll sideways together
@@ -180,6 +190,7 @@ export function BeforeAfter(props: Props) {
           <Button value="before">{t.review.before}</Button>
           <Button value="after">{t.review.after}</Button>
         </ToggleButtonGroup>
+        {smallButton}
         <Occurrences group={group} target={target} busy={busy} onStep={onStep} onHideHere={onHideHere} />
         <Box sx={{ flex: 1 }} />
         {many && (
@@ -191,72 +202,75 @@ export function BeforeAfter(props: Props) {
             onChange={(event) => setOnlyFound(event.target.checked)}
           />
         )}
-        <PageNumber page={page} first={firstPage} last={lastPage} onPage={toPage} onTurn={turn} />
+        <PageNumber about={about.length > 0} page={page} first={firstPage} last={lastPage} onPage={toPage} onTurn={turn} />
       </Stack>
 
-      <Box sx={{ position: "relative", flex: 1, minHeight: 0 }}>
-        <Sheet
-          ref={scroller}
-          variant="soft"
-          data-testid="document-text"
-          data-view={view}
-          data-mode={mode}
-          onMouseUp={takeSelection}
-          onScrollCapture={(event) => follow(event.target as HTMLElement)}
-          onScroll={() => {
-            if (picked !== null) setPicked(null);
-            onScroll();
-          }}
-          sx={PAPER}
-        >
-          <div className="row heads">
-            <div className="b">
-              <Typography level="title-sm">{t.review.before}</Typography>
-              <Typography level="body-xs">{t.review.beforeHint}</Typography>
+      <Stack direction="row" spacing={1} sx={{ flex: 1, minHeight: 0 }}>
+        {small && <Sketches parts={about} byBlock={byBlock} page={page} seen={seen} onPage={toPage} />}
+        <Box sx={{ position: "relative", flex: 1, minWidth: 0 }}>
+          <Sheet
+            ref={scroller}
+            variant="soft"
+            data-testid="document-text"
+            data-view={view}
+            data-mode={mode}
+            onMouseUp={takeSelection}
+            onScrollCapture={(event) => follow(event.target as HTMLElement)}
+            onScroll={() => {
+              if (picked !== null) setPicked(null);
+              onScroll();
+            }}
+            sx={PAPER}
+          >
+            <div className="row heads">
+              <div className="b">
+                <Typography level="title-sm">{t.review.before}</Typography>
+                <Typography level="body-xs">{t.review.beforeHint}</Typography>
+              </div>
+              <div className="a">
+                <Typography level="title-sm">{t.review.after}</Typography>
+                <Typography level="body-xs" sx={{ flex: 1 }} title={t.review.afterHint}>
+                  {t.review.preview}
+                </Typography>
+                <ToggleButtonGroup
+                  size="sm"
+                  value={mode}
+                  onChange={(_, next) => next !== null && onMode(next)}
+                  aria-label={t.review.replaceWith}
+                >
+                  <Button value="placeholder">{t.review.placeholders}</Button>
+                  <Button value="blackout">{t.review.blackout}</Button>
+                </ToggleButtonGroup>
+              </div>
             </div>
-            <div className="a">
-              <Typography level="title-sm">{t.review.after}</Typography>
-              <Typography level="body-xs" sx={{ flex: 1 }} title={t.review.afterHint}>
-                {t.review.preview}
-              </Typography>
-              <ToggleButtonGroup
-                size="sm"
-                value={mode}
-                onChange={(_, next) => next !== null && onMode(next)}
-                aria-label={t.review.replaceWith}
-              >
-                <Button value="placeholder">{t.review.placeholders}</Button>
-                <Button value="blackout">{t.review.blackout}</Button>
-              </ToggleButtonGroup>
-            </div>
-          </div>
-          {parts.map((part, n) => (
-            <section key={part.key} data-page={part.page ?? undefined}>
-              <Caption text={titleOf(part)} edge />
-              {part.pieces.map((piece, i) => {
-                const drawn = (key: string) => key === wanted || (n === 0 && i === 0 && key.endsWith(".0"));
-                return piece.kind === "text" ? (
-                  piece.chunks.map((chunk) => (
-                    <Lazy key={chunk.key} scroller={scroller} height={chunk.height} drawn={drawn(chunk.key)}>
-                      {() => chunk.items.map((block) => <BlockRow key={block.id} block={block} drawing={drawing} />)}
-                    </Lazy>
-                  ))
-                ) : (
-                  <TableRows
-                    key={i}
-                    table={piece.table}
-                    drawing={drawing}
-                    scroller={scroller}
-                    drawn={drawn}
-                    place={place}
-                  />
-                );
-              })}
-            </section>
-          ))}
-        </Sheet>
-        {group !== null && <Places group={group} blocks={blocks} onStep={onStep} />}
-      </Box>
+            {parts.map((part, n) => (
+              <section key={part.key} data-page={part.page ?? undefined}>
+                <Caption text={titleOf(part)} edge />
+                {part.pieces.map((piece, i) => {
+                  const drawn = (key: string) => key === wanted || (n === 0 && i === 0 && key.endsWith(".0"));
+                  return piece.kind === "text" ? (
+                    piece.chunks.map((chunk) => (
+                      <Lazy key={chunk.key} scroller={scroller} height={chunk.height} drawn={drawn(chunk.key)}>
+                        {() => chunk.items.map((block) => <BlockRow key={block.id} block={block} drawing={drawing} />)}
+                      </Lazy>
+                    ))
+                  ) : (
+                    <TableRows
+                      key={i}
+                      table={piece.table}
+                      drawing={drawing}
+                      scroller={scroller}
+                      drawn={drawn}
+                      place={place}
+                    />
+                  );
+                })}
+              </section>
+            ))}
+          </Sheet>
+          {group !== null && <Places group={group} blocks={blocks} onStep={onStep} />}
+        </Box>
+      </Stack>
 
       {picked !== null && (
         <Sheet
@@ -360,7 +374,7 @@ function useStableByBlock(entities: DetectedEntity[]): Map<string, DetectedEntit
 }
 
 function titleOf(part: Part): string {
-  if (part.page !== null) return t.review.page(part.page);
+  if (part.page !== null) return part.about ? t.review.aboutPage(part.page) : t.review.page(part.page);
   if (part.sheet === null) return "";
   const what = part.hidden ? t.review.hiddenSheet : t.review.sheet;
   return part.named ? what : `${what} «${part.sheet}»`;
@@ -411,6 +425,7 @@ const PAPER = {
   "& section": { mb: 1.5 },
   // Chunks drawn above the view would move it: Lazy keeps it where it was.
   overflowAnchor: "none",
+  scrollPaddingTop: HEADS,
   "& .text, & .note": { backgroundColor: "background.surface", px: 2 },
   "& .text": {
     py: 0.5,

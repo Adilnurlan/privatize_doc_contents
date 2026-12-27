@@ -84,6 +84,7 @@ text in Phase 1). Detection, review and placeholders are unchanged from Phase 1.
 |---|---|
 | `engine/parsers/ooxml/package.py` | safe ZIP and XML reading, faithful rewriting (shared with XLSX) |
 | `engine/parsers/docx.py` | blocks from every place text hides, slots, warnings |
+| `engine/parsers/docx_pages.py` | about which page a paragraph is on (ADR 0031) |
 | `engine/exporters/docx.py` | replacements onto XML text nodes, identity removal, thumbnail removal |
 
 * **Departure from the plan:** python-docx is not used to read or save. Saving through

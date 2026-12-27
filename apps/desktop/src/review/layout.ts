@@ -48,6 +48,7 @@ export type Piece = { kind: "text"; chunks: Chunk<Block>[] } | { kind: "table"; 
 export interface Part {
   key: string;
   page: number | null;
+  about: boolean; // the page is only about right (DOCX)
   sheet: string | null;
   hidden: boolean; // a hidden sheet
   named: boolean; // a sheet whose name is among its pieces
@@ -77,15 +78,16 @@ interface Options {
 }
 
 export function layout(blocks: readonly Block[], { found = null, longest = () => 0 }: Options = {}): Part[] {
-  const parts: { key: string; page: number | null; sheet: string | null; blocks: Block[] }[] = [];
+  const parts: (Pick<Part, "key" | "page" | "about" | "sheet"> & { blocks: Block[] })[] = [];
   const sheets = new Map<string, (typeof parts)[number]>();
   for (const block of blocks) {
-    const page = block.origin.page ?? null;
+    const page = block.origin.page ?? block.origin.about_page;
+    const about = block.origin.page === null && page !== null;
     const sheet = block.origin.sheet ?? null;
     // A sheet's name comes with the workbook, its comments after all cells.
     let part = sheet !== null ? sheets.get(sheet) : parts[parts.length - 1];
     if (part === undefined || part.page !== page || part.sheet !== sheet) {
-      part = { key: `${parts.length}`, page, sheet, blocks: [] };
+      part = { key: `${parts.length}`, page, about, sheet, blocks: [] };
       parts.push(part);
       if (sheet !== null) sheets.set(sheet, part);
     }
@@ -119,6 +121,16 @@ export function chunkOfBlocks(parts: readonly Part[]): Map<string, string | null
     for (const chunk of piece.table.chunks) chunk.items.forEach((row) => add(row, chunk.key));
   }
   return result;
+}
+
+/** The blocks a part shows, in order. */
+export function blocksOf(part: Part): Block[] {
+  const ofRow = (row: Row) => row.cells.flatMap((cell) => cell.blocks);
+  return part.pieces.flatMap((piece) =>
+    piece.kind === "text"
+      ? piece.chunks.flatMap((chunk) => chunk.items)
+      : [...(piece.table.head ? ofRow(piece.table.head) : []), ...piece.table.chunks.flatMap((c) => c.items.flatMap(ofRow))],
+  );
 }
 
 /** "A" for 1, "AB" for 28. */

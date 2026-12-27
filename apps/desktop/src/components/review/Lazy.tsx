@@ -33,7 +33,9 @@ export function Lazy({ scroller, height, drawn, children }: Props) {
     const [own, box] = [element.current!, scroller.current];
     if (!shown || box === null) return;
     const wrong = own.offsetHeight - known.current;
-    if (wrong !== 0 && own.getBoundingClientRect().top + known.current <= box.getBoundingClientRect().top) {
+    // The headings that stay above the text cover this much of it.
+    const top = box.getBoundingClientRect().top + (parseFloat(getComputedStyle(box).scrollPaddingTop) || 0);
+    if (wrong !== 0 && own.getBoundingClientRect().top + known.current <= top) {
       box.scrollTop += wrong;
     }
     known.current = own.offsetHeight;

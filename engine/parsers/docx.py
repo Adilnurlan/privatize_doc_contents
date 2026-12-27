@@ -47,6 +47,7 @@ from engine.core.detection.models import ProcessingWarning
 from engine.core.document_ir.models import BlockKind, BlockOrigin, DocumentFormat
 from engine.ocr.base import OcrSource
 from engine.parsers.base import DocumentError, ParseResult, SourceFile
+from engine.parsers.docx_pages import pages_of
 from engine.parsers.ooxml.model import (
     APP_TYPE,
     CORE_TYPE,
@@ -194,9 +195,12 @@ def _read_story(model: DocxModel, part: str, story_kind: BlockKind) -> None:
     root = model.package.xml(part).getroot()
     # Keyed by the element itself: that keeps lxml's proxy alive, so it stays the same.
     tables: dict[etree._Element, _Table] = {}
+    pages = pages_of(root) if part == model.main_part else {}
     for number, paragraph in enumerate(root.iter(w("p")), 1):
         base = f"{short_name(part)}#p{number}"
         kind, origin = _paragraph_context(paragraph, story_kind, part, number, tables)
+        if paragraph in pages:
+            origin = origin.model_copy(update={"about_page": pages[paragraph]})
         items = list(_paragraph_items(paragraph))
         has_deleted = any(deleted for _, _, deleted in items)
         current = [piece for piece, inserted, deleted in items if not deleted and _is_text(piece)]

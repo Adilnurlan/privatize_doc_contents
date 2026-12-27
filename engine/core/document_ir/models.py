@@ -92,6 +92,9 @@ class BlockOrigin(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     page: int | None = Field(default=None, ge=1)
+    # The page it is about on, where the format has none (DOCX): for finding one's way in
+    # the review, never for a report or a location.
+    about_page: int | None = Field(default=None, ge=1)
     # Package part, e.g. "word/header2.xml" (DOCX, XLSX).
     part: str | None = None
     sheet: str | None = Field(default=None, repr=False)  # sheet names can be sensitive
