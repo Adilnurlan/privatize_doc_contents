@@ -12,6 +12,13 @@ test("a category turned off is not looked for", async ({ app }) => {
   await expect(card).not.toContainText("IP-адреса");
 });
 
+test("the settings say where any other text is hidden", async ({ app }) => {
+  await app.go("Настройки");
+  const card = app.page.getByTestId("settings-categories");
+  await expect(card).toContainText("Другое: любой текст");
+  await expect(card.getByRole("checkbox", { name: "Другое" })).toHaveCount(0); // nothing to look for
+});
+
 test("settings survive a restart and can be reset", async ({ app }) => {
   await app.go("Настройки");
   await app.page.getByLabel("БИК").check();

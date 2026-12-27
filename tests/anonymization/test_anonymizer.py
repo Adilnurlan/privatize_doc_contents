@@ -141,6 +141,49 @@ def test_manual_entity_is_found_across_a_line_break(deterministic: Analyzer) -> 
     assert result.report.verification.passed
 
 
+def test_other_text_leaves_the_detections_inside_it(deterministic: Analyzer) -> None:
+    clause = "Скидка 15 % действует для ИИН 900101300126 до конца года."
+    document, analysis = analyze(deterministic, f"Пункт 1.\n\n{clause}\n\nПункт 2.")
+    assert add_manual_entity(document, analysis, clause, "OTHER") == 1
+    result = anonymize(document, analysis)
+    assert result.text == "Пункт 1.\n\n[OTHER_001]\n\nПункт 2."
+    assert result.report.verification.passed
+    # Kept after all: the identifier inside is still hidden.
+    other = next(e for e in analysis.entities if e.entity_type == "OTHER")
+    set_status(analysis, other.id, ReviewStatus.REJECTED)
+    assert "для ИИН [KZ_IIN_001] до конца года" in anonymize(document, analysis).text
+    # Nor does a value marked later lose it, or the text its decision.
+    add_manual_entity(document, analysis, "Пункт", "OTHER")
+    add_manual_entity(document, analysis, "Скидка", "ROLE")
+    text = anonymize(document, analysis).text
+    assert "[ROLE_001] 15 % действует для ИИН [KZ_IIN_001]" in text
+    # Hiding a part of the kept text hides that part only.
+    add_manual_entity(document, analysis, "конца года.", "OTHER")
+    text = anonymize(document, analysis).text
+    assert "15 % действует для ИИН [KZ_IIN_001] до [OTHER_" in text
+
+
+def test_other_text_is_found_whatever_its_case_and_neighbours(deterministic: Analyzer) -> None:
+    source = "СРОК ОПЛАТЫ: пять дней.Срок оплаты не продлевается. Сроки иные."
+    document, analysis = analyze(deterministic, source)
+    assert add_manual_entity(document, analysis, "Срок оплаты", "OTHER") == 2
+    assert add_manual_entity(document, analysis, "пять дней.", "OTHER") == 1
+    result = anonymize(document, analysis)
+    assert result.text == "[OTHER_001]: [OTHER_002][OTHER_001] не продлевается. Сроки иные."
+    assert result.report.verification.passed
+
+
+def test_marking_a_value_leaves_earlier_decisions_alone(deterministic: Analyzer) -> None:
+    document, analysis = analyze(deterministic, "Проект Альфа и проект Бета.")
+    add_manual_entity(document, analysis, "Альфа", "OTHER")
+    set_status(analysis, analysis.entities[0].id, ReviewStatus.REJECTED)
+    add_manual_entity(document, analysis, "Бета", "OTHER")
+    assert anonymize(document, analysis).text == "Проект Альфа и проект [OTHER_002]."
+    # Marked again, it is hidden again.
+    add_manual_entity(document, analysis, "Альфа", "OTHER")
+    assert anonymize(document, analysis).text == "Проект [OTHER_001] и проект [OTHER_002]."
+
+
 def test_manual_entity_overrides_contained_detection(deterministic: Analyzer) -> None:
     text = "Счёт клиента KZ-900101300126-01 закрыт."
     document, analysis = analyze(deterministic, text)

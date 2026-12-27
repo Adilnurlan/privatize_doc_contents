@@ -43,6 +43,7 @@ export default function App() {
   const [screen, setScreen] = useState<Screen>("dashboard");
   // The document open in review and export.
   const [current, setCurrent] = useState<string | null>(null);
+  // What to look for. The review adds OTHER, which is only marked by hand.
   const types =
     engine.kind === "ready"
       ? engine.health.entity_types.filter((type) => !INTERNAL_TYPES.has(type))

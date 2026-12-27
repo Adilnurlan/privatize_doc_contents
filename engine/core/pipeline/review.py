@@ -24,6 +24,7 @@ from engine.core.detection.entity_types import (
     KZ_IIN,
     KZ_PASSPORT,
     ORGANIZATION,
+    OTHER,
     PAYMENT_CARD,
     PHONE_NUMBER,
     RU_BANK_ACCOUNT,
@@ -183,14 +184,23 @@ def add_manual_entity(
     A date of birth is also marked wherever the same date is written another way: a
     spreadsheet shows "13.03.1998" for a date cell the document holds as "1998-03-13".
     Occurrences overlapping an existing detection replace it: a person's explicit choice
-    wins over automatic detection. Returns the number of occurrences added.
+    wins over automatic detection. OTHER, any text at all (a whole clause, say), leaves
+    the detections inside it alone: whoever keeps the text after all does not let the
+    names in it through. It is looked for whatever its case ("Срок", "срок"), as the
+    export's verification will. Returns the number of occurrences added.
     """
     value = value.strip()
     if not value:
         raise ValueError("empty value")
     analysis.check_against(document)
     words = r"\s+".join(regex.escape(word) for word in value.split())
-    pattern = regex.compile(rf"{NOT_AFTER_WORD}{words}{NOT_BEFORE_WORD}")
+    if entity_type == OTHER:
+        # A sentence may stand right against the next one: "договора.Стороны".
+        before = NOT_AFTER_WORD if value[0].isalnum() else ""
+        after = NOT_BEFORE_WORD if value[-1].isalnum() else ""
+        pattern = regex.compile(f"{before}{words}{after}", regex.IGNORECASE)
+    else:
+        pattern = regex.compile(rf"{NOT_AFTER_WORD}{words}{NOT_BEFORE_WORD}")
     readings = date_keys(value) if entity_type == DATE_OF_BIRTH else frozenset()
     added: list[DetectedEntity] = []
     for block in document.blocks:
@@ -220,8 +230,17 @@ def add_manual_entity(
             )
     if not added:
         return 0
-    entities = resolve_conflicts([*analysis.entities, *added], document)
-    _approve_merged_manual(entities)
+    other = [e for e in analysis.entities if e.entity_type == OTHER]
+    values = [e for e in analysis.entities if e.entity_type != OTHER]
+    if entity_type == OTHER:
+        # A text kept earlier does not come back whole because a part of it is hidden.
+        other = [e for e in other if not (_is_rejected(e) and _overlaps_partly(e, added))]
+        other = resolve_conflicts([*other, *added], document)
+        _approve_merged_manual(other, added)
+    else:
+        values = resolve_conflicts([*values, *added], document)
+        _approve_merged_manual(values, added)
+    entities = [*values, *other]
     fill_missing_placeholders(entities, document)
     order = {block.id: index for index, block in enumerate(document.blocks)}
     entities.sort(key=lambda e: (order[e.block_id], e.start))
@@ -229,8 +248,31 @@ def add_manual_entity(
     return len(added)
 
 
-def _approve_merged_manual(entities: Iterable[DetectedEntity]) -> None:
-    # A manual span merged with an automatic one keeps the manual decision.
+def _is_rejected(entity: DetectedEntity) -> bool:
+    return entity.status is ReviewStatus.REJECTED
+
+
+def _overlaps_partly(entity: DetectedEntity, added: Iterable[DetectedEntity]) -> bool:
+    return any(
+        a.block_id == entity.block_id
+        and a.start < entity.end
+        and entity.start < a.end
+        and (a.start, a.end) != (entity.start, entity.end)
+        for a in added
+    )
+
+
+def _approve_merged_manual(
+    entities: Iterable[DetectedEntity], added: Iterable[DetectedEntity]
+) -> None:
+    # A manual span merged with another keeps the decision just made; values marked by
+    # hand elsewhere keep theirs.
+    spans: dict[str, list[tuple[int, int]]] = {}
+    for entity in added:
+        spans.setdefault(entity.block_id, []).append((entity.start, entity.end))
     for entity in entities:
-        if entity.detection_method is DetectionMethod.MANUAL:
+        if entity.detection_method is DetectionMethod.MANUAL and any(
+            start < entity.end and entity.start < end
+            for start, end in spans.get(entity.block_id, ())
+        ):
             entity.status = ReviewStatus.APPROVED

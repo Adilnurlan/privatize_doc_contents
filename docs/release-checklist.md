@@ -110,6 +110,24 @@ Run for it: pytest, 2045 passed; lint and types clean; the window's types, 39 un
 end-to-end tests; Rust, 13 passed, clippy clean; the bundle, 9 of 9; the SDKs against the
 packaged engine, 60 of 60; the offline check of the packaged application, passed; the
 signature. Not run again, since detection did not change: the benchmarks and the hostile
+documents. The built application was started: `/health` answers, offline and sandboxed.
+
+## 0.2.1 (2026-12-27)
+
+The category "Другое" (`OTHER`): any text hidden by hand in the review
+(`docs/architecture/phase-3.md`, step 4). The engine is 0.1.2: it takes a text of up to
+5000 characters and keeps the detections inside it. The SDKs (only a comment changed) and
+the model pack are those of 0.1.0.
+
+| File | Size | SHA-256 |
+| --- | --- | --- |
+| `Privacy Engine_0.2.1_aarch64.dmg` | 223 951 288 bytes | `5d5a52be42095c64dcbac6f85e0ec273bc06e96845c1f32fefb5724a7d67596c` |
+| the packaged engine (`bundle.json`, `bundle_digest`) | 13 904 files | `3ed21a7aae03bdb1fc95c66899df8c59aa9163986c4692128bfb28c8ad11cf24` |
+
+Run for it: pytest, 2058 passed; lint and types clean; the window's types, 41 unit and 37
+end-to-end tests; Rust, 13 passed, clippy clean; the bundle, 9 of 9; the SDKs against the
+packaged engine, 60 of 60; the offline check of the packaged application, passed; the
+signature. Not run again, since detection did not change: the benchmarks and the hostile
 documents. Not done yet: starting the built application by hand.
 
 ## Afterwards

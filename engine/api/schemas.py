@@ -97,7 +97,7 @@ class DecisionsResult(BaseModel):
 
 
 class ManualEntityRequest(_Request):
-    value: str = Field(min_length=1, max_length=500)
+    value: str = Field(min_length=1, max_length=5000)  # up to a clause of a contract
     entity_type: EntityType
 
 

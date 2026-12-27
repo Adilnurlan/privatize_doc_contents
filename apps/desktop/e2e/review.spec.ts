@@ -95,6 +95,43 @@ for (const [name, column] of [["before", "b"], ["after", "a"]] as const) {
   });
 }
 
+test("any text can be hidden as «Другое»: a paragraph by a triple click", async ({ app }) => {
+  await review(app);
+  const picked = app.page.getByTestId("picked");
+  const title = "Договор оказания услуг № 7-2026";
+  await app.page.locator(".b.text", { hasText: title }).click({ clickCount: 3 });
+  await expect(picked.getByTestId("picked-value")).toHaveText(title);
+  await expect(picked).toContainText("1 место");
+  await picked.getByRole("combobox").click();
+  await app.page.getByRole("option", { name: "Другое" }).click();
+  await picked.getByRole("button", { name: "Скрыть везде" }).click();
+  await expect(app.after().filter({ hasText: title })).toHaveCount(0);
+  await expect(app.after().filter({ hasText: "[OTHER_001]" })).toHaveCount(1);
+  await expect(app.page.getByTestId("values-OTHER")).toContainText("Другое");
+
+  // A passage is offered as «Другое» at once; the values in it stay found.
+  await app.mark("900101300123").click({ clickCount: 3 }); // its line
+  await expect(picked.getByRole("combobox")).toHaveText("Другое");
+  await picked.getByRole("button", { name: "Скрыть везде" }).click();
+  await expect(app.after().filter({ hasText: "[OTHER_002]" })).toHaveCount(1);
+  await expect(app.after().filter({ hasText: "[KZ_IIN_001]" })).toHaveCount(0);
+  await app.page.getByTestId("values-OTHER").getByTestId("value-row").filter({ hasText: "ИИН" }).getByRole("switch").click();
+  await expect(app.after().filter({ hasText: "[KZ_IIN_001]" })).toHaveCount(1);
+});
+
+test("a selection over several paragraphs is explained", async ({ app }) => {
+  await review(app);
+  const from = (await app.page.locator(".b.text", { hasText: "Договор оказания" }).boundingBox())!;
+  const to = (await app.page.locator(".b.text", { hasText: "Сервер отчётов" }).boundingBox())!;
+  await app.page.mouse.move(from.x + 40, from.y + 12);
+  await app.page.mouse.down();
+  await app.page.mouse.move(to.x + 90, to.y + 12, { steps: 8 });
+  await app.page.mouse.up();
+  await expect(app.page.getByTestId("picked")).toContainText("Выделено несколько абзацев");
+  await app.page.keyboard.press("Escape");
+  await expect(app.page.getByTestId("picked")).toHaveCount(0);
+});
+
 test("a missed value can be typed instead", async ({ app }) => {
   await review(app);
   const search = app.page.getByLabel("Найти или добавить");

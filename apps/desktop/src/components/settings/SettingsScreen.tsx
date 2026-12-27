@@ -1,3 +1,4 @@
+import Box from "@mui/joy/Box";
 import Button from "@mui/joy/Button";
 import Card from "@mui/joy/Card";
 import Checkbox from "@mui/joy/Checkbox";
@@ -18,6 +19,7 @@ import { installModels } from "../../api/engine";
 import { deleteAllMappings, useRefreshMappings } from "../../api/mappings";
 import type { Health } from "../../api/types";
 import { modelLines } from "../../models";
+import { OTHER } from "../../review/model";
 import { mappingDays, type Mode, type PendingPolicy, type Settings } from "../../settings";
 import { entityName, errorText, t } from "../../strings";
 
@@ -47,7 +49,9 @@ export function SettingsScreen({ settings, onChange, health, types, onEngineRest
       <Card variant="outlined" data-testid="settings-categories">
         <Typography level="title-md">{t.settings.categories}</Typography>
         <Typography level="body-sm">{t.settings.categoriesHint}</Typography>
-        <Stack direction="row" flexWrap="wrap" useFlexGap spacing={2}>
+        <Box
+          sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: 2 }}
+        >
           {types.map((type) => (
             <Checkbox
               key={type}
@@ -55,10 +59,12 @@ export function SettingsScreen({ settings, onChange, health, types, onEngineRest
               checked={chosen.has(type)}
               disabled={health === null}
               onChange={(event) => toggle(type, event.target.checked)}
-              sx={{ minWidth: 200 }}
             />
           ))}
-        </Stack>
+        </Box>
+        <Typography level="body-md">
+          <b>{entityName(OTHER)}</b>: {t.settings.otherHint}
+        </Typography>
         {empty && <Typography level="body-sm" color="danger">{t.settings.atLeastOne}</Typography>}
         <Stack direction="row">
           <Button

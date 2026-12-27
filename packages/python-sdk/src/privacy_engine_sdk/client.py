@@ -273,7 +273,10 @@ class Document:
         return self.decide([_decision(entity, Review.REJECTED, None, everywhere)])
 
     def add(self, value: str, entity_type: str) -> int:
-        """Mark a value the engine missed; every occurrence is found. Returns how many."""
+        """Mark a value the engine missed; every occurrence is found. Returns how many.
+
+        The type "OTHER" is for any text at all, a whole clause for example (up to 5000
+        characters)."""
         body = {"value": value, "entity_type": entity_type}
         added: int = self._client._call("POST", f"/documents/{self.id}/manual", body)["added"]
         return added

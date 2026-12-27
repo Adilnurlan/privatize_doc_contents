@@ -330,12 +330,35 @@ export function wholeWords(text: string, start: number, end: number): [number, n
   return [start, end];
 }
 
-/** How often a value stands in the blocks as whole words, as the engine looks for it. */
-export function occurrences(blocks: readonly Block[], value: string): number {
+/** Any text a person chose to hide: the category of what no other category covers. */
+export const OTHER = "OTHER";
+
+/** The longest text the engine takes as one marked by hand. */
+export const MAX_VALUE = 5000;
+
+/** A selection longer than this is a passage, not a name or a number. */
+const PASSAGE = 60;
+
+/** The category to offer for a selected text: `usual` for what may be a value. */
+export function categoryFor(value: string, usual: string): string {
+  return value.length > PASSAGE ? OTHER : usual;
+}
+
+/** A text for a row or a message, cut to about `length` characters. */
+export function short(text: string, length = 80): string {
+  return text.length > length ? `${text.slice(0, length).trimEnd()}…` : text;
+}
+
+/** How often a value stands in the blocks, as the engine looks for it: as whole words;
+ * OTHER in any case, and right against the next sentence too. */
+export function occurrences(blocks: readonly Block[], value: string, type: string): number {
   const words = value.split(/\s+/).filter(Boolean);
   if (words.length === 0) return 0;
   const escaped = words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+");
-  const pattern = new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, "gu");
+  const other = type === OTHER;
+  const before = !other || /^[\p{L}\p{N}]/u.test(words[0]) ? "(?<![\\p{L}\\p{N}])" : "";
+  const after = !other || /[\p{L}\p{N}]$/u.test(words[words.length - 1]) ? "(?![\\p{L}\\p{N}])" : "";
+  const pattern = new RegExp(`${before}${escaped}${after}`, other ? "giu" : "gu");
   return blocks.reduce((n, block) => n + (block.text.match(pattern)?.length ?? 0), 0);
 }
 

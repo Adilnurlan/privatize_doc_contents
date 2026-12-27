@@ -1,6 +1,6 @@
 [package]
 name = "privacy-engine-desktop"
-version = "0.2.0"
+version = "0.2.1"
 description = "Desktop application of the local-first privacy engine"
 authors = []
 edition = "2024"

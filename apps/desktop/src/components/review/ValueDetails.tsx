@@ -11,6 +11,7 @@ import {
   MAX_REPLACEMENT,
   replacementOf,
   replacementProblem,
+  short,
   type ValueGroup,
 } from "../../review/model";
 import { t } from "../../strings";
@@ -83,7 +84,7 @@ export function ValueDetails({ group, current, busy, onReplace }: Props) {
       )}
       {group.variants.length > 0 && (
         <Typography level="body-xs" sx={{ overflowWrap: "anywhere" }}>
-          {t.review.variants(group.variants.slice(0, 8).join(", "), group.variants.length - 8)}
+          {t.review.variants(group.variants.slice(0, 8).map((v) => short(v)).join(", "), group.variants.length - 8)}
         </Typography>
       )}
       <Typography level="body-xs">

@@ -252,6 +252,12 @@ decides on values and reads the document before and after.
   everywhere: whole words, whatever the whitespace between them. The engine says how many
   places it marked. Until 0.2.0 it compared the whitespace too and missed a name broken
   over two lines of a PDF (3 of 12 places in a test document).
+* **"Другое" (`OTHER`, since 0.2.1)** hides any text by hand, up to 5000 characters: a
+  clause, a price, a project's name. It is not among the categories to look for, since
+  there is nothing to look for; the settings say where it is. It is found in any case
+  ("Срок", "срок"), as export verification reads it. The detections inside it stay: when
+  the text is kept after all, the names in it are still hidden. A selection longer than
+  60 characters is offered as "Другое" at once.
 * **Replacements.** A value keeps one replacement: a new one is sent for every detection
   of it. A replacement holding the value, or a word of it of four or more letters or
   digits ("[Айгерим]" for "Айгерим Тестова"), is refused before it is sent; export
@@ -263,13 +269,16 @@ decides on values and reads the document before and after.
   pages (420 blocks, 912 detections) opens in 0.4 s; a decision on 54 places takes 0.3 s.
   Past 1500 blocks only those with detections are shown at first.
 
-Tests: `src/review/model.test.ts`, `e2e/review.spec.ts` (12, one on a PDF of twelve pages).
+Tests: `src/review/model.test.ts`, `e2e/review.spec.ts` (14, one on a PDF of twelve pages),
+`tests/documents/test_other_text.py` (a whole clause, in every format).
 
 ### Not yet (step 4)
 
 * No rendering of the file itself (pages, tables, stamps) before and after: planned next.
 * No keyboard shortcuts.
 * Marking by hand does not find a value spread over two blocks (over a page break, say).
+  A selection over several paragraphs is not hidden; the window says to hide them one by
+  one. Marked everywhere in parts, a short part ("1.") would vanish from all the document.
 
 ## Step 5: settings, export and the report (as built)
 

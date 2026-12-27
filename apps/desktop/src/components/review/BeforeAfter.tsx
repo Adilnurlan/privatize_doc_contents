@@ -11,11 +11,15 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Block, DetectedEntity } from "../../api/types";
 import {
   afterPieces,
+  categoryFor,
   flowing,
   isHidden,
+  MAX_VALUE,
+  occurrences,
   primary,
   sections,
   segments,
+  short,
   utf16Index,
   wholeWords,
   type ValueGroup,
@@ -30,7 +34,6 @@ const MANY_BLOCKS = 1500;
 const WIDE = 1100;
 /** The height of the headings that stay above the text. */
 const HEADS = 52;
-const MAX_VALUE = 500; // the engine's limit for a value marked by hand
 
 type View = "both" | "before" | "after";
 
@@ -64,6 +67,7 @@ const seenPages = new Map<string, Set<number>>();
 
 interface Picked {
   value: string;
+  problem: string | null; // why it cannot be hidden as selected
   left: number;
   top: number;
 }
@@ -75,7 +79,8 @@ export function BeforeAfter(props: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<View>(() => (window.innerWidth < WIDE ? "after" : "both"));
   const [picked, setPicked] = useState<Picked | null>(null);
-  const [type, setType] = useState(types.includes("PERSON") ? "PERSON" : (types[0] ?? ""));
+  const usual = useRef(types.includes("PERSON") ? "PERSON" : types[0]); // for a short text
+  const [type, setType] = useState(usual.current);
 
   const byBlock = useStableByBlock(entities);
   const many = blocks.length > MANY_BLOCKS;
@@ -163,19 +168,27 @@ export function BeforeAfter(props: Props) {
   const takeSelection = () => {
     const selection = window.getSelection();
     const range = selection !== null && !selection.isCollapsed ? selection.getRangeAt(0) : null;
-    const from = range && position(range.startContainer, range.startOffset, "start");
-    const to = range && position(range.endContainer, range.endOffset, "end");
-    if (!range || !from || !to || from.block !== to.block) return setPicked(null);
-    const text = texts.get(from.block) ?? "";
-    const value = text.slice(...wholeWords(text, from.at, to.at)).split(/\s+/).join(" ");
-    if (value === "" || value.length > MAX_VALUE) return setPicked(null);
+    const spans = range && scroller.current ? selected(range, scroller.current) : [];
+    if (!range || spans.length === 0) return setPicked(null);
+    const [{ block, start, end }] = spans;
+    const text = texts.get(block) ?? "";
+    const value = text.slice(...wholeWords(text, start, end)).split(/\s+/).join(" ");
+    if (value === "") return setPicked(null);
+    setType(categoryFor(value, usual.current));
     const rect = range.getBoundingClientRect();
     setPicked({
       value,
+      problem:
+        spans.length > 1 ? t.review.severalBlocks : value.length > MAX_VALUE ? t.review.tooLong : null,
       left: Math.max(8, Math.min(rect.left, window.innerWidth - 400)),
       top: rect.bottom + 120 < window.innerHeight ? rect.bottom + 8 : Math.max(8, rect.top - 110),
     });
   };
+
+  const places = useMemo(
+    () => (picked === null || picked.problem !== null ? 0 : occurrences(blocks, picked.value, type)),
+    [blocks, picked, type],
+  );
 
   useEffect(() => {
     if (picked === null) return;
@@ -309,40 +322,76 @@ export function BeforeAfter(props: Props) {
           data-testid="picked"
           sx={{ position: "fixed", left: picked.left, top: picked.top, zIndex: 1200, p: 1, borderRadius: "md", boxShadow: "lg", maxWidth: 390 }}
         >
-          <Typography level="body-xs" sx={{ mb: 0.5, overflowWrap: "anywhere" }} data-testid="picked-value">
-            {picked.value.length > 80 ? `${picked.value.slice(0, 80)}…` : picked.value}
-          </Typography>
-          <Stack direction="row" spacing={1}>
-            <TypeSelect types={types} value={type} onChange={setType} />
-            <Button
-              size="sm"
-              disabled={busy || type === ""}
-              onClick={() => {
-                onAdd(picked.value, type);
-                window.getSelection()?.removeAllRanges();
-                setPicked(null);
-              }}
-            >
-              {t.review.hideEverywhere}
-            </Button>
-          </Stack>
+          {picked.problem !== null ? (
+            <Typography level="body-sm">{picked.problem}</Typography>
+          ) : (
+            <>
+              <Typography level="body-xs" sx={{ mb: 0.5, overflowWrap: "anywhere" }}>
+                <span data-testid="picked-value">{short(picked.value)}</span> ({t.review.places(places)})
+              </Typography>
+              <Stack direction="row" spacing={1}>
+                <TypeSelect
+                  types={types}
+                  value={type}
+                  onChange={(next) => {
+                    setType(next);
+                    // Remembered for the next short text, unless this one is a passage.
+                    if (categoryFor(picked.value, "") === "") usual.current = next;
+                  }}
+                />
+                <Button
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => {
+                    onAdd(picked.value, type);
+                    window.getSelection()?.removeAllRanges();
+                    setPicked(null);
+                  }}
+                >
+                  {t.review.hideEverywhere}
+                </Button>
+              </Stack>
+            </>
+          )}
         </Sheet>
       )}
     </Stack>
   );
 }
 
-/** Where a boundary of the browser's selection is in a block's own text. */
-function position(node: Node, offset: number, side: "start" | "end"): { block: string; at: number } | null {
-  const element = node instanceof Element ? node : node.parentElement;
-  const piece = element?.closest<HTMLElement>("[data-at]");
-  const block = element?.closest<HTMLElement>("[data-block]")?.dataset.block;
-  if (!piece || block === undefined) return null;
-  // A replaced value is taken whole: its placeholder is not the document's text.
-  if (piece.dataset.to !== undefined) {
-    return { block, at: Number(side === "start" ? piece.dataset.at : piece.dataset.to) };
+interface Span {
+  block: string;
+  start: number;
+  end: number;
+}
+
+/**
+ * What a selection covers, by block, in the blocks' own text. Only the column it starts in
+ * counts: the other one lies between two paragraphs, but was not meant. A triple click
+ * ends the selection at the start of the next element, which covers nothing there.
+ */
+function selected(range: Range, box: HTMLElement): Span[] {
+  const columnOf = (node: Node) =>
+    (node instanceof Element ? node : node.parentElement)?.closest(".a, .b")?.classList;
+  const column = (columnOf(range.startContainer) ?? columnOf(range.endContainer))?.contains("a") ? "a" : "b";
+  const spans: Span[] = [];
+  for (const piece of box.querySelectorAll<HTMLElement>(`.${column} [data-at]`)) {
+    if (!range.intersectsNode(piece)) continue;
+    const text = piece.textContent ?? "";
+    const inside = (node: Node, offset: number) => (node instanceof Text ? offset : offset === 0 ? 0 : text.length);
+    const from = piece.contains(range.startContainer) ? inside(range.startContainer, range.startOffset) : 0;
+    const to = piece.contains(range.endContainer) ? inside(range.endContainer, range.endOffset) : text.length;
+    if (from >= to) continue;
+    const at = Number(piece.dataset.at);
+    // A replaced value is taken whole: its placeholder is not the document's text.
+    const whole = piece.dataset.to;
+    const [start, end] = whole !== undefined ? [at, Number(whole)] : [at + from, at + to];
+    const block = piece.closest<HTMLElement>("[data-block]")!.dataset.block!;
+    const last = spans[spans.length - 1];
+    if (last?.block === block) last.end = end;
+    else if (text.slice(from, to).trim() !== "") spans.push({ block, start, end });
   }
-  return { block, at: Number(piece.dataset.at) + (node instanceof Text ? offset : 0) };
+  return spans;
 }
 
 /**

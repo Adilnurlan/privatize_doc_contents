@@ -30,6 +30,7 @@ __all__ = [
     "KZ_PASSPORT",
     "MODEL_ORGANIZATION",
     "ORGANIZATION",
+    "OTHER",
     "PAYMENT_CARD",
     "PERSON",
     "PHONE_NUMBER",
@@ -67,6 +68,8 @@ RU_BANK_ACCOUNT: Final = "RU_BANK_ACCOUNT"
 # ORGANIZATION suggestion; a type of its own keeps Presidio from merging it with an
 # organization a rule found at the same place.
 MODEL_ORGANIZATION: Final = "MODEL_ORGANIZATION"
+# Any text a person chose to hide: marked by hand only, so not among the types to look for.
+OTHER: Final = "OTHER"
 
 BUILTIN_ENTITY_TYPES: Final = frozenset(
     {

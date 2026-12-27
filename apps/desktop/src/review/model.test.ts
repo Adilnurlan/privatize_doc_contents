@@ -8,7 +8,9 @@ import {
   counts,
   flowing,
   inDocumentOrder,
+  categoryFor,
   occurrences,
+  short,
   primary,
   replacementProblem,
   samePlaceholder,
@@ -268,9 +270,24 @@ test("a selection grows to whole words and loses the spaces around it", () => {
 
 test("occurrences are counted as whole words, over line ends too", () => {
   const blocks = [block("b1", "Сауле Тестова. Сауле\nТестова"), block("b2", "Сауле Тестовая, сауле тестова")];
-  assert.equal(occurrences(blocks, "Сауле  Тестова"), 2);
-  assert.equal(occurrences(blocks, "(нет)"), 0);
-  assert.equal(occurrences(blocks, "  "), 0);
+  assert.equal(occurrences(blocks, "Сауле  Тестова", "PERSON"), 2);
+  assert.equal(occurrences(blocks, "(нет)", "PERSON"), 0);
+  assert.equal(occurrences(blocks, "  ", "PERSON"), 0);
+});
+
+test("other text is counted in any case and against the next sentence", () => {
+  const blocks = [block("b1", "СРОК оплаты: пять дней.Срок оплаты прежний. Сроки иные.")];
+  assert.equal(occurrences(blocks, "Срок оплаты", "OTHER"), 2);
+  assert.equal(occurrences(blocks, "Срок оплаты", "PERSON"), 1);
+  assert.equal(occurrences(blocks, "пять дней.", "OTHER"), 1);
+  assert.equal(occurrences(blocks, "Срок", "OTHER"), 2);
+});
+
+test("a long selection is offered as other text, and shown cut", () => {
+  assert.equal(categoryFor("Сауле Тестова", "PERSON"), "PERSON");
+  assert.equal(categoryFor("слово ".repeat(20), "PERSON"), "OTHER");
+  assert.equal(short("коротко"), "коротко");
+  assert.equal(short("слово ".repeat(20), 12), "слово слово…");
 });
 
 test("blocks are cut into pages or sheets", () => {

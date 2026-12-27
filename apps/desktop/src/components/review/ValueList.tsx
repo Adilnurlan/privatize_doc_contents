@@ -12,7 +12,7 @@ import Typography from "@mui/joy/Typography";
 import { useEffect, useMemo, useState } from "react";
 
 import type { Block, DetectedEntity } from "../../api/types";
-import { isHidden, occurrences, type ValueGroup } from "../../review/model";
+import { isHidden, MAX_VALUE, occurrences, short, type ValueGroup } from "../../review/model";
 import { ENTITY_ORDER, entityName, t } from "../../strings";
 import { ValueDetails } from "./ValueDetails";
 
@@ -92,7 +92,7 @@ export function ValueList(props: Props) {
           type="search"
           value={search}
           placeholder={t.review.search}
-          slotProps={{ input: { maxLength: 500, "aria-label": t.review.search } }}
+          slotProps={{ input: { maxLength: MAX_VALUE, "aria-label": t.review.search } }}
           onChange={(event) => setSearch(event.target.value)}
         />
       </Stack>
@@ -227,7 +227,7 @@ function Value({ group, note, onSelect }: { group: ValueGroup; note: string; onS
         textColor={group.hidden === "none" && group.doubt === null ? "text.tertiary" : "text.primary"}
         sx={{ fontWeight: 500, overflowWrap: "anywhere", display: "block", lineHeight: 1.3 }}
       >
-        {group.label}
+        {short(group.label, 160)}
       </Typography>
       <Typography level="body-xs">{note}</Typography>
     </Box>
@@ -258,7 +258,7 @@ function Row({ group, selected, current, busy, onSelect, onHide, onReplace }: Ro
           disabled={busy}
           onChange={() => onHide([group], group.hidden !== "all")}
           startDecorator={<Typography level="body-xs">{state}</Typography>}
-          slotProps={{ input: { role: "switch", "aria-label": t.review.hideValue(group.label) } }}
+          slotProps={{ input: { role: "switch", "aria-label": t.review.hideValue(short(group.label)) } }}
         />
       </Stack>
       {on && current !== null && (
@@ -321,7 +321,7 @@ function AddFound({
   onAdd: (value: string, type: string) => void;
 }) {
   const [type, setType] = useState(types.includes("PERSON") ? "PERSON" : (types[0] ?? ""));
-  const found = useMemo(() => (value.length < 2 ? 0 : occurrences(blocks, value)), [blocks, value]);
+  const found = useMemo(() => (value.length < 2 ? 0 : occurrences(blocks, value, type)), [blocks, value, type]);
   if (found === 0) {
     return nothingElse ? (
       <Typography level="body-sm" sx={{ p: 1.5 }}>{t.review.notInText}</Typography>
@@ -330,7 +330,7 @@ function AddFound({
   return (
     <Card size="sm" variant="outlined" sx={{ m: 1.5 }} data-testid="add-value">
       <Typography level="body-sm" sx={{ overflowWrap: "anywhere" }}>
-        {t.review.inText(value, t.review.places(found))}
+        {t.review.inText(short(value), t.review.places(found))}
       </Typography>
       <TypeSelect types={types} value={type} onChange={setType} />
       <Button size="sm" disabled={busy || type === ""} onClick={() => onAdd(value, type)}>

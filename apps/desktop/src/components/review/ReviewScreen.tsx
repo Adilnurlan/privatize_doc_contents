@@ -11,9 +11,17 @@ import { errorBody } from "../../api/client";
 import { useDocument } from "../../api/documents";
 import { useAddManual, useBlocks, useDecide, useEntities } from "../../api/review";
 import type { Decision, DetectedEntity, ReviewStatus } from "../../api/types";
-import { groupKey, inDocumentOrder, isHidden, valueGroups, type ValueGroup } from "../../review/model";
+import {
+  groupKey,
+  inDocumentOrder,
+  isHidden,
+  OTHER,
+  short,
+  valueGroups,
+  type ValueGroup,
+} from "../../review/model";
 import type { Mode } from "../../settings";
-import { errorText, t } from "../../strings";
+import { ENTITY_ORDER, errorText, t } from "../../strings";
 import type { Upload } from "../DocumentCard";
 import { DocumentPicker } from "../DocumentPicker";
 import { BeforeAfter, type Target } from "./BeforeAfter";
@@ -24,7 +32,7 @@ interface Props {
   documentId: string | null;
   onDocument: (id: string) => void;
   onExport: (id: string) => void;
-  types: string[]; // what can be marked by hand
+  types: string[]; // what the engine looks for
   mode: Mode;
   onMode: (mode: Mode) => void;
 }
@@ -61,7 +69,13 @@ interface ReviewProps {
   onMode: (mode: Mode) => void;
 }
 
-function Review({ documentId, types, mode, onMode }: ReviewProps) {
+function Review({ documentId, types: found, mode, onMode }: ReviewProps) {
+  // What can be marked by hand: any text at all comes first, then as in the list.
+  const types = useMemo(
+    () => [OTHER, ...ENTITY_ORDER.filter((x) => x !== OTHER && found.includes(x)),
+      ...found.filter((x) => !ENTITY_ORDER.includes(x))],
+    [found],
+  );
   const document = useDocument(documentId, true);
   const ready = document.data?.status === "ready";
   const blocks = useBlocks(ready ? documentId : null);
@@ -105,7 +119,7 @@ function Review({ documentId, types, mode, onMode }: ReviewProps) {
 
   const hide = (list: ValueGroup[], hidden: boolean) => {
     const all = list.flatMap((g) => g.entities);
-    const what = list.length === 1 ? list[0].label : t.review.values(list.length);
+    const what = list.length === 1 ? short(list[0].label) : t.review.values(list.length);
     setStatus(
       all,
       hidden ? "approved" : "rejected",
@@ -117,7 +131,7 @@ function Review({ documentId, types, mode, onMode }: ReviewProps) {
     setStatus(
       [entity],
       hidden ? "approved" : "rejected",
-      hidden ? t.review.nowHidden(entity.original_text, 1) : t.review.nowKept(entity.original_text, 1),
+      hidden ? t.review.nowHidden(short(entity.original_text), 1) : t.review.nowKept(short(entity.original_text), 1),
     );
 
   const confirm = (list: ValueGroup[]) =>
@@ -141,8 +155,8 @@ function Review({ documentId, types, mode, onMode }: ReviewProps) {
         onSuccess: (n) =>
           setMessage(
             n > 0
-              ? { text: t.review.nowHidden(value, n), color: "neutral" }
-              : { text: t.review.notFound(value), color: "warning" },
+              ? { text: t.review.nowHidden(short(value), n), color: "neutral" }
+              : { text: t.review.notFound(short(value)), color: "warning" },
           ),
         onError: fail,
       },
