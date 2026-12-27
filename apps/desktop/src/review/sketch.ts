@@ -1,7 +1,7 @@
 // A page of a text, very small: grey lines where words are, a grid for a table, and what
 // will be hidden in another colour. Not a picture of the page: Word alone could make one.
-import type { Block } from "../api/types.ts";
 import type { Part, Row } from "./layout.ts";
+import type { ShownBlock as Block } from "./look.ts";
 
 /** Two numbers, start and end, in characters of a block's text. */
 export type Range = readonly [start: number, end: number];
@@ -46,6 +46,12 @@ export function sketch(part: Part, hidden: (block: Block) => readonly Range[]): 
 
   /** One block's lines from `top` down; the place below them. */
   const write = (block: Block, x: number, top: number, room: number): number => {
+    if (block.picture !== undefined) {
+      const width = Math.min(block.picture.width / 5, room);
+      const height = block.picture.shown ? width * block.picture.ratio : LINE;
+      grid.push([x, top, width, height]);
+      return top + height;
+    }
     const letters = Math.max(3, Math.floor((LETTERS * room) / ROOM));
     const letter = room / letters;
     const ranges = hidden(block);

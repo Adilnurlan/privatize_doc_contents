@@ -7,10 +7,13 @@ import ToggleButtonGroup from "@mui/joy/ToggleButtonGroup";
 import Typography from "@mui/joy/Typography";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import type { Block, DetectedEntity } from "../../api/types";
+import { useSettled } from "../../api/review";
+import type { Block, DetectedEntity, Formatting } from "../../api/types";
 import { chunkOfBlocks, layout, type Part } from "../../review/layout";
+import { withPictures } from "../../review/look";
 import {
   categoryFor,
+  isHidden,
   MAX_VALUE,
   occurrences,
   replacementOf,
@@ -40,6 +43,7 @@ type View = "both" | "before" | "after";
 interface Props {
   documentId: string;
   blocks: Block[];
+  formatting: Formatting;
   /** Whether line ends inside paragraphs are the file's layout, not the text's (PDF). */
   flow: boolean;
   entities: DetectedEntity[]; // in reading order
@@ -67,7 +71,7 @@ interface Picked {
 
 /** The document before and after: paragraph against paragraph, row against row. */
 export function BeforeAfter(props: Props) {
-  const { documentId, blocks, flow, entities, types, group, target, busy, mode } = props;
+  const { documentId, blocks, formatting, flow, entities, types, group, target, busy, mode } = props;
   const { onMode, onPick, onStep, onHideHere, onAdd, onSeen, children } = props;
   const scroller = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<View>(() => (window.innerWidth < WIDE ? "after" : "both"));
@@ -80,13 +84,13 @@ export function BeforeAfter(props: Props) {
   const [onlyFound, setOnlyFound] = useState(false);
   const parts = useMemo(
     () =>
-      layout(blocks, {
+      layout(withPictures(blocks, formatting), {
         found: onlyFound ? (id) => byBlock.has(id) : null,
         // Room for the replacements too. They hardly change, so no new layout for that.
         longest: (id) => Math.max(0, ...(byBlock.get(id) ?? []).map((e) => replacementOf(e).length)),
       }),
     // With every block shown, a decision changes nothing here.
-    [blocks, onlyFound, onlyFound ? byBlock : null],
+    [blocks, formatting, onlyFound, onlyFound ? byBlock : null],
   );
   const chunkOf = useMemo(() => chunkOfBlocks(parts), [parts]);
   const lastPage = useMemo(() => Math.max(0, ...parts.map((p) => p.page ?? 0)), [parts]);
@@ -101,9 +105,21 @@ export function BeforeAfter(props: Props) {
   const current = currentOf(group, target);
   // Drawn wherever it is, so that it can be scrolled to.
   const wanted = current === null ? null : (chunkOf.get(current.block_id) ?? null);
+  const settled = useSettled(documentId);
+  const changed = useMemo(() => {
+    const result = new Map<string, string>();
+    for (const { id, kind, origin } of blocks) {
+      if (kind !== "image_text" || origin.part === null) continue;
+      const hidden = (byBlock.get(id) ?? []).filter(isHidden).map((e) => `${e.id} ${replacementOf(e)}`);
+      if (hidden.length > 0) result.set(origin.part, [result.get(origin.part), ...hidden].join("|"));
+    }
+    return result;
+  }, [blocks, byBlock]);
   const drawing = useMemo<Drawing>(
-    () => ({ flow, mode, byBlock, selected: current, onPick }),
-    [flow, mode, byBlock, current, onPick],
+    () => ({
+      documentId, formats: formatting.blocks ?? {}, changed, settled, flow, mode, byBlock, selected: current, onPick,
+    }),
+    [documentId, formatting, changed, settled, flow, mode, byBlock, current, onPick],
   );
 
   // --- the chosen occurrence into view
@@ -334,7 +350,13 @@ function selected(range: Range, box: HTMLElement): Span[] {
   for (const piece of box.querySelectorAll<HTMLElement>(`.${column} [data-at]`)) {
     if (!range.intersectsNode(piece)) continue;
     const text = piece.textContent ?? "";
-    const inside = (node: Node, offset: number) => (node instanceof Text ? offset : offset === 0 ? 0 : text.length);
+    // Bold words are elements of their own inside a piece.
+    const inside = (node: Node, offset: number) => {
+      const until = document.createRange();
+      until.setStart(piece, 0);
+      until.setEnd(node, offset);
+      return until.toString().length;
+    };
     const from = piece.contains(range.startContainer) ? inside(range.startContainer, range.startOffset) : 0;
     const to = piece.contains(range.endContainer) ? inside(range.endContainer, range.endOffset) : text.length;
     if (from >= to) continue;
@@ -426,7 +448,7 @@ const PAPER = {
   // Chunks drawn above the view would move it: Lazy keeps it where it was.
   overflowAnchor: "none",
   scrollPaddingTop: HEADS,
-  "& .text, & .note": { backgroundColor: "background.surface", px: 2 },
+  "& .text, & .note, & .paper": { backgroundColor: "background.surface", px: "var(--edge)", "--edge": "16px" },
   "& .text": {
     py: 0.5,
     fontSize: "sm",
@@ -436,6 +458,26 @@ const PAPER = {
     overflowWrap: "break-word",
     color: "text.primary",
   },
+  "& .text[data-heading]": { fontWeight: 700 },
+  "& .text[data-heading='1']": { fontSize: "lg", lineHeight: 1.4, pt: 1 },
+  "& .text[data-heading='2']": { fontSize: "md", pt: 0.75 },
+  // Made up by Word, not in the text: it cannot be selected.
+  "& .text[data-label]::before": { content: 'attr(data-label) "\\00a0"', color: "text.secondary" },
+  "& .bold": { fontWeight: 700 },
+  "& .italic": { fontStyle: "italic" },
+  "& .underline": { textDecoration: "underline" },
+  "& .strike": { textDecoration: "line-through" },
+  "& .underline.strike": { textDecoration: "underline line-through" },
+  "& .paper": { py: 0.75, overflow: "hidden" },
+  "& .picture": {
+    maxWidth: "100%",
+    display: "inline-block",
+    verticalAlign: "top",
+    fontSize: "xs",
+    color: "text.tertiary",
+  },
+  "& .picture.none": { p: 1, border: "1px dashed", borderColor: "neutral.outlinedBorder", borderRadius: "sm" },
+  "& .picture img": { display: "block", width: "100%", height: "100%" },
   "& .note": { pt: 0.75, fontSize: "xs", color: "text.tertiary", minHeight: 8 },
   "& .edge .note": { borderRadius: "6px 6px 0 0" },
   "& section::after": { content: '""', display: "block", height: 6 },

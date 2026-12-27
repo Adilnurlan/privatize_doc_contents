@@ -228,6 +228,26 @@ signature. Not run again, since detection did not change: the benchmarks. Not tr
 saved by Word itself, only synthetic ones with its marks. Not done yet: starting the built
 application by hand.
 
+## 0.8.0 (2026-12-27)
+
+A Word file is shown with its headings, list numbers, bold text, alignment and pictures, the
+cells of a workbook with their bold text and alignment (ADR 0032). A picture "После" is the
+one the export writes. The engine is 0.1.7, with two new requests, `formatting` and
+`pictures/{n}`, also in the SDKs. The model pack is that of 0.1.0.
+
+| File | Size | SHA-256 |
+| --- | --- | --- |
+| `Privacy Engine_0.8.0_aarch64.dmg` | 224 095 947 bytes | `659a963a96832e2ac486b845fd24f94de2965da7309dad58e24acd8b5043e608` |
+| the packaged engine (`bundle.json`, `bundle_digest`) | 13 922 files | `e84d2a7ff3ab23e774b7339c4e5f5bcd8556407e7d8b543f8d1310c8a2577759` |
+
+Run for it: pytest, 2160 passed; lint and types clean; the window's types, 66 unit and 54
+end-to-end tests; Rust, 13 passed, clippy clean; the bundle, 9 of 9; the SDKs against the
+packaged engine, 78 of 78; the offline check of the packaged application, passed; the
+signature; 3377 damaged DOCX and XLSX files read for their look, none failed. A picture with
+a number in it was tried once in the window with OCR on (its tests run without). Not run
+again, since detection did not change: the benchmarks. Not tried: a file saved by Word
+itself. Not done yet: starting the built application by hand.
+
 ## Afterwards
 
 * Tag the release commit: `git tag -a v0.1.0 -m "MVP 0.1.0"`, then `git push origin v0.1.0`.

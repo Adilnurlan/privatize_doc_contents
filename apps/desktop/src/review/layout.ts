@@ -2,7 +2,7 @@
 // tables put back together from their cells. Kept apart from the components (and tested
 // with `npm test`). A document may have a hundred thousand cells, so the result is cut
 // into chunks, of which only those near the view are drawn.
-import type { Block } from "../api/types.ts";
+import type { ShownBlock as Block } from "./look.ts";
 
 /** A cell with text; `at` is the place of its column among the table's columns. */
 export interface Cell {
@@ -165,7 +165,8 @@ function columnsOfTables(blocks: readonly Block[], longest: (id: string) => numb
     if (columns === undefined) lengths.set(key, (columns = new Map()));
     const column = block.origin.column!;
     const single = (block.origin.column_span ?? 1) === 1;
-    const length = single ? block.text.split("\n").reduce((n, line) => Math.max(n, line.length), longest(block.id)) : 0;
+    const picture = (block.picture?.width ?? 0) / WIDE_LETTER;
+    const length = single ? block.text.split("\n").reduce((n, line) => Math.max(n, line.length), Math.max(picture, longest(block.id))) : 0;
     columns.set(column, Math.max(columns.get(column) ?? 0, length));
     // A table of a text shows its empty columns too: it has a few.
     if (!key.startsWith("table ")) continue;
@@ -341,7 +342,11 @@ function cut<T>(
 const linesOf = (text: string, letters: number) =>
   text.split("\n").reduce((n, line) => n + Math.max(1, Math.ceil(line.length / letters)), 0);
 
+const pictureHeight = ({ picture }: Block) =>
+  picture === undefined ? 0 : picture.shown ? picture.width * picture.ratio + 12 : 2 * LINE;
+
 function blockHeight(block: Block): number {
+  if (block.picture !== undefined) return pictureHeight(block);
   return linesOf(block.text, (SIDE - 32) / LETTER) * LINE + 8 + (block.kind === "paragraph" ? 0 : 24);
 }
 
@@ -350,7 +355,7 @@ function rowHeight(row: Row, columns: readonly Column[], total: number): number 
     const share = columns.slice(cell.at, cell.at + cell.columns).reduce((n, c) => n + c.share, 0);
     const least = columns.slice(cell.at, cell.at + cell.columns).reduce((n, c) => n + c.least, 0);
     const letters = Math.max(3, (Math.max((SIDE * share) / total, least) - 16) / LETTER);
-    return cell.rows > 1 ? 1 : cell.blocks.reduce((n, b) => n + linesOf(b.text, letters), 0);
+    return cell.rows > 1 ? 1 : cell.blocks.reduce((n, b) => n + (b.picture ? pictureHeight(b) / LINE : linesOf(b.text, letters)), 0);
   });
   return Math.max(1, ...lines) * LINE + 9;
 }

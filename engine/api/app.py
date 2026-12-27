@@ -12,6 +12,8 @@
     POST   /api/v1/documents/{id}/manual        add a value the detection missed
     GET    /api/v1/documents/{id}/layout        page sizes, and where detections are on them
     GET    /api/v1/documents/{id}/pages/{n}     a picture of a page, before or after the export
+    GET    /api/v1/documents/{id}/formatting    headings, lists, bold ... and the pictures
+    GET    /api/v1/documents/{id}/pictures/{n}  a picture in the text, before or after
     GET    /api/v1/documents/{id}/areas         areas of pages painted over by hand
     POST   /api/v1/documents/{id}/areas         all of them anew (undo: send the old ones)
     GET    /api/v1/documents/{id}/report        counts and warnings, no values
@@ -81,14 +83,17 @@ from engine.core.anonymization.mapping import restore as restore_text
 from engine.core.anonymization.models import AnonymizationMode, PendingPolicy
 from engine.core.detection.entity_types import BUILTIN_ENTITY_TYPES, DEFAULT_ENTITY_TYPES
 from engine.core.detection.models import AnalysisResult, ReviewStatus
+from engine.core.document_ir.formatting import Formatting
 from engine.core.pipeline.documents import LoadedDocument
 from engine.core.pipeline.render import MAX_WIDTH, MIN_WIDTH
 from engine.core.pipeline.report import DocumentReport
 from engine.core.pipeline.review import add_manual_entity, set_status, set_status_everywhere
 from engine.formats import supported_formats
 from engine.models.registry import KAZAKH_NER, model_state, models_dir
+from engine.ocr.images import ImageError
 from engine.ocr.tesseract import MODEL_DIRECTORY, find_tesseract
 from engine.offline import blocked_attempts, is_network_blocked
+from engine.parsers.base import DocumentError
 from engine.sandbox import process_sandboxed
 from engine.storage.mappings import (
     MappingInfo,
@@ -354,6 +359,46 @@ def create_app(
             media_type="image/jpeg", data=base64.b64encode(picture).decode("ascii")
         )
 
+    @app.get(f"{PREFIX}/documents/{{document_id}}/formatting", response_model_exclude_defaults=True)
+    def formatting(document_id: UUID, response: Response) -> Formatting:
+        """How the text looks (DOCX, XLSX); what is as usual is left out."""
+        response.headers.update(_NO_STORE)
+        state = engine.document(document_id)
+        with state.lock:
+            return _formatting(state)
+
+    @app.get(f"{PREFIX}/documents/{{document_id}}/pictures/{{number}}")
+    def text_picture(
+        document_id: UUID,
+        number: int,
+        response: Response,
+        width: Annotated[int, Query(ge=MIN_WIDTH, le=MAX_WIDTH)] = 1200,
+        after: AnonymizationMode | None = None,
+    ) -> PagePictureView:
+        """A picture in the text, by its place among those of ``formatting`` (from 1).
+        ``after``: as the export would leave it now, with this replacement."""
+        response.headers.update(_NO_STORE)
+        state = engine.document(document_id)
+        with state.lock:
+            loaded, analysis = _analyzed(state)
+            pictures = _formatting(state).pictures
+            if not 1 <= number <= len(pictures):
+                raise ApiError(404, "picture_not_found", "No such picture in this document.")
+            part = pictures[number - 1].part if pictures[number - 1].shown else None
+            plan = None
+            if after is not None:
+                plan = plan_replacements(loaded.document, analysis, after)
+        draw = loaded.handler.picture
+        if part is None or draw is None:
+            raise ApiError(422, "picture_not_drawn", "The picture cannot be drawn.")
+        try:
+            picture = draw(loaded.source, part, width, plan)
+        except (DocumentError, ImageError, KeyError):
+            raise ApiError(422, "picture_not_drawn", "The picture cannot be drawn.") from None
+        return PagePictureView(
+            media_type="image/jpeg", data=base64.b64encode(picture).decode("ascii")
+        )
+
     @app.get(f"{PREFIX}/documents/{{document_id}}/areas")
     def areas(document_id: UUID, response: Response) -> AreasView:
         response.headers.update(_NO_STORE)
@@ -461,6 +506,14 @@ def _analyzed(state: DocumentState) -> tuple[LoadedDocument, AnalysisResult]:
     if state.analysis is None or state.loaded is None:
         raise ApiError(409, "document_not_ready", "The document is not analyzed yet.")
     return state.loaded, state.analysis
+
+
+def _formatting(state: DocumentState) -> Formatting:
+    loaded, _ = _analyzed(state)
+    if state.formatting is None:
+        read = loaded.handler.formatting
+        state.formatting = read(loaded.source) if read is not None else Formatting()
+    return state.formatting
 
 
 def _page_count(loaded: LoadedDocument) -> int:

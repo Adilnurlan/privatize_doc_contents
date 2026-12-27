@@ -4,9 +4,11 @@ and areas painted over by hand."""
 from __future__ import annotations
 
 import base64
+import io
 from typing import Any
 from uuid import uuid4
 
+import docx
 import pymupdf
 import pytest
 
@@ -151,3 +153,42 @@ def test_a_document_without_pages(api: Api) -> None:
     refused = api.post(f"/documents/{document_id}/areas", {"areas": [_area()]})
     assert (refused.status_code, refused.json()["error"]["code"]) == (400, "no_pages")
     assert api.post(f"/documents/{document_id}/areas", {"areas": []}).status_code == 200
+
+
+def test_how_a_word_file_looks_and_its_pictures(api: Api) -> None:
+    document = docx.Document()
+    document.add_heading("Contract", 1)
+    pixmap = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 400, 200), 0)
+    pixmap.clear_with(255)
+    document.add_picture(io.BytesIO(pixmap.tobytes("png")))
+    document.add_paragraph(f"IIN {IIN}")
+    buffer = io.BytesIO()
+    document.save(buffer)
+    document_id = _open(api, "look.docx", buffer.getvalue())
+    response = api.get(f"/documents/{document_id}/formatting")
+    assert response.headers["cache-control"] == "no-store"
+    look = response.json()
+    blocks = api.get(f"/documents/{document_id}/blocks").json()["blocks"]
+    heading = next(b["id"] for b in blocks if b["text"] == "Contract")
+    # What is as usual is left out.
+    assert look["blocks"][heading] == {
+        "heading": 1,
+        "spans": [{"start": 0, "end": 8, "bold": True}],
+    }
+    [picture] = look["pictures"]
+    assert picture["ratio"] == 0.5
+    for query in ("", "&after=blackout"):
+        got = api.get(f"/documents/{document_id}/pictures/1?width=100{query}")
+        assert got.headers["cache-control"] == "no-store"
+        drawn = pymupdf.Pixmap(base64.b64decode(got.json()["data"]))
+        assert (drawn.width, drawn.height) == (100, 50)
+    for number in (0, 2):
+        response = api.get(f"/documents/{document_id}/pictures/{number}")
+        assert response.status_code == 404
+        assert response.json()["error"]["code"] == "picture_not_found"
+
+
+def test_a_format_without_looks(api: Api) -> None:
+    document_id = _open(api)
+    assert api.get(f"/documents/{document_id}/formatting").json() == {}
+    assert api.get(f"/documents/{document_id}/pictures/1").status_code == 404

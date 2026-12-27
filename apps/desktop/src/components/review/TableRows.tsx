@@ -2,8 +2,9 @@
 import { type CSSProperties, type RefObject, useLayoutEffect, useRef } from "react";
 
 import type { Row, Table } from "../../review/layout";
-import { After, Before, blockProps, caption, type Drawing, idsOf } from "./BlockRow";
+import { After, Before, blockProps, caption, type Drawing, idsOf, lookOf } from "./BlockRow";
 import { Lazy } from "./Lazy";
+import { TextPicture } from "./TextPicture";
 
 const NUMBER = 44; // pixels: the row numbers of a sheet
 
@@ -127,14 +128,18 @@ function RowCells({ row, at, left, first, side, drawing }: RowCellsProps) {
           gridColumn: `${cell.at + first} / span ${cell.columns}`,
           gridRow: `${at} / span ${Math.min(cell.rows, left)}`,
         };
+        const shaded = cell.blocks.some((block) => drawing.formats[block.id]?.shaded);
         return (
-          <div key={cell.at} className="cell" style={area}>
+          <div key={cell.at} className={shaded ? "cell shaded" : "cell"} style={area}>
             {cell.blocks.map((block) => {
+              if (block.picture !== undefined) {
+                return <TextPicture key={block.id} picture={block.picture} side={side} drawing={drawing} />;
+              }
               const props = blockProps(block, drawing);
               return (
                 <div key={block.id} data-block={block.id} data-has={idsOf(props.entities)}>
                   {block.kind !== "table_cell" && <small>{caption(block)}</small>}
-                  <div className={`${side} text`}>
+                  <div className={`${side} text`} {...lookOf(drawing.formats[block.id], 24)}>
                     <Text {...props} />
                   </div>
                 </div>
@@ -177,7 +182,8 @@ export const TABLE = {
     borderColor: "neutral.outlinedBorder",
     backgroundColor: "background.surface",
   },
-  "& .cell .text": { p: 0, overflowWrap: "anywhere" },
+  "& .cell.shaded, & .cell.shaded .text": { backgroundColor: "background.level2" },
+  "& .cell .text": { p: 0, "--edge": "0px", overflowWrap: "anywhere" },
   "& .cell small": { fontSize: "xs", color: "text.tertiary" },
   "& .ruler": {
     fontSize: "xs",

@@ -46,6 +46,8 @@ page images of PDFs later.
 | `POST /documents/{id}/decisions` | approve / reject / back to pending, one occurrence or every one, a replacement |
 | `POST /documents/{id}/manual` `{value, entity_type}` | a value the detection missed, everywhere |
 | `GET /documents/{id}/layout` | page sizes, and where each detection is on them (ADR 0028, `no-store`) |
+| `GET /documents/{id}/formatting` | how the text of a DOCX or XLSX looks, and the pictures in it (ADR 0032, `no-store`) |
+| `GET /documents/{id}/pictures/{n}?width=&after=` | a picture in the text, before or after, as for pages (ADR 0032, `no-store`) |
 | `GET /documents/{id}/pages/{n}?width=&after=` | a picture of a page, as it is or, with `after=placeholder` or `blackout`, as the export would leave it (ADR 0029, `no-store`) |
 | `GET`, `POST /documents/{id}/areas` | areas of pages painted over by hand; POST replaces the whole list |
 | `POST /redact` `{document_id, output_path, mode, pending, allow_unsupported, overwrite}` | 202, export with verification |
@@ -229,10 +231,12 @@ decides on values and reads the document before and after.
 | `src/components/review/TableRows.tsx` | rows of a table, before and after level with each other |
 | `src/components/review/Lazy.tsx` | draws a chunk when it is near the view, keeps the place while scrolling |
 | `src/components/review/PageView.tsx` | the real pages (PDF, images), before and after: highlights, painting over areas |
+| `src/components/review/TextPicture.tsx` | a picture in the text of a DOCX, before and after |
 | `src/components/review/settle.ts` | keeps a place in view while what is around it is drawn |
 | `src/components/review/Thumbnails.tsx` | every page, small, beside the pages: pictures of a PDF, sketches of a DOCX |
 | `src/components/review/toolbar.tsx` | what both views share: occurrences, the page number, pages seen |
 | `src/review/layout.ts` | blocks into pages, sheets, tables and chunks, tested the same way |
+| `src/review/look.ts` | how the text looks: pictures between blocks, bold and the like, tested the same way |
 | `src/review/sketch.ts` | a page of a DOCX drawn very small, tested the same way |
 | `src/review/areas.ts` | drawing, moving and resizing areas, tested the same way |
 | `src/review/model.ts` | the logic, tested with `npm test` (Node's own runner) |
@@ -263,6 +267,9 @@ decides on values and reads the document before and after.
 * **Pages of a Word file (since 0.7.0)** come from the marks Word leaves in it, and are
   called approximate everywhere (ADR 0031). They are turned and shown small like those of
   a PDF. A file without marks has none.
+* **The look of the text (since 0.8.0)**: headings, list numbers, bold text, alignment and
+  pictures of a DOCX, bold text and alignment of a workbook's cells (ADR 0032). A picture
+  "После" is the one the export would write.
 * **"Страница" (since 0.3.0)** shows a PDF or an image file as it is, and opens first for
   them; "Текст" is the view before and after. What will be hidden is highlighted, a click
   chooses the value in the list. A drag paints an area over: it can be moved, resized by
@@ -317,13 +324,14 @@ decides on values and reads the document before and after.
 
 Tests: `src/review/*.test.ts`, `e2e/review.spec.ts` (14, one
 on a PDF of twelve pages), `e2e/tables.spec.ts` (4), `e2e/word-pages.spec.ts` (3),
+`e2e/word-look.spec.ts` (3),
 `tests/documents/test_other_text.py` (a whole clause, in every format).
 
 ### Not yet (step 4)
 
 * No hints where to look (pages with pictures, badly read text): planned next.
-* DOCX and XLSX do not look as in Word and Excel, which alone know their layout. Planned
-  for DOCX: headings, bold text, lists and pictures.
+* DOCX and XLSX do not look just as in Word and Excel, which alone know their layout.
+* Nothing can be painted over by hand in the pictures of a DOCX.
 * No keyboard shortcuts.
 * Marking by hand does not find a value spread over two blocks (over a page break, say).
   A selection over several paragraphs is not hidden; the window says to hide them one by

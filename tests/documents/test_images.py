@@ -19,6 +19,7 @@ import numpy as np
 import pymupdf
 import pytest
 
+from engine.core.anonymization.anonymizer import plan_replacements
 from engine.core.anonymization.models import AnonymizationMode
 from engine.core.detection.models import AnalysisResult
 from engine.core.document_ir.models import BlockKind, DocumentFormat
@@ -29,7 +30,7 @@ from engine.core.pipeline.documents import (
 )
 from engine.core.pipeline.report import WARNING_KINDS
 from engine.core.pipeline.review import add_manual_entity
-from engine.exporters.docx import DocxExporter
+from engine.exporters.docx import DocxExporter, docx_picture
 from engine.exporters.image import ImageExporter
 from engine.exporters.pdf import PdfExporter
 from engine.exporters.xlsx import XlsxExporter
@@ -42,11 +43,12 @@ from engine.ocr.images import (
     decode,
     image_format,
     orientation,
+    preview,
     too_small,
     without_metadata,
 )
 from engine.ocr.layout import OcrBlock, ocr_blocks
-from engine.parsers.base import SourceFile
+from engine.parsers.base import DocumentError, SourceFile
 from engine.parsers.docx import DocxParser
 from engine.parsers.image import ImageParser
 from engine.parsers.pdf import PdfParser
@@ -455,6 +457,25 @@ def test_docx_image_is_read_and_rewritten() -> None:
     assert_removed(
         decode(written).pixels.min(axis=2), image, [IIN, "Омаров", "Тимур"], ["ИИН", "Срок:"]
     )
+
+
+@pytest.mark.parametrize("mode", list(AnonymizationMode))
+def test_the_picture_shown_after_is_the_one_in_the_file(mode: AnonymizationMode) -> None:
+    image = text_image()
+    ocr = FakeOcr(image)
+    loaded = load("form.docx", docx_with_image(image.png()), DocumentFormat.DOCX, ocr)
+    [part] = {b.origin.part for b in loaded.document.blocks if b.kind is BlockKind.IMAGE_TEXT}
+    assert part is not None
+    analysis = manual(loaded, (IIN, "KZ_IIN"), (NAME, "PERSON"))
+    plan = plan_replacements(loaded.document, analysis, mode)
+    shown = docx_picture(lambda: ocr, loaded.source, part, 500, plan)
+    [written] = media(export_document(loaded, analysis, mode).data).values()
+    assert shown == preview(written, 500)
+    before = docx_picture(lambda: ocr, loaded.source, part, 500, None)
+    assert before == preview(image.png(), 500) != shown
+    # Never the original when its text can no longer be found.
+    with pytest.raises(DocumentError):
+        docx_picture(lambda: None, loaded.source, part, 500, plan)
 
 
 def test_docx_image_without_an_engine_is_reported_and_cleaned() -> None:

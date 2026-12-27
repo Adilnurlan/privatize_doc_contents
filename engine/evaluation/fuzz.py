@@ -233,7 +233,7 @@ def run_case(
     max_seconds: float,
     data: bytes | None = None,
 ) -> CaseResult:
-    """Read, detect and export the mutated document; see the module's description."""
+    """Read, detect, look at and export the mutated document; see the module's description."""
     data = mutate(seed, case) if data is None else data
     stream = io.StringIO()
     handler = logging.StreamHandler(stream)
@@ -248,6 +248,8 @@ def run_case(
         loaded = load_untrusted(SourceFile(seed.name, data), limits)
         analysis = analyzer.analyze(loaded.document)
         analysis.warnings[:0] = loaded.warnings
+        if loaded.handler.formatting is not None:
+            loaded.handler.formatting(loaded.source)
         export_document(
             loaded,
             analysis,

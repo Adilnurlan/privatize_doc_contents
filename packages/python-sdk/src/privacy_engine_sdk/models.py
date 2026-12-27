@@ -394,6 +394,90 @@ class Place:
 
 
 @dataclass(frozen=True)
+class TextSpan:
+    """Characters ``start:end`` of a block's text."""
+
+    start: int
+    end: int
+    bold: bool = False
+    italic: bool = False
+    underline: bool = False
+    strike: bool = False
+
+
+@dataclass(frozen=True)
+class BlockFormat:
+    heading: int | None = None  # 1 to 9
+    align: str | None = None  # left, center, right, justify
+    indent: float = 0  # points, from the left
+    # The number or bullet of a list item: it is not in the text.
+    label: str | None = _field(default=None, repr=False)
+    shaded: bool = False  # a cell with a colour behind it
+    spans: tuple[TextSpan, ...] = ()
+
+    @classmethod
+    def from_json(cls, data: JSON) -> BlockFormat:
+        return cls(
+            heading=data.get("heading"),
+            align=data.get("align"),
+            indent=data.get("indent", 0),
+            label=data.get("label"),
+            shaded=data.get("shaded", False),
+            spans=tuple(
+                TextSpan(
+                    start=s["start"],
+                    end=s["end"],
+                    bold=s.get("bold", False),
+                    italic=s.get("italic", False),
+                    underline=s.get("underline", False),
+                    strike=s.get("strike", False),
+                )
+                for s in data.get("spans", ())
+            ),
+        )
+
+
+@dataclass(frozen=True)
+class TextPicture:
+    """A picture in the text of a DOCX."""
+
+    origin: BlockOrigin = _field(default_factory=BlockOrigin)
+    before: str | None = None  # the block it stands before; None: after the last one
+    part: str | None = None  # blocks read from it with OCR have it as ``origin.part``
+    width: float | None = None  # points
+    align: str | None = None
+    ratio: float | None = None  # height to width
+    shown: bool = True  # False: a format that cannot be shown
+
+    @classmethod
+    def from_json(cls, data: JSON) -> TextPicture:
+        return cls(
+            origin=BlockOrigin.from_json(data.get("origin") or {}),
+            before=data.get("before"),
+            part=data.get("part"),
+            width=data.get("width"),
+            align=data.get("align"),
+            ratio=data.get("ratio"),
+            shown=data.get("shown", True),
+        )
+
+
+@dataclass(frozen=True)
+class Formatting:
+    """How the text looks: by block id, only the blocks that do not look as usual."""
+
+    blocks: dict[str, BlockFormat] = _field(default_factory=dict)
+    pictures: tuple[TextPicture, ...] = ()
+
+    @classmethod
+    def from_json(cls, data: JSON) -> Formatting:
+        return cls(
+            blocks={k: BlockFormat.from_json(v) for k, v in data.get("blocks", {}).items()},
+            pictures=tuple(TextPicture.from_json(p) for p in data.get("pictures", ())),
+        )
+
+
+@dataclass(frozen=True)
 class PageArea:
     """An area to paint over (a signature, a stamp): whatever is under it is removed.
     ``page=None``: the same place on every page. Shares of the page, as in

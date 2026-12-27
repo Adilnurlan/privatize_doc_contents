@@ -10,8 +10,8 @@ import { useCallback, useMemo, useState } from "react";
 
 import { errorBody } from "../../api/client";
 import { useDocument } from "../../api/documents";
-import { useAddManual, useAreas, useBlocks, useDecide, useEntities, useLayout, useSetAreas } from "../../api/review";
-import type { Decision, DetectedEntity, PageArea, ReviewStatus } from "../../api/types";
+import { useAddManual, useAreas, useBlocks, useDecide, useEntities, useFormatting, useLayout, useSetAreas } from "../../api/review";
+import type { Decision, DetectedEntity, Formatting, PageArea, ReviewStatus } from "../../api/types";
 import {
   groupKey,
   inDocumentOrder,
@@ -67,6 +67,9 @@ interface Message {
 
 type Kind = "pages" | "text";
 
+const FORMATTED = new Set(["docx", "xlsx"]);
+const PLAIN: Formatting = {};
+
 // Kept while the window is open, so that every document opens in the view chosen last.
 let lastKind: Kind = "pages";
 
@@ -93,6 +96,8 @@ function Review({ documentId, types: found, mode, onMode }: ReviewProps) {
   const layout = useLayout(ready ? documentId : null);
   const areas = useAreas(ready ? documentId : null);
   const setAreas = useSetAreas(documentId);
+  const looks = FORMATTED.has(document.data?.format ?? "");
+  const formatting = useFormatting(ready && looks ? documentId : null);
 
   const [kind, setKind] = useState<Kind>(lastKind);
   const [target, setTarget] = useState<Target | null>(null);
@@ -212,7 +217,8 @@ function Review({ documentId, types: found, mode, onMode }: ReviewProps) {
     blocks.data === undefined ||
     entities.data === undefined ||
     layout.data === undefined ||
-    areas.data === undefined
+    areas.data === undefined ||
+    formatting.isLoading // when it fails, the text is shown without it
   ) {
     return <CircularProgress size="sm" />;
   }
@@ -295,6 +301,7 @@ function Review({ documentId, types: found, mode, onMode }: ReviewProps) {
         <BeforeAfter
           documentId={documentId}
           blocks={blocks.data}
+          formatting={formatting.data ?? PLAIN}
           flow={document.data?.format === "pdf"}
           entities={ordered}
           types={types}

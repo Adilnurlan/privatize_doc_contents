@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import io
 import os
 from pathlib import Path
 
+import docx
 import pymupdf
 import pytest
 from privacy_engine_sdk import (
@@ -159,6 +161,23 @@ def test_painting_over_an_area_of_a_page(server: Server) -> None:
     assert result.report.areas == 1
     with pymupdf.open(server.documents / "signed.out.pdf") as pdf:
         assert "Signature" not in pdf[0].get_text()
+    document.remove()
+
+
+def test_how_a_word_file_looks(server: Server) -> None:
+    word = docx.Document()
+    word.add_heading("Contract", 1)
+    pixmap = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 80, 40), 0)
+    pixmap.clear_with(255)
+    word.add_picture(io.BytesIO(pixmap.tobytes("png")))
+    word.save(str(server.documents / "look.docx"))
+    document = _client(server).analyze(server.documents / "look.docx", entities=DETERMINISTIC)
+    look = document.formatting()
+    [heading] = [f for f in look.blocks.values() if f.heading == 1]
+    assert heading.spans[0].bold
+    assert [p.ratio for p in look.pictures] == [0.5]
+    for after in (None, Mode.BLACKOUT):
+        assert document.picture(1, width=100, after=after).startswith(b"\xff\xd8\xff")
     document.remove()
 
 

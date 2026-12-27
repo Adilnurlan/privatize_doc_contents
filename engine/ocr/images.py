@@ -44,6 +44,7 @@ __all__ = [
     "image_format",
     "jpeg_without_metadata",
     "orientation",
+    "preview",
     "recognize",
     "redact",
     "small_size",
@@ -58,6 +59,7 @@ MAX_OCR_PIXELS = 35_000_000
 # Larger images are not decoded at all (RGBA: 800 MB).
 MAX_DECODE_PIXELS = 200_000_000
 JPEG_QUALITY = 95
+PREVIEW_QUALITY = 88
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 # PNG chunks that carry text or time, and JPEG segments that carry metadata: APP1 (EXIF,
 # XMP), APP12, APP13 (IPTC), comments. APP0 (JFIF), APP2 (colour profile) and APP14
@@ -258,6 +260,22 @@ def encode(picture: Picture) -> bytes:
     if picture.format is ImageFormat.JPEG:
         return bytes(pixmap.tobytes("jpeg", jpg_quality=JPEG_QUALITY))
     return bytes(pixmap.tobytes("png"))
+
+
+def preview(data: bytes, width: int) -> bytes:
+    """A JPEG of the image as shown, on white, at most ``width`` pixels wide."""
+    import pymupdf
+
+    picture = decode(data)
+    pixels = _on_white(picture.pixels) if picture.alpha else picture.pixels
+    colourspace = pymupdf.csGRAY if pixels.shape[2] == 1 else pymupdf.csRGB
+    pixmap = pymupdf.Pixmap(
+        colourspace, picture.width, picture.height, np.ascontiguousarray(pixels).tobytes(), 0
+    )
+    if picture.width > width:
+        height = max(round(picture.height * width / picture.width), 1)
+        pixmap = pymupdf.Pixmap(pixmap, width, height, None)
+    return bytes(pixmap.tobytes("jpeg", jpg_quality=PREVIEW_QUALITY))
 
 
 def without_metadata(data: bytes) -> bytes:

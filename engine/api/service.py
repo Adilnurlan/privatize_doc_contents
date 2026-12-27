@@ -34,6 +34,7 @@ from engine.core.anonymization.models import (
 from engine.core.anonymization.plan import ReplacementPlan
 from engine.core.detection.analyzer import AnalysisTooLong, Analyzer
 from engine.core.detection.models import AnalysisResult
+from engine.core.document_ir.formatting import Formatting
 from engine.core.pipeline.documents import (
     DocumentTooComplex,
     LoadedDocument,
@@ -120,6 +121,7 @@ class DocumentState:
     loaded: LoadedDocument | None = field(default=None, repr=False)
     analysis: AnalysisResult | None = field(default=None, repr=False)
     report: DocumentReport | None = None
+    formatting: Formatting | None = field(default=None, repr=False)  # once asked for
     lock: threading.RLock = field(default_factory=threading.RLock, repr=False)
 
     @property

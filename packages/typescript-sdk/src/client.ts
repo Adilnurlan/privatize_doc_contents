@@ -32,6 +32,7 @@ import type {
   ManualEntityResult,
   MappingInfo,
   Mode,
+  Formatting,
   PageArea,
   PagePicture,
   PendingPolicy,
@@ -479,6 +480,18 @@ export class Document {
   page(number: number, width = 1200, after?: Mode): Promise<PagePicture> {
     const query = `width=${width}${after === undefined ? "" : `&after=${after}`}`;
     return this.#client.call<PagePicture>("GET", this.#path(`/pages/${number}?${query}`));
+  }
+
+  /** Headings, bold text, lists, alignment, and the pictures in the text (DOCX, XLSX). */
+  formatting(): Promise<Formatting> {
+    return this.#client.call<Formatting>("GET", this.#path("/formatting"));
+  }
+
+  /** Picture `number` (from 1) of `formatting().pictures`, at most `width` pixels wide.
+   * With `after`: as the export would leave it now. */
+  picture(number: number, width = 1200, after?: Mode): Promise<PagePicture> {
+    const query = `width=${width}${after === undefined ? "" : `&after=${after}`}`;
+    return this.#client.call<PagePicture>("GET", this.#path(`/pictures/${number}?${query}`));
   }
 
   async areas(): Promise<PageArea[]> {

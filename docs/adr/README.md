@@ -37,3 +37,4 @@ not by editing it. Phase write-ups (`docs/architecture/`) describe what was buil
 | [0029](0029-page-after.md) | The page after, drawn by the export's own code | Accepted |
 | [0030](0030-tables-in-the-review.md) | Tables in the review, put together from cells; only what is near the view is drawn | Accepted |
 | [0031](0031-approximate-pages-of-docx.md) | Approximate pages of DOCX, from the marks Word leaves | Accepted |
+| [0032](0032-how-the-text-looks.md) | How the text looks in the review: headings, lists, bold text, pictures | Accepted |

@@ -105,6 +105,40 @@ export function usePagePicture(
   });
 }
 
+/** How the text looks: headings, lists, bold text, and the pictures in it. */
+export function useFormatting(documentId: string | null) {
+  return useQuery({
+    queryKey: ["formatting", documentId],
+    queryFn: () => client.document(documentId!).formatting(),
+    enabled: documentId !== null,
+    staleTime: Infinity,
+    retry: false,
+  });
+}
+
+/** A picture in the text, as it is, or as the export would leave it (`after`, whose
+ * `state` names what is hidden in it). Another state: another picture, and never the one
+ * before it meanwhile, which may show what is now hidden. */
+export function useTextPicture(
+  documentId: string,
+  number: number,
+  after: { mode: Mode; state: string } | null,
+  enabled: boolean,
+) {
+  return useQuery({
+    queryKey: ["text picture", documentId, number, after?.mode, after?.state],
+    queryFn: async () => {
+      const picture = await client.document(documentId).picture(number, PICTURE, after?.mode);
+      return `data:${picture.media_type};base64,${picture.data}`;
+    },
+    enabled,
+    staleTime: Infinity,
+    gcTime: 20_000,
+    retry: false,
+  });
+}
+const PICTURE = 920; // pixels: twice its greatest width in the window
+
 // Small pictures are asked for one after another: the engine draws one page at a time,
 // and the page being looked at should wait for one of them at most.
 let line: Promise<unknown> = Promise.resolve();

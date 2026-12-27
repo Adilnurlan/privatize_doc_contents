@@ -16,7 +16,8 @@ from engine.core.anonymization.plan import Replacement, ReplacementPlan
 from engine.core.detection.models import ProcessingWarning
 from engine.core.document_ir.models import DocumentIR
 from engine.exporters.image import drawing_warnings
-from engine.ocr.image_text import ImageEdit, rewrite_image
+from engine.ocr.base import OcrSource
+from engine.ocr.image_text import ImageCounts, ImageEdit, read_image, rewrite_image
 from engine.parsers.base import DocumentError
 from engine.parsers.ooxml.model import (
     APP_IDENTITY_FIELDS,
@@ -27,6 +28,7 @@ from engine.parsers.ooxml.model import (
     THUMBNAIL_REL,
     Block,
     OoxmlModel,
+    image_block_id,
 )
 from engine.parsers.ooxml.package import CONTENT_TYPES, CT_NS, REL_NS
 
@@ -36,6 +38,7 @@ __all__ = [
     "apply_edits",
     "apply_to_value",
     "check_matches",
+    "media_part",
     "merge_edits",
     "remove_document_identity",
     "remove_thumbnails",
@@ -91,6 +94,19 @@ def rewrite_media(
         small += s
         undrawable += u
     return replaced, drawing_warnings(small, undrawable)
+
+
+def media_part(data: bytes, part: str, ocr: OcrSource, plan: ReplacementPlan) -> bytes:
+    """One image part as :func:`rewrite_media` writes it, without reading the others."""
+    own = [r for r in plan.replacements if r.block_id.startswith(image_block_id(part, ""))]
+    blocks = {}
+    if own:
+        read = read_image(data, ocr(), ImageCounts()) or ()
+        blocks = {image_block_id(part, b.number): b for b in read}
+    if any(r.block_id not in blocks or r.end > len(blocks[r.block_id].text) for r in own):
+        raise DocumentError("the image reads differently than it did")
+    edits = [ImageEdit(blocks[r.block_id], r.start, r.end, r.text) for r in own]
+    return rewrite_image(data, edits, plan.mode.value == "blackout")[0]
 
 
 def replacement_edits(

@@ -39,6 +39,7 @@ from privacy_engine_sdk.models import (
     DocumentInfo,
     Entity,
     ExportResult,
+    Formatting,
     Health,
     Job,
     Mode,
@@ -307,6 +308,19 @@ class Document:
         export would leave it now, the values replaced that way. Only the export itself
         is checked."""
         path = f"/documents/{self.id}/pages/{int(number)}?width={int(width)}"
+        if after is not None:
+            path += f"&after={Mode(after).value}"
+        return base64.b64decode(self._client._call("GET", path)["data"])
+
+    def formatting(self) -> Formatting:
+        """Headings, bold text, lists, alignment, and the pictures in the text (DOCX,
+        XLSX)."""
+        return Formatting.from_json(self._client._call("GET", f"/documents/{self.id}/formatting"))
+
+    def picture(self, number: int, *, width: int = 1200, after: Mode | None = None) -> bytes:
+        """A JPEG of picture ``number`` (from 1) of ``formatting().pictures``, at most
+        ``width`` pixels wide. With ``after``: as the export would leave it now."""
+        path = f"/documents/{self.id}/pictures/{int(number)}?width={int(width)}"
         if after is not None:
             path += f"&after={Mode(after).value}"
         return base64.b64decode(self._client._call("GET", path)["data"])

@@ -62,6 +62,7 @@ __all__ = [
     "all_xml_text",
     "embedded_warning",
     "find_thumbnails",
+    "image_block_id",
     "is_date_code",
     "is_font",
     "is_media",
@@ -604,8 +605,12 @@ def read_media(model: OoxmlModel, name: str, ocr: OcrSource | None) -> None:
     engine = ocr() if raster and ocr is not None else None
     for block in read_image(data, engine, model.image_counts) or ():
         if block.text.strip():
-            block_id = f"{name}#ocr{block.number}"
+            block_id = image_block_id(name, block.number)
             model.image_blocks[block_id] = ImageBlock(block_id, name, block)
+
+
+def image_block_id(part: str, number: int | str) -> str:
+    return f"{part}#ocr{number}"
 
 
 def media_warnings(model: OoxmlModel) -> list[ProcessingWarning]:

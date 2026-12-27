@@ -16,6 +16,7 @@ from engine.exporters.base import ExportResult
 from engine.exporters.ooxml import (
     apply_edits,
     check_matches,
+    media_part,
     remove_document_identity,
     remove_thumbnails,
     removed_values_warning,
@@ -24,6 +25,7 @@ from engine.exporters.ooxml import (
     text_replacements,
 )
 from engine.ocr.base import OcrSource
+from engine.ocr.images import preview
 from engine.parsers.base import SourceFile
 from engine.parsers.docx import (
     PEOPLE_TYPE,
@@ -34,8 +36,9 @@ from engine.parsers.docx import (
     read_docx,
     w,
 )
+from engine.parsers.ooxml.package import OoxmlPackage
 
-__all__ = ["DocxExporter"]
+__all__ = ["DocxExporter", "docx_picture"]
 
 AUTHOR = "Author"
 INITIALS = "A"
@@ -64,6 +67,14 @@ class DocxExporter:
         warnings = removed_values_warning("docx", model, (edit[0] for edit in edits))
         media, drawn = rewrite_media(model, plan)
         return ExportResult(model.package.rebuild(changed, removed, media), warnings + drawn)
+
+
+def docx_picture(
+    ocr: OcrSource, source: SourceFile, part: str, width: int, plan: ReplacementPlan | None
+) -> bytes:
+    """A JPEG of an image in the text; with ``plan``, as its export leaves the image."""
+    data = OoxmlPackage.open(source.data).read(part)
+    return preview(media_part(data, part, ocr, plan) if plan is not None else data, width)
 
 
 def _remove_authors(model: DocxModel) -> set[str]:

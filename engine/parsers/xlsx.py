@@ -226,6 +226,8 @@ class XlsxModel(OoxmlModel):
     # Block id -> what the identifier is ("a sheet name").
     identifiers: dict[str, str] = field(default_factory=dict)
     sheet_names: dict[str, str] = field(default_factory=dict, repr=False)  # part -> name
+    # Block id -> its cell, for how it looks.
+    cells: dict[str, etree._Element] = field(default_factory=dict, repr=False)
 
     def shared_block_ids(self) -> set[str]:
         return {cell.block_id for cells in self.shared_cells.values() for cell in cells}
@@ -507,6 +509,7 @@ def _read_cells(
                 column_span=columns if columns > 1 else None,
             )
             block_id = f"{short}!{reference}"
+            model.cells[block_id] = cell
             formula = cell.find(x("f"))
             cell_type = cell.get("t", "n")
             value = cell.find(x("v"))

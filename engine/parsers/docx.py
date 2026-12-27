@@ -39,7 +39,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from lxml import etree
 
@@ -78,11 +78,16 @@ from engine.parsers.ooxml.model import (
 )
 from engine.parsers.ooxml.package import OoxmlPackage
 
-__all__ = ["DocxModel", "DocxParser", "read_docx"]
+__all__ = ["DocxModel", "DocxParser", "PlacedPicture", "read_docx"]
 
 W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 V_NS = "urn:schemas-microsoft-com:vml"
 O_NS = "urn:schemas-microsoft-com:office:office"
+MC_NS = "http://schemas.openxmlformats.org/markup-compatibility/2006"
+A_NS = "http://schemas.openxmlformats.org/drawingml/2006/main"
+PIC_NS = "http://schemas.openxmlformats.org/drawingml/2006/picture"
+WP_NS = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+R_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 W15_NS = "http://schemas.microsoft.com/office/word/2012/wordml"
 W16CEX_NS = "http://schemas.microsoft.com/office/word/2018/wordml/cex"
 W16DU_NS = "http://schemas.microsoft.com/office/word/2023/wordml/word16du"
@@ -118,9 +123,22 @@ _DELETED = {w("del"), w("moveFrom")}
 _ALT_TEXT_ATTRIBUTES = ("descr", "title")
 
 
+@dataclass(frozen=True, slots=True)
+class PlacedPicture:
+    """A picture in the text, for the review (:mod:`docx_format`)."""
+
+    story: str  # the part it is in
+    relationship: str  # the image, by its id there
+    width: float | None  # points
+    origin: BlockOrigin
+    at: int  # how many blocks come before it
+    paragraph: etree._Element = field(repr=False)
+
+
 @dataclass
 class DocxModel(OoxmlModel):
     main_part: str = ""
+    pictures: list[PlacedPicture] = field(default_factory=list)
 
 
 def read_docx(data: bytes, ocr: OcrSource | None = None) -> DocxModel:
@@ -214,6 +232,10 @@ def _read_story(model: DocxModel, part: str, story_kind: BlockKind) -> None:
             )
         codes = [piece for piece, _, _ in items if _is_field(piece)]
         model.add(f"{base}:fld", BlockKind.FIELD_CODE, [_slot(part, p) for p in codes], origin)
+        model.pictures.extend(
+            PlacedPicture(part, relationship, width, origin, len(model.blocks), paragraph)
+            for relationship, width in _pictures(paragraph)
+        )
 
     _read_revisions(model, part, root)
     for number, element in enumerate(_attribute_holders(root), 1):
@@ -228,6 +250,49 @@ def _read_story(model: DocxModel, part: str, story_kind: BlockKind) -> None:
                     [Slot(part, element, attribute)],
                     BlockOrigin(part=part),
                 )
+
+
+def _pictures(paragraph: etree._Element) -> Iterator[tuple[str, float | None]]:
+    """The pictures of a paragraph (not of the text boxes in it) with their width."""
+    stack = list(reversed(paragraph))
+    while stack:
+        element = stack.pop()
+        # The copy for old programs shows the same picture again.
+        if element.tag in (w("p"), f"{{{MC_NS}}}Fallback"):
+            continue
+        if element.tag == f"{{{A_NS}}}blip":
+            embedded = element.get(f"{{{R_NS}}}embed") or element.get(f"{{{R_NS}}}link")
+            if embedded:
+                yield embedded, _drawing_width(element)
+        elif element.tag == f"{{{V_NS}}}imagedata":
+            embedded = element.get(f"{{{R_NS}}}id")
+            if embedded:
+                yield embedded, _shape_width(element)
+        else:
+            stack.extend(reversed(element))
+
+
+def _drawing_width(blip: etree._Element) -> float | None:
+    # Its own size, for one of several in a group; else that of the drawing.
+    for holder, size in (
+        (f"{{{PIC_NS}}}pic", f"{{{A_NS}}}ext"),
+        (w("drawing"), f"{{{WP_NS}}}extent"),
+    ):
+        around = next(blip.iterancestors(holder), None)
+        for element in around.iter(size) if around is not None else ():
+            if re.fullmatch(r"[0-9]{1,10}", element.get("cx", "")):
+                return int(element.get("cx", "")) / 12700
+    return None
+
+
+def _shape_width(image: etree._Element) -> float | None:
+    parent = image.getparent()
+    style = parent.get("style", "") if parent is not None else ""
+    match = re.search(r"(?:^|;)\s*width:\s*([0-9]{1,5}(?:\.[0-9]{1,6})?)(pt|in|cm|px)", style)
+    return float(match[1]) * _POINTS[match[2]] if match else None
+
+
+_POINTS = {"pt": 1.0, "in": 72.0, "cm": 28.35, "px": 0.75}
 
 
 def is_wordprocessing(root: etree._Element) -> bool:

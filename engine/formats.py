@@ -11,25 +11,29 @@ import io
 import zipfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from functools import partial
 
+from engine.core.anonymization.plan import ReplacementPlan
+from engine.core.document_ir.formatting import Formatting
 from engine.core.document_ir.layout import PageArea
 from engine.core.document_ir.models import DocumentFormat
 from engine.exporters.base import Exporter
 from engine.exporters.delimited import CsvExporter
-from engine.exporters.docx import DocxExporter
+from engine.exporters.docx import DocxExporter, docx_picture
 from engine.exporters.image import ImageExporter, failed_image_areas
 from engine.exporters.pdf import PdfExporter, failed_pdf_areas
 from engine.exporters.text import TextExporter
 from engine.exporters.xlsx import XlsxExporter
 from engine.ocr import default_ocr
 from engine.ocr.images import image_format
+from engine.parsers import docx_format, xlsx_format
 from engine.parsers.base import Parser, SourceFile, UnsupportedFormatError
 from engine.parsers.delimited import CsvParser
-from engine.parsers.docx import DocxParser
+from engine.parsers.docx import DocxParser, read_docx
 from engine.parsers.image import ImageParser
 from engine.parsers.pdf import PdfParser
 from engine.parsers.text import TextParser
-from engine.parsers.xlsx import XlsxParser
+from engine.parsers.xlsx import XlsxParser, read_xlsx
 
 __all__ = ["FormatHandler", "detect_format", "handler_for", "supported_formats"]
 
@@ -70,16 +74,30 @@ class FormatHandler:
     # For a format with pages: the pages of an output where something is left under an
     # area painted over by hand. None: there is nothing to paint over.
     failed_areas: Callable[[SourceFile, Sequence[PageArea]], list[int]] | None = None
+    # How the text looks, for the review; None: there is nothing to say.
+    formatting: Callable[[SourceFile], Formatting] | None = None
+    # A picture in the text by its image part, no wider than so many pixels: as it is, or
+    # as the export of a plan leaves it.
+    picture: Callable[[SourceFile, str, int, ReplacementPlan | None], bytes] | None = None
 
 
 _HANDLERS: dict[DocumentFormat, FormatHandler] = {
     DocumentFormat.TEXT: FormatHandler(DocumentFormat.TEXT, TextParser(), TextExporter(), ".txt"),
     DocumentFormat.CSV: FormatHandler(DocumentFormat.CSV, CsvParser(), CsvExporter(), ".csv"),
     DocumentFormat.DOCX: FormatHandler(
-        DocumentFormat.DOCX, DocxParser(default_ocr), DocxExporter(default_ocr), ".docx"
+        DocumentFormat.DOCX,
+        DocxParser(default_ocr),
+        DocxExporter(default_ocr),
+        ".docx",
+        formatting=lambda source: docx_format.read_format(read_docx(source.data)),
+        picture=partial(docx_picture, default_ocr),
     ),
     DocumentFormat.XLSX: FormatHandler(
-        DocumentFormat.XLSX, XlsxParser(default_ocr), XlsxExporter(default_ocr), ".xlsx"
+        DocumentFormat.XLSX,
+        XlsxParser(default_ocr),
+        XlsxExporter(default_ocr),
+        ".xlsx",
+        formatting=lambda source: xlsx_format.read_format(read_xlsx(source.data)),
     ),
     DocumentFormat.PDF: FormatHandler(
         DocumentFormat.PDF,

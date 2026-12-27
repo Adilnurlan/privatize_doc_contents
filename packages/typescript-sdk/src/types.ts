@@ -275,6 +275,52 @@ export interface Layout {
   places: Record<string, Place[]>;
 }
 
+/** Characters `start` to `end` of a block's text (code points, as in `DetectedEntity`). */
+export interface TextSpan {
+  start: number;
+  end: number;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  strike?: boolean;
+}
+
+/** How a block looks; what is as usual is left out. */
+export interface BlockFormat {
+  /** 1 to 9. */
+  heading?: number;
+  align?: "left" | "center" | "right" | "justify";
+  /** Points, from the left. */
+  indent?: number;
+  /** The number or bullet of a list item: it is not in the text. */
+  label?: string;
+  /** A cell with a colour behind it. */
+  shaded?: boolean;
+  spans?: TextSpan[];
+}
+
+/** A picture in the text of a DOCX. */
+export interface TextPicture {
+  origin: Partial<BlockOrigin>;
+  /** The block it stands before; none: after the last one. */
+  before?: string;
+  /** The image part: blocks read from it with OCR have it as `origin.part`. */
+  part?: string;
+  /** Points. */
+  width?: number;
+  align?: BlockFormat["align"];
+  /** Height to width. */
+  ratio?: number;
+  /** False: a format that cannot be shown. Taken as true when left out. */
+  shown?: boolean;
+}
+
+/** `blocks` is by block id, only those that do not look as usual. */
+export interface Formatting {
+  blocks?: Record<string, BlockFormat>;
+  pictures?: TextPicture[];
+}
+
 /** A picture of a page: it shows what the document says. `data` is base64. */
 export interface PagePicture {
   media_type: string;

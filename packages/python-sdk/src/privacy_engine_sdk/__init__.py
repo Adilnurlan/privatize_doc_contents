@@ -34,12 +34,14 @@ from privacy_engine_sdk.errors import (
 )
 from privacy_engine_sdk.models import (
     Block,
+    BlockFormat,
     BlockOrigin,
     Decision,
     DocumentInfo,
     Entity,
     ErrorInfo,
     ExportResult,
+    Formatting,
     Health,
     Job,
     Location,
@@ -55,6 +57,8 @@ from privacy_engine_sdk.models import (
     Review,
     SavedMapping,
     Scope,
+    TextPicture,
+    TextSpan,
 )
 
 __version__ = "0.1.0"
@@ -64,6 +68,7 @@ __all__ = [
     "AnalysisTooLong",
     "BadRequest",
     "Block",
+    "BlockFormat",
     "BlockOrigin",
     "Client",
     "Conflict",
@@ -77,6 +82,7 @@ __all__ = [
     "ErrorInfo",
     "ExportRefused",
     "ExportResult",
+    "Formatting",
     "HandshakeFailed",
     "Health",
     "Job",
@@ -99,6 +105,8 @@ __all__ = [
     "Review",
     "SavedMapping",
     "Scope",
+    "TextPicture",
+    "TextSpan",
     "TokenError",
     "Unauthorized",
     "UnreadableDocument",
