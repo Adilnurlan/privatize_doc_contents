@@ -4,13 +4,14 @@ import Button from "@mui/joy/Button";
 import CircularProgress from "@mui/joy/CircularProgress";
 import Snackbar from "@mui/joy/Snackbar";
 import Stack from "@mui/joy/Stack";
+import ToggleButtonGroup from "@mui/joy/ToggleButtonGroup";
 import Typography from "@mui/joy/Typography";
 import { useCallback, useMemo, useState } from "react";
 
 import { errorBody } from "../../api/client";
 import { useDocument } from "../../api/documents";
-import { useAddManual, useBlocks, useDecide, useEntities } from "../../api/review";
-import type { Decision, DetectedEntity, ReviewStatus } from "../../api/types";
+import { useAddManual, useAreas, useBlocks, useDecide, useEntities, useLayout, useSetAreas } from "../../api/review";
+import type { Decision, DetectedEntity, PageArea, ReviewStatus } from "../../api/types";
 import {
   groupKey,
   inDocumentOrder,
@@ -24,7 +25,9 @@ import type { Mode } from "../../settings";
 import { ENTITY_ORDER, errorText, t } from "../../strings";
 import type { Upload } from "../DocumentCard";
 import { DocumentPicker } from "../DocumentPicker";
-import { BeforeAfter, type Target } from "./BeforeAfter";
+import { BeforeAfter } from "./BeforeAfter";
+import { PageView, type AreaTarget } from "./PageView";
+import type { Target } from "./toolbar";
 import { ValueList } from "./ValueList";
 
 interface Props {
@@ -59,8 +62,13 @@ export function ReviewScreen({ uploads, documentId, onDocument, onExport, types,
 interface Message {
   text: string;
   color: "neutral" | "warning" | "danger";
-  undo?: Decision[]; // what puts the last change back
+  undo?: () => void; // puts the last change back
 }
+
+type Kind = "pages" | "text";
+
+// Kept while the window is open, so that every document opens in the view chosen last.
+let lastKind: Kind = "pages";
 
 interface ReviewProps {
   documentId: string;
@@ -82,8 +90,13 @@ function Review({ documentId, types: found, mode, onMode }: ReviewProps) {
   const entities = useEntities(ready ? documentId : null);
   const decide = useDecide(documentId);
   const add = useAddManual(documentId);
+  const layout = useLayout(ready ? documentId : null);
+  const areas = useAreas(ready ? documentId : null);
+  const setAreas = useSetAreas(documentId);
 
+  const [kind, setKind] = useState<Kind>(lastKind);
   const [target, setTarget] = useState<Target | null>(null);
+  const [area, setArea] = useState<AreaTarget | null>(null);
   const [message, setMessage] = useState<Message | null>(null);
   const [seen, setSeen] = useState<{ pages: number; of: number } | null>(null);
 
@@ -112,7 +125,8 @@ function Review({ documentId, types: found, mode, onMode }: ReviewProps) {
     });
     const undo = changed.map((e) => as(e, e.status));
     decide.mutate(changed.map((e) => as(e, status)), {
-      onSuccess: () => setMessage({ text, color: "neutral", undo }),
+      onSuccess: () =>
+        setMessage({ text, color: "neutral", undo: () => decide.mutate(undo, { onError: fail }) }),
       onError: fail,
     });
   };
@@ -162,10 +176,31 @@ function Review({ documentId, types: found, mode, onMode }: ReviewProps) {
       },
     );
 
-  const pickInText = useCallback((id: string) => setTarget({ id, from: "text" }), []);
+  const painted = areas.data ?? [];
+  const paint = (next: PageArea[], text: string) => {
+    const undo = () => {
+      setArea(null);
+      setAreas.mutate(painted, { onError: fail });
+    };
+    setAreas.mutate(next, { onError: fail });
+    setMessage({ text, color: "neutral", undo });
+  };
+  const removeArea = (removed: PageArea) => {
+    if (area?.id === removed.id) setArea(null);
+    paint(painted.filter((a) => a.id !== removed.id), t.review.areaRemoved);
+  };
+  const choose = (next: Kind) => {
+    lastKind = next;
+    setKind(next);
+  };
+
+  const pickInText = useCallback((id: string) => {
+    setArea(null);
+    setTarget({ id, from: "text" });
+  }, []);
   const onSeen = useCallback((pages: number, of: number) => setSeen({ pages, of }), []);
 
-  const failure = document.error ?? blocks.error ?? entities.error;
+  const failure = document.error ?? blocks.error ?? entities.error ?? layout.error ?? areas.error;
   if (failure) {
     const { code, message: text } = errorBody(failure);
     return <Alert color="danger">{errorText(code, text)}</Alert>;
@@ -173,11 +208,29 @@ function Review({ documentId, types: found, mode, onMode }: ReviewProps) {
   if (document.data !== undefined && !ready) {
     return <Alert color="neutral">{t.review.notReady}</Alert>;
   }
-  if (blocks.data === undefined || entities.data === undefined) {
+  if (
+    blocks.data === undefined ||
+    entities.data === undefined ||
+    layout.data === undefined ||
+    areas.data === undefined
+  ) {
     return <CircularProgress size="sm" />;
   }
 
   const busy = decide.isPending || add.isPending;
+  const pages = layout.data.pages;
+  const onPages = pages.length > 0 && kind === "pages";
+  const kinds = pages.length > 0 && (
+    <ToggleButtonGroup
+      size="sm"
+      value={kind}
+      onChange={(_, next) => next !== null && choose(next)}
+      aria-label={t.review.kind}
+    >
+      <Button value="pages">{t.review.pagesKind}</Button>
+      <Button value="text">{t.review.textKind}</Button>
+    </ToggleButtonGroup>
+  );
   return (
     <Box
       sx={{
@@ -197,29 +250,66 @@ function Review({ documentId, types: found, mode, onMode }: ReviewProps) {
         current={current}
         busy={busy}
         seen={seen}
-        onSelect={(g) => setTarget({ id: g.entities[0].id, from: "list" })}
+        areas={painted}
+        areaId={area?.id ?? null}
+        pages={pages.length}
+        onPages={onPages}
+        onArea={(a) => {
+          choose("pages");
+          setTarget(null);
+          setArea({ id: a.id, page: a.page, from: "list" });
+        }}
+        onRemoveArea={removeArea}
+        onSelect={(g) => {
+          setArea(null);
+          setTarget({ id: g.entities[0].id, from: "list" });
+        }}
         onHide={hide}
         onConfirm={confirm}
         onReplace={replace}
         onAdd={addValue}
       />
-      <BeforeAfter
-        documentId={documentId}
-        blocks={blocks.data}
-        flow={document.data?.format === "pdf"}
-        entities={ordered}
-        types={types}
-        group={group}
-        target={target}
-        busy={busy}
-        mode={mode}
-        onMode={onMode}
-        onPick={pickInText}
-        onStep={(id) => setTarget({ id, from: "list" })}
-        onHideHere={hideHere}
-        onAdd={addValue}
-        onSeen={onSeen}
-      />
+      {onPages ? (
+        <PageView
+          documentId={documentId}
+          layout={layout.data}
+          entities={ordered}
+          group={group}
+          target={target}
+          busy={busy}
+          areas={painted}
+          area={area}
+          onArea={setArea}
+          onPaint={paint}
+          onRemoveArea={removeArea}
+          onPick={pickInText}
+          onStep={(id) => setTarget({ id, from: "list" })}
+          onHideHere={hideHere}
+          onSeen={onSeen}
+        >
+          {kinds}
+        </PageView>
+      ) : (
+        <BeforeAfter
+          documentId={documentId}
+          blocks={blocks.data}
+          flow={document.data?.format === "pdf"}
+          entities={ordered}
+          types={types}
+          group={group}
+          target={target}
+          busy={busy}
+          mode={mode}
+          onMode={onMode}
+          onPick={pickInText}
+          onStep={(id) => setTarget({ id, from: "list" })}
+          onHideHere={hideHere}
+          onAdd={addValue}
+          onSeen={onSeen}
+        >
+          {kinds}
+        </BeforeAfter>
+      )}
       <Snackbar
         open={message !== null}
         autoHideDuration={8000}
@@ -234,7 +324,7 @@ function Review({ documentId, types: found, mode, onMode }: ReviewProps) {
               variant="plain"
               disabled={busy}
               onClick={() => {
-                decide.mutate(message.undo!, { onError: fail });
+                message.undo!();
                 setMessage(null);
               }}
             >

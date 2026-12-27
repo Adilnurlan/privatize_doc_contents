@@ -11,12 +11,15 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from engine.core.anonymization.models import AnonymizationMode, PendingPolicy
 from engine.core.detection.models import DetectedEntity, ProcessingWarning, ReviewStatus
+from engine.core.document_ir.layout import PageArea
 from engine.core.document_ir.models import BlockKind, BlockOrigin, DocumentFormat
 from engine.models.registry import ModelState
 from engine.storage.mappings import DEFAULT_DAYS, MAX_DAYS
 
 __all__ = [
     "AnalyzeRequest",
+    "AreasRequest",
+    "AreasView",
     "BlockView",
     "Decision",
     "DecisionsRequest",
@@ -28,14 +31,21 @@ __all__ = [
     "HealthView",
     "JobAccepted",
     "JobView",
+    "LayoutView",
     "ManualEntityRequest",
     "MappingView",
     "MappingsView",
+    "PagePictureView",
+    "PageSizeView",
+    "PlaceView",
     "ProcessRequest",
     "RedactRequest",
     "RestoreRequest",
     "RestoreView",
 ]
+
+# Each area is checked against its page after an export: more would never be drawn by hand.
+MAX_AREAS = 2000
 
 Path = Annotated[str, Field(min_length=1, max_length=4096, description="An absolute path")]
 EntityType = Annotated[str, Field(pattern=r"^[A-Z][A-Z0-9_]{1,40}$")]
@@ -103,6 +113,42 @@ class ManualEntityRequest(_Request):
 
 class ManualEntityResult(BaseModel):
     added: int
+
+
+class PageSizeView(BaseModel):
+    """A page as shown: points for a PDF, pixels for an image."""
+
+    width: float
+    height: float
+
+
+class PlaceView(BaseModel):
+    """One line of a value on a page: shares of the page as shown, from its top left."""
+
+    page: int
+    x: float
+    y: float
+    width: float
+    height: float
+
+
+class LayoutView(BaseModel):
+    pages: list[PageSizeView]  # empty for a format without pages
+    # By detection id. A value outside the page text (a comment, the title) has none.
+    places: dict[UUID, list[PlaceView]]
+
+
+class PagePictureView(BaseModel):
+    media_type: str
+    data: str  # base64
+
+
+class AreasRequest(_Request):
+    areas: list[PageArea] = Field(max_length=MAX_AREAS)
+
+
+class AreasView(BaseModel):
+    areas: list[PageArea]
 
 
 class ErrorView(BaseModel):

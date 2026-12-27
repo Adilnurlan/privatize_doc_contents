@@ -58,6 +58,12 @@ export function ReportView({ report }: { report: DocumentReport }) {
         </Stack>
       )}
 
+      {v !== null && v.areas_failed.length > 0 && (
+        <Typography level="body-sm" color="danger" data-testid="areas-failed">
+          {t.report.areasFailed(v.areas_failed.join(", "))}
+        </Typography>
+      )}
+
       <Typography level="body-sm">
         {t.report.review[report.human_review]} · {t.report.mode[report.mode]}
       </Typography>
@@ -73,6 +79,7 @@ export function ReportView({ report }: { report: DocumentReport }) {
           t.report.approved(report.approved),
           t.report.pendingRedacted(report.pending_redacted),
           t.report.rejected(report.rejected),
+          report.areas > 0 ? t.report.areas(report.areas) : null,
           report.suggestions_kept > 0 ? t.report.suggestionsKept(report.suggestions_kept) : null,
         ]
           .filter(Boolean)

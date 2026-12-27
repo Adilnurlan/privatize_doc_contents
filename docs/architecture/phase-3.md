@@ -45,6 +45,9 @@ page images of PDFs later.
 | `GET /documents/{id}/blocks` | the document's text blocks, for the preview (`no-store`) |
 | `POST /documents/{id}/decisions` | approve / reject / back to pending, one occurrence or every one, a replacement |
 | `POST /documents/{id}/manual` `{value, entity_type}` | a value the detection missed, everywhere |
+| `GET /documents/{id}/layout` | page sizes, and where each detection is on them (ADR 0028, `no-store`) |
+| `GET /documents/{id}/pages/{n}?width=` | a picture of a page (`no-store`) |
+| `GET`, `POST /documents/{id}/areas` | areas of pages painted over by hand; POST replaces the whole list |
 | `POST /redact` `{document_id, output_path, mode, pending, allow_unsupported, overwrite}` | 202, export with verification |
 | `POST /process` `{path, output_path, …}` | 202, analyze and export without review |
 | `GET /documents/{id}/report` | the document report (ADR 0010): counts, no values |
@@ -222,8 +225,11 @@ decides on values and reads the document before and after.
 | `src/components/review/ValueList.tsx` | the values, by category; what a person should look at; search and add |
 | `src/components/review/ValueDetails.tsx` | the selected value: replacement, spellings, how it was found |
 | `src/components/review/BeforeAfter.tsx` | the text before and after, pages, occurrences, marking by hand |
+| `src/components/review/PageView.tsx` | the real pages (PDF, images): highlights, painting over areas |
+| `src/components/review/toolbar.tsx` | what both views share: occurrences, the page number, pages seen |
+| `src/review/areas.ts` | drawing, moving and resizing areas, tested the same way |
 | `src/review/model.ts` | the logic, tested with `npm test` (Node's own runner) |
-| `src/api/review.ts` | `entities`, `blocks`, `decisions`, `manual` |
+| `src/api/review.ts` | `entities`, `blocks`, `decisions`, `manual`, `layout`, `pages`, `areas` |
 
 * **Values, not detections.** One row for all detections that share a placeholder, so the
   spellings the engine joins ("Петра Примерова") are one row too. Its switch decides every
@@ -243,6 +249,12 @@ decides on values and reads the document before and after.
   a preview made in the window by the engine's rules (`afterPieces`: overlapping values
   become one replacement); the file itself is checked at export. "Метки / Закрасить" is
   the setting "Чем заменять", so the export starts from what was shown.
+* **"Страница" (since 0.3.0)** shows a PDF or an image file as it is, and opens first for
+  them; "Текст" is the view before and after. What will be hidden is highlighted, a click
+  chooses the value in the list. A drag paints an area over: it can be moved, resized by
+  its corners, spread to every page, removed; arrows, Delete and "Отменить" work too. The
+  area is dark but not solid on the screen, so that one sees what it covers; in the file
+  the place is black and empty (ADR 0028).
 * **Line ends of a PDF** inside a paragraph are shown as spaces, one for one, so offsets
   hold; a line clearly shorter than the block's longest keeps its end.
 * **Offsets.** The engine counts code points; the window converts them to UTF-16
@@ -274,7 +286,9 @@ Tests: `src/review/model.test.ts`, `e2e/review.spec.ts` (14, one on a PDF of twe
 
 ### Not yet (step 4)
 
-* No rendering of the file itself (pages, tables, stamps) before and after: planned next.
+* The page after the export is not shown, only the page as it is: planned next. Then hints
+  where to look (pages with pictures, badly read text).
+* No pages for DOCX and XLSX: their layout is known only to Word and Excel.
 * No keyboard shortcuts.
 * Marking by hand does not find a value spread over two blocks (over a page break, say).
   A selection over several paragraphs is not hidden; the window says to hide them one by

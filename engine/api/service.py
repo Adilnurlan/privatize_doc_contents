@@ -40,6 +40,7 @@ from engine.core.pipeline.documents import (
     load_untrusted,
 )
 from engine.core.pipeline.files import read_source, write_output
+from engine.core.pipeline.render import PageNotDrawn, PageRenderer
 from engine.core.pipeline.report import DocumentReport, build_document_report
 from engine.models.registry import ModelIntegrityError, ModelNotInstalledError
 from engine.parsers.base import DocumentError
@@ -148,9 +149,11 @@ class Engine:
         # The encrypted store; its key is read from the keychain only when a mapping is
         # saved or read.
         self.mappings = mappings or MappingStore()
+        self._pages = PageRenderer()
 
     def shutdown(self) -> None:
         self._executor.shutdown(wait=False, cancel_futures=True)
+        self._pages.close()
 
     # --- lookup -------------------------------------------------------------------
 
@@ -175,6 +178,16 @@ class Engine:
                 raise ApiError(409, "document_busy", "The document is being processed.")
             with self._lock:
                 self._documents.pop(document_id, None)
+            self._pages.forget(document_id)
+
+    def page_picture(
+        self, document_id: UUID, loaded: LoadedDocument, page: int, width: int
+    ) -> bytes:
+        """A JPEG of a page as shown, drawn in a child process."""
+        try:
+            return self._pages.page(document_id, loaded.source, loaded.document.format, page, width)
+        except PageNotDrawn:
+            raise ApiError(422, "page_not_drawn", "The page cannot be drawn.") from None
 
     # --- jobs ---------------------------------------------------------------------
 
@@ -384,6 +397,7 @@ class Engine:
                 if idle is None:
                     raise ApiError(429, "too_many_documents", "Too many documents are open.")
                 del self._documents[idle]
+                self._pages.forget(idle)
             self._documents[state.id] = state
         return state
 

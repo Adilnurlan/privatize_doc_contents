@@ -45,6 +45,7 @@ from engine.core.detection.models import (
     ProcessingWarning,
     ReviewStatus,
 )
+from engine.core.document_ir.layout import PageArea
 from engine.core.document_ir.models import DocumentIR
 from engine.core.verification.residual import default_scanners, document_dates, verify_output
 from engine.recognizers.base import REDACTION_MARK, DeterministicRecognizer
@@ -96,6 +97,8 @@ class ReplacementPlan:
     # The changed blocks with the plan applied, a replaced date of birth as a redaction
     # mark: what the date-of-birth scan reads again (see verify_output).
     rescans: tuple[str, ...] = field(default=(), repr=False)
+    # Areas of pages painted over by hand: everything under them is removed.
+    areas: tuple[PageArea, ...] = ()
 
     def by_block(self) -> dict[str, list[Replacement]]:
         grouped: dict[str, list[Replacement]] = {}
@@ -147,6 +150,7 @@ def plan_replacements(
                 document_dates(block.text for block in document.blocks) if births else frozenset()
             ),
             rescans=_rescans(document, replacements) if births else (),
+            areas=tuple(analysis.areas),
         )
 
 
@@ -250,6 +254,7 @@ def build_report(
         pending_redacted=plan.pending_redacted,
         suggestions_kept=plan.suggestions_kept,
         rejected=len(plan.rejected),
+        areas=len(plan.areas),
         warnings=list(warnings),
         verification=verification,
     )

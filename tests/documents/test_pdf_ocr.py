@@ -14,6 +14,7 @@ import pytest
 
 from engine.core.anonymization.models import AnonymizationMode
 from engine.core.detection.models import AnalysisResult
+from engine.core.document_ir.layout import PageArea
 from engine.core.document_ir.models import DocumentFormat
 from engine.core.pipeline.documents import (
     LoadedDocument,
@@ -21,7 +22,7 @@ from engine.core.pipeline.documents import (
     export_document,
 )
 from engine.core.pipeline.review import add_manual_entity
-from engine.exporters.pdf import PdfExporter
+from engine.exporters.pdf import PdfExporter, failed_pdf_areas
 from engine.formats import FormatHandler
 from engine.ocr.base import OcrError, OcrPage, OcrWord
 from engine.parsers.base import SourceFile
@@ -123,6 +124,7 @@ def handler(ocr: object | None) -> FormatHandler:
         PdfParser(source),  # type: ignore[arg-type]
         PdfExporter(source),  # type: ignore[arg-type]
         ".pdf",
+        failed_pdf_areas,
     )
 
 
@@ -130,7 +132,7 @@ def load(data: bytes, ocr: object | None) -> LoadedDocument:
     source = SourceFile("scan.pdf", data)
     chosen = handler(ocr)
     parsed = chosen.parser.parse(source)
-    return LoadedDocument(source, chosen, parsed.document, parsed.warnings)
+    return LoadedDocument(source, chosen, parsed.document, parsed.warnings, parsed.layout)
 
 
 def manual(loaded: LoadedDocument, *values: tuple[str, str]) -> AnalysisResult:
@@ -330,3 +332,37 @@ def test_punctuation_stuck_to_a_value_goes_with_it() -> None:
     pixels = image_pixels(outcome.data)
     assert darkest(pixels, box_of(scan, f"{IIN},")) > 200
     assert darkest(pixels, box_of(scan, "срок")) < 100
+
+
+@pytest.mark.parametrize("rotation", [0, 90, 180, 270])
+def test_places_and_painted_areas_on_a_scan(rotation: int) -> None:
+    """What OCR read is highlighted where it stands on the page as shown, and an area
+    drawn there clears the scan's own pixels, next to a value replaced as usual."""
+    scan = make_scan(rotation)
+    loaded = load(scan.data, FakeOcr(scan))
+    analysis = manual(loaded, (IIN, "KZ_IIN"))
+    [entity] = analysis.entities
+    assert loaded.layout is not None
+    [place] = loaded.layout.places(entity.block_id, entity.start, entity.end)
+    shown = box_of(scan, IIN) * scan.display
+    width, height = scan.shown.width, scan.shown.height
+    assert place.x == pytest.approx(shown.x0 / width, abs=0.01)
+    assert place.y == pytest.approx(shown.y0 / height, abs=0.01)
+    assert place.width == pytest.approx(shown.width / width, abs=0.01)
+    assert place.height == pytest.approx(shown.height / height, abs=0.01)
+
+    name = box_of(scan, "Омаров") * scan.display
+    analysis.areas = [
+        PageArea(
+            page=1,
+            x=name.x0 / width,
+            y=name.y0 / height,
+            width=name.width / width,
+            height=name.height / height,
+        )
+    ]
+    outcome = export_document(loaded, analysis, AnonymizationMode.PLACEHOLDER)
+    assert outcome.report.verification.passed
+    stored = image_pixels(outcome.data)
+    assert darkest(stored, box_of(scan, "Омаров")) > 250  # cleared, under the bar
+    assert darkest(stored, box_of(scan, "Срок:")) < 100

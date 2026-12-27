@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from engine.core.detection.entity_types import DEFAULT_ENTITY_TYPES, EntityType
+from engine.core.document_ir.layout import PageArea
 from engine.core.document_ir.models import DocumentFormat, DocumentIR, Language, SourceLocation
 
 __all__ = [
@@ -106,6 +107,8 @@ class AnalysisResult(BaseModel):
     entity_types: list[EntityType] = Field(default_factory=lambda: sorted(DEFAULT_ENTITY_TYPES))
     entities: list[DetectedEntity] = Field(default_factory=list)
     warnings: list[ProcessingWarning] = Field(default_factory=list)
+    # Areas of pages a person painted over (PDF, image files): whatever is there goes.
+    areas: list[PageArea] = Field(default_factory=list)
 
     def check_against(self, document: DocumentIR) -> None:
         """Raise if this analysis does not belong to ``document`` or spans are stale."""

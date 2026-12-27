@@ -12,6 +12,7 @@ engine restarts it makes a new token; the client reads it again and repeats the 
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import os
@@ -41,7 +42,10 @@ from privacy_engine_sdk.models import (
     Health,
     Job,
     Mode,
+    PageArea,
+    PageSize,
     Pending,
+    Place,
     Report,
     Restored,
     Review,
@@ -280,6 +284,39 @@ class Document:
         body = {"value": value, "entity_type": entity_type}
         added: int = self._client._call("POST", f"/documents/{self.id}/manual", body)["added"]
         return added
+
+    def pages(self) -> list[PageSize]:
+        """The sizes of the pages; empty for a format without pages (DOCX, XLSX, ...)."""
+        return [PageSize.from_json(p) for p in self._layout()["pages"]]
+
+    def places(self) -> dict[str, list[Place]]:
+        """Where each detection is on the pages, by its id; an empty list for a value
+        outside the page text (a comment, the title)."""
+        return {
+            entity: [Place.from_json(p) for p in places]
+            for entity, places in self._layout()["places"].items()
+        }
+
+    def _layout(self) -> dict[str, Any]:
+        layout: dict[str, Any] = self._client._call("GET", f"/documents/{self.id}/layout")
+        return layout
+
+    def page_picture(self, number: int, *, width: int = 1200) -> bytes:
+        """A JPEG of a page (from 1), ``width`` pixels wide (100 to 3000). It shows what
+        the document says: keep it on this computer."""
+        path = f"/documents/{self.id}/pages/{int(number)}?width={int(width)}"
+        return base64.b64decode(self._client._call("GET", path)["data"])
+
+    def areas(self) -> list[PageArea]:
+        data = self._client._call("GET", f"/documents/{self.id}/areas")
+        return [PageArea.from_json(a) for a in data["areas"]]
+
+    def set_areas(self, areas: Iterable[PageArea]) -> list[PageArea]:
+        """Set the areas to paint over: this list replaces the one before. The export
+        removes whatever is under them, and is checked for it."""
+        body = {"areas": [a.to_json() for a in areas]}
+        data = self._client._call("POST", f"/documents/{self.id}/areas", body)
+        return [PageArea.from_json(a) for a in data["areas"]]
 
     def redact(
         self,

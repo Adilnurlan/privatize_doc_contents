@@ -103,6 +103,19 @@ test("process in one step, in both modes", { skip }, async () => {
   assert.ok(!readFileSync(join(DOCUMENTS, "ts-process.b.txt"), "utf8").includes(IIN));
 });
 
+test("a document without pages has no areas to paint", { skip }, async () => {
+  const document = await client().analyze(documentAt("pages.txt"), { entities: DETERMINISTIC });
+  assert.deepEqual(await document.layout(), { pages: [], places: {} });
+  assert.deepEqual(await document.setAreas([]), []);
+  assert.deepEqual(await document.areas(), []);
+  await assert.rejects(document.page(1), NotFound);
+  const area = { id: crypto.randomUUID(), page: 1, x: 0, y: 0, width: 0.1, height: 0.1 };
+  await assert.rejects(
+    document.setAreas([area]),
+    (error: unknown) => error instanceof BadRequest && error.code === "no_pages",
+  );
+});
+
 test("errors carry the engine's codes", { skip }, async () => {
   const engine = client();
   await assert.rejects(engine.analyze(join(DOCUMENTS, "ts-missing.txt")), NotFound);

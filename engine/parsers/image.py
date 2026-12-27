@@ -9,6 +9,7 @@ exporter removes found values from the pixels and writes the image without metad
 from __future__ import annotations
 
 from engine.core.detection.models import ProcessingWarning
+from engine.core.document_ir.layout import PageLayout, PageSize
 from engine.core.document_ir.models import (
     BlockKind,
     BlockOrigin,
@@ -72,7 +73,7 @@ class ImageParser:
         self._ocr = ocr
 
     def parse(self, source: SourceFile) -> ParseResult:
-        _, blocks, warnings = read_image_file(source.data, self._ocr)
+        picture, blocks, warnings = read_image_file(source.data, self._ocr)
         document = DocumentIR(
             format=DocumentFormat.IMAGE,
             source_name=source.name,
@@ -88,7 +89,23 @@ class ImageParser:
                 if b.text.strip()
             ),
         )
-        return ParseResult(document, warnings)
+        width, height = picture.width, picture.height
+        layout = PageLayout((PageSize(width, height),))
+        for b in blocks:
+            layout.add(
+                block_id(b.number),
+                1,
+                (
+                    (
+                        None
+                        if box is None
+                        else (box[0] / width, box[1] / height, box[2] / width, box[3] / height),
+                        line,
+                    )
+                    for box, line in zip(b.boxes, b.lines, strict=True)
+                ),
+            )
+        return ParseResult(document, warnings, layout)
 
     def surfaces(self, source: SourceFile) -> list[str]:
         """The output's text as OCR reads it; written images carry no metadata."""

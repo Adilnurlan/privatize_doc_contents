@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+import pymupdf
 import pytest
 from privacy_engine_sdk import (
     BadRequest,
@@ -16,6 +17,7 @@ from privacy_engine_sdk import (
     JobFailed,
     Mode,
     NotFound,
+    PageArea,
     PathNotAllowed,
     Pending,
     PendingReview,
@@ -132,6 +134,28 @@ def test_process_in_one_step_in_both_modes(server: Server) -> None:
     assert blackout.verified
     assert IIN not in text
     assert "[KZ_IIN" not in text
+
+
+def test_painting_over_an_area_of_a_page(server: Server) -> None:
+    path = server.documents / "signed.pdf"
+    with pymupdf.open() as pdf:
+        page = pdf.new_page()
+        page.insert_text((72, 100), f"IIN {IIN}")
+        page.insert_text((72, 700), "Signature")
+        path.write_bytes(pdf.tobytes())
+    document = _client(server).analyze(path, entities=DETERMINISTIC)
+    assert [round(p.width) for p in document.pages()] == [595]
+    [places] = document.places().values()
+    assert places[0].page == 1
+    assert document.page_picture(1, width=200).startswith(b"\xff\xd8\xff")
+    area = PageArea(page=1, x=0.1, y=0.8, width=0.3, height=0.05)
+    assert document.set_areas([area]) == [area] == document.areas()
+    result = document.redact(server.documents / "signed.out.pdf")
+    assert result.verified
+    assert result.report.areas == 1
+    with pymupdf.open(server.documents / "signed.out.pdf") as pdf:
+        assert "Signature" not in pdf[0].get_text()
+    document.remove()
 
 
 def test_errors_carry_the_engines_codes(server: Server) -> None:

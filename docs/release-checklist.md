@@ -128,7 +128,26 @@ Run for it: pytest, 2058 passed; lint and types clean; the window's types, 41 un
 end-to-end tests; Rust, 13 passed, clippy clean; the bundle, 9 of 9; the SDKs against the
 packaged engine, 60 of 60; the offline check of the packaged application, passed; the
 signature. Not run again, since detection did not change: the benchmarks and the hostile
-documents. Not done yet: starting the built application by hand.
+documents. The built application was started: `/health` answers, offline and sandboxed.
+
+## 0.3.0 (2026-12-27)
+
+The review shows the real pages of a PDF or an image file, and areas of them can be painted
+over: signatures, stamps, photos, handwriting (ADR 0028). The engine is 0.1.3: it removes
+everything under an area, checks the output for it, and draws page pictures in a child
+process. The SDKs have the new calls (`layout`, `page`, `areas`); the model pack is that of
+0.1.0.
+
+| File | Size | SHA-256 |
+| --- | --- | --- |
+| `Privacy Engine_0.3.0_aarch64.dmg` | 224 038 811 bytes | `e3b8c3b42b181821f9287d25713e0833345accf3d920be633f0fe95b168b3f0b` |
+| the packaged engine (`bundle.json`, `bundle_digest`) | 13 912 files | `d6468d8cc63f36cae9c15b07b9fe5bf44afdc8a03b42256acd420aaf39467d22` |
+
+Run for it: pytest, 2112 passed (the hostile documents among them); lint and types clean;
+the window's types, 47 unit and 41 end-to-end tests; Rust, 13 passed, clippy clean; the
+bundle, 9 of 9; the SDKs against the packaged engine, 69 of 69; the offline check of the
+packaged application, passed; the signature. Not run again, since detection did not change:
+the benchmarks. Not done yet: starting the built application by hand.
 
 ## Afterwards
 

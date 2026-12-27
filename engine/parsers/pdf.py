@@ -38,6 +38,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from engine.core.detection.models import ProcessingWarning
+from engine.core.document_ir.layout import PageLayout, PageSize
 from engine.core.document_ir.models import (
     BlockKind,
     BlockOrigin,
@@ -880,6 +881,55 @@ def to_document(source: SourceFile, model: PdfModel) -> DocumentIR:
     )
 
 
+def page_layout(model: PdfModel) -> PageLayout:
+    """Where the page text is, on the pages as shown."""
+    import pymupdf
+
+    pages = list(model.document)
+    layout = PageLayout(tuple(PageSize(p.rect.width, p.rect.height) for p in pages))
+    for block in model.blocks:
+        number = block.origin.page
+        if number is None:
+            continue
+        page = pages[number - 1]
+        width, height = max(page.rect.width, 1e-6), max(page.rect.height, 1e-6)
+        shown = page.rotation_matrix * pymupdf.Matrix(1 / width, 1 / height)
+        if block.image is not None and block.ocr is not None:
+            # Boxes in the image's pixels, through where the page first shows it.
+            placed = page.get_image_rects(block.image.xref, transform=True)
+            if not placed:
+                continue
+            to_page = pymupdf.Matrix(1 / block.image.width, 1 / block.image.height) * placed[0][1]
+            characters = zip(block.ocr.boxes, block.ocr.lines, strict=True)
+            matrix = to_page * shown
+        elif block.page is not None:
+            characters = (  # type: ignore[assignment]
+                (None, 0) if c is None else (c.box, c.line) for c in block.chars
+            )
+            matrix = shown
+        else:
+            continue
+        layout.add(
+            block.id,
+            number,
+            (
+                (None if box is None else _transformed(box, matrix), line)
+                for box, line in characters
+            ),
+        )
+    return layout
+
+
+def _transformed(
+    box: tuple[float, float, float, float], matrix: Any
+) -> tuple[float, float, float, float]:
+    x0, y0, x1, y1 = box
+    a, b, c, d, e, f = matrix
+    xs = (x0 * a + y0 * c + e, x1 * a + y1 * c + e, x1 * a + y0 * c + e, x0 * a + y1 * c + e)
+    ys = (x0 * b + y0 * d + f, x1 * b + y1 * d + f, x1 * b + y0 * d + f, x0 * b + y1 * d + f)
+    return min(xs), min(ys), max(xs), max(ys)
+
+
 class PdfParser:
     """``ocr`` gives the OCR engine for scanned pages, or None when none is installed;
     it is asked only when a document has a scanned page."""
@@ -891,7 +941,9 @@ class PdfParser:
         with mupdf_errors():
             model = read_pdf(source.data, self._ocr)
             try:
-                return ParseResult(to_document(source, model), list(model.warnings))
+                return ParseResult(
+                    to_document(source, model), list(model.warnings), page_layout(model)
+                )
             finally:
                 model.document.close()
 

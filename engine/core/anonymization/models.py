@@ -57,6 +57,8 @@ class VerificationReport(BaseModel):
     kept_by_reviewer: int = 0
     # Identifiers found in the output by a fresh deterministic scan that no reviewer saw.
     unreviewed_by_type: dict[str, int] = Field(default_factory=dict)
+    # Pages where something was left under an area painted over by hand (should be none).
+    areas_failed: tuple[int, ...] = ()
 
 
 class AnonymizationReport(BaseModel):
@@ -70,6 +72,7 @@ class AnonymizationReport(BaseModel):
     # Organizations only a model found, pending: kept (see the anonymizer).
     suggestions_kept: int = 0
     rejected: int = 0
+    areas: int = 0  # painted over by hand
     warnings: list[ProcessingWarning] = Field(default_factory=list)
     verification: VerificationReport
 

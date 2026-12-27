@@ -9,14 +9,16 @@ from __future__ import annotations
 
 import io
 import zipfile
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
+from engine.core.document_ir.layout import PageArea
 from engine.core.document_ir.models import DocumentFormat
 from engine.exporters.base import Exporter
 from engine.exporters.delimited import CsvExporter
 from engine.exporters.docx import DocxExporter
-from engine.exporters.image import ImageExporter
-from engine.exporters.pdf import PdfExporter
+from engine.exporters.image import ImageExporter, failed_image_areas
+from engine.exporters.pdf import PdfExporter, failed_pdf_areas
 from engine.exporters.text import TextExporter
 from engine.exporters.xlsx import XlsxExporter
 from engine.ocr import default_ocr
@@ -65,6 +67,9 @@ class FormatHandler:
     exporter: Exporter
     # Suffix for the output when the input has none.
     default_suffix: str
+    # For a format with pages: the pages of an output where something is left under an
+    # area painted over by hand. None: there is nothing to paint over.
+    failed_areas: Callable[[SourceFile, Sequence[PageArea]], list[int]] | None = None
 
 
 _HANDLERS: dict[DocumentFormat, FormatHandler] = {
@@ -77,10 +82,18 @@ _HANDLERS: dict[DocumentFormat, FormatHandler] = {
         DocumentFormat.XLSX, XlsxParser(default_ocr), XlsxExporter(default_ocr), ".xlsx"
     ),
     DocumentFormat.PDF: FormatHandler(
-        DocumentFormat.PDF, PdfParser(default_ocr), PdfExporter(default_ocr), ".pdf"
+        DocumentFormat.PDF,
+        PdfParser(default_ocr),
+        PdfExporter(default_ocr),
+        ".pdf",
+        failed_pdf_areas,
     ),
     DocumentFormat.IMAGE: FormatHandler(
-        DocumentFormat.IMAGE, ImageParser(default_ocr), ImageExporter(default_ocr), ".png"
+        DocumentFormat.IMAGE,
+        ImageParser(default_ocr),
+        ImageExporter(default_ocr),
+        ".png",
+        failed_image_areas,
     ),
 }
 

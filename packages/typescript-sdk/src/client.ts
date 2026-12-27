@@ -28,9 +28,12 @@ import type {
   Health,
   Job,
   JobAccepted,
+  Layout,
   ManualEntityResult,
   MappingInfo,
   Mode,
+  PageArea,
+  PagePicture,
   PendingPolicy,
   Restored,
 } from "./types.ts";
@@ -463,6 +466,26 @@ export class Document {
         entity_type: entityType,
       })
     ).added;
+  }
+
+  /** The sizes of the pages (PDF, image files), and where each detection is on them. */
+  layout(): Promise<Layout> {
+    return this.#client.call<Layout>("GET", this.#path("/layout"));
+  }
+
+  /** A picture of page `number` (from 1), `width` pixels wide (100 to 3000). */
+  page(number: number, width = 1200): Promise<PagePicture> {
+    return this.#client.call<PagePicture>("GET", this.#path(`/pages/${number}?width=${width}`));
+  }
+
+  async areas(): Promise<PageArea[]> {
+    return (await this.#client.call<{ areas: PageArea[] }>("GET", this.#path("/areas"))).areas;
+  }
+
+  /** Set the areas to paint over: this list replaces the one before. */
+  async setAreas(areas: PageArea[]): Promise<PageArea[]> {
+    return (await this.#client.call<{ areas: PageArea[] }>("POST", this.#path("/areas"), { areas }))
+      .areas;
   }
 
   /** Export with the review's decisions; written only if it passes verification. */

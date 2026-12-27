@@ -16,6 +16,7 @@ from pydantic import BaseModel
 from engine.api import schemas
 from engine.core.anonymization.models import VerificationReport
 from engine.core.detection.models import DetectedEntity, ProcessingWarning
+from engine.core.document_ir.layout import PageArea
 from engine.core.document_ir.models import BlockOrigin, SourceLocation
 from engine.core.pipeline.report import DocumentReport, Found, Inspected, ReportWarning
 from tests.sdk.conftest import Server
@@ -118,6 +119,11 @@ PAIRS: list[tuple[str, Any]] = [
     ("DocumentReport.found", Found),
     ("MappingInfo", schemas.MappingView),
     ("Restored", schemas.RestoreView),
+    ("PageSize", schemas.PageSizeView),
+    ("Place", schemas.PlaceView),
+    ("Layout", schemas.LayoutView),
+    ("PagePicture", schemas.PagePictureView),
+    ("PageArea", PageArea),
     ("DecisionsResult", schemas.DecisionsResult),
     ("ManualEntityResult", schemas.ManualEntityResult),
     ("DeletedResult", schemas.DeletedView),

@@ -182,6 +182,8 @@ export interface Verification {
   residual_by_type: Record<string, number>;
   kept_by_reviewer: number;
   unreviewed_by_type: Record<string, number>;
+  /** Pages where something was left under an area painted over by hand. */
+  areas_failed: number[];
 }
 
 /** The engine's report of an export: counts, codes and checksums only, no values, no file
@@ -220,6 +222,8 @@ export interface DocumentReport {
   pending_redacted: number;
   suggestions_kept: number;
   rejected: number;
+  /** Areas of pages painted over by hand. */
+  areas: number;
   warnings: ReportWarning[];
   verification: Verification | null;
   statement: string;
@@ -242,6 +246,45 @@ export interface Restored {
   restored: number;
   unknown: string[];
   several_forms: number;
+}
+
+/** A page as shown: points for a PDF, pixels for an image. */
+export interface PageSize {
+  width: number;
+  height: number;
+}
+
+/** One line of a value on a page: shares (0 to 1) of the page as shown, from its top left. */
+export interface Place {
+  page: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** `pages` is empty for a format without pages. `places` is by detection id; a value
+ * outside the page text (a comment, the title) has none. */
+export interface Layout {
+  pages: PageSize[];
+  places: Record<string, Place[]>;
+}
+
+/** A picture of a page: it shows what the document says. `data` is base64. */
+export interface PagePicture {
+  media_type: string;
+  data: string;
+}
+
+/** An area painted over by hand (a signature, a stamp): whatever is under it is removed.
+ * `page` null: the same place on every page. Shares of the page, as in `Place`. */
+export interface PageArea {
+  id: string;
+  page: number | null;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
 }
 
 export interface DecisionsResult {

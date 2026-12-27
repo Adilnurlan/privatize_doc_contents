@@ -25,6 +25,7 @@ from engine.core.anonymization.models import (
     VerificationReport,
 )
 from engine.core.detection.models import AnalysisResult, ProcessingWarning
+from engine.core.document_ir.layout import PageLayout
 from engine.core.document_ir.models import DocumentFormat, DocumentIR
 from engine.core.pipeline.probe import DocumentTooComplex, ProbeLimits, probe
 from engine.formats import FormatHandler, detect_format, handler_for
@@ -53,6 +54,7 @@ class LoadedDocument:
     handler: FormatHandler
     document: DocumentIR
     warnings: list[ProcessingWarning] = field(default_factory=list)
+    layout: PageLayout | None = field(default=None, repr=False)  # with pages only
 
 
 @dataclass(frozen=True)
@@ -81,7 +83,7 @@ def load_untrusted(source: SourceFile, limits: ProbeLimits | None = None) -> Loa
 def _load(source: SourceFile, document_format: DocumentFormat) -> LoadedDocument:
     handler = handler_for(document_format)
     parsed = handler.parser.parse(source)
-    return LoadedDocument(source, handler, parsed.document, parsed.warnings)
+    return LoadedDocument(source, handler, parsed.document, parsed.warnings, parsed.layout)
 
 
 def export_document(
@@ -98,6 +100,9 @@ def export_document(
         raise UnsupportedContentError(
             "; ".join(w.message for w in blocking) + " Use --allow-unsupported to export anyway."
         )
+    check_areas = loaded.handler.failed_areas
+    if analysis.areas and check_areas is None:
+        raise UnsupportedContentError("this format has no pages: nothing can be painted over")
     plan = plan_replacements(loaded.document, analysis, mode, pending)
     with sensitive_values(e.original_text for e in (*plan.replaced, *plan.rejected)):
         exported = loaded.handler.exporter.export(loaded.source, loaded.document, plan)
@@ -108,5 +113,10 @@ def export_document(
             verification = VerificationReport(passed=False, readable=False)
         else:
             verification = verify_surfaces(surfaces, plan, analysis.entity_types, scanners)
+            failed = check_areas(output, plan.areas) if check_areas and plan.areas else []
+            if failed:
+                verification = verification.model_copy(
+                    update={"passed": False, "areas_failed": tuple(failed)}
+                )
     report = build_report(plan, verification, [*analysis.warnings, *exported.warnings])
     return ExportOutcome(exported.data, report, mapping_entries(loaded.document, plan))

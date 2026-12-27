@@ -29,6 +29,9 @@ not touched; the placeholder is drawn into the pixels, or the area filled black.
 image is stored anew, without its metadata; other images lose their metadata (XMP,
 JPEG EXIF) losslessly.
 
+Areas painted over by hand lose everything under them, drawings and annotations too, and
+get a black bar (:mod:`engine.exporters.pdf_areas`).
+
 Values outside the page text (annotations, form fields, links, bookmarks, alternate
 text, document information) are rewritten. Identity: the author is emptied,
 annotation authors become "Author", XMP metadata and page thumbnails are removed. The
@@ -39,15 +42,25 @@ revisions and the original text do not survive in the file.
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
 from typing import Any
 
 from engine.core.anonymization.anonymizer import Replacement, ReplacementPlan
 from engine.core.detection.models import ProcessingWarning
+from engine.core.document_ir.layout import PageArea
 from engine.core.document_ir.models import DocumentIR
 from engine.exporters.base import ExportResult
 from engine.exporters.image import drawing_warnings
 from engine.exporters.ooxml import apply_to_value
+from engine.exporters.pdf_areas import (
+    clear_areas,
+    draw_bars,
+    failed_areas,
+    page_areas,
+    remove_annotations,
+    subtract,
+)
 from engine.ocr.image_text import ImageEdit, rewrite_picture
 from engine.ocr.images import ImageError
 from engine.parsers.base import DocumentError, SourceFile
@@ -63,7 +76,7 @@ from engine.parsers.pdf import (
 )
 from engine.parsers.pdf_images import PdfImage, load_picture, remove_metadata, write_picture
 
-__all__ = ["PdfExporter"]
+__all__ = ["PdfExporter", "failed_pdf_areas"]
 
 AUTHOR = "Author"
 MIN_FONT_SIZE = 4.0
@@ -113,7 +126,15 @@ class PdfExporter:
             # which writing the image afterwards would bring back.
             in_images = _rewrite_images(model, by_block, blackout)
 
-            expected = _kept_characters(model, by_block, _source_marks(model))
+            # Areas painted over by hand; their annotations go before anything is read.
+            painted: dict[int, list[Any]] = {}
+            for page in model.document if plan.areas else ():
+                boxes = page_areas(page, plan.areas)
+                if boxes:
+                    painted[page.number] = boxes
+                    remove_annotations(page, boxes)
+
+            expected = _kept_characters(model, by_block, _source_marks(model), painted)
             areas: dict[int, list[Any]] = defaultdict(list)
             drawings: dict[int, list[_Drawing]] = defaultdict(list)
             for block_id, replacements in by_block.items():
@@ -125,7 +146,9 @@ class PdfExporter:
                     if drawing is not None:
                         drawings[block.page].append(drawing)
             small = undrawable = 0
+            drawings_lost: list[int] = []
             for page in model.document:
+                boxes = painted.get(page.number, [])
                 if areas.get(page.number):
                     _mark(page, areas[page.number])
                 # Marks the source left unapplied go too, as the parser's warning says.
@@ -137,10 +160,13 @@ class PdfExporter:
                         graphics=_constant("PDF_REDACT_LINE_ART_NONE"),
                         text=_constant("PDF_REDACT_TEXT_REMOVE"),
                     )
+                if boxes and clear_areas(page, boxes, _mark, _character_boxes):
+                    drawings_lost.append(page.number + 1)
                 for drawing in drawings.get(page.number, ()):
-                    s, u = _draw(page, drawing)
+                    s, u = _draw(page, _outside(drawing, boxes) if boxes else drawing)
                     small += s
                     undrawable += u
+                draw_bars(page, boxes)
             _restore_layers(model)
             _remove_thumbnails(model)
             data = model.document.tobytes(
@@ -151,6 +177,16 @@ class PdfExporter:
 
         warnings = _warnings(small, undrawable, _changed_pages(data, expected))
         warnings.extend(drawing_warnings(*in_images))
+        if drawings_lost:
+            pages = ", ".join(str(p) for p in drawings_lost[:10])
+            warnings.append(
+                ProcessingWarning(
+                    code="pdf_area_drawings_removed",
+                    pages=tuple(drawings_lost),
+                    message=f"On page(s) {pages}, a drawing that reached outside an area "
+                    "painted over was removed whole. Check those pages.",
+                )
+            )
         return ExportResult(data, warnings)
 
 
@@ -200,6 +236,7 @@ class _Drawing:
     first: TextChar
     length: float  # room along the writing direction
     bars: tuple[Any, ...] = ()  # blackout: one bar per line, gaps between words closed
+    room: Any = None  # the first line's box, where a placeholder is written
 
 
 def _plan_redaction(
@@ -227,7 +264,10 @@ def _plan_redaction(
             if drawing is None:
                 vertical = chars[0].rotate in (90, 270)
                 drawing = _Drawing(
-                    replacement.text, chars[0], full.height if vertical else full.width
+                    replacement.text,
+                    chars[0],
+                    full.height if vertical else full.width,
+                    room=full,
                 )
             continue
         if not chars[0].invisible:
@@ -241,10 +281,27 @@ def _plan_redaction(
             areas.append(area)
         if drawing is None:
             vertical = chars[0].rotate in (90, 270)
-            drawing = _Drawing(replacement.text, chars[0], full.height if vertical else full.width)
+            drawing = _Drawing(
+                replacement.text,
+                chars[0],
+                full.height if vertical else full.width,
+                room=full,
+            )
     if drawing is not None and blackout:
         drawing = _Drawing("", drawing.first, drawing.length, tuple(bars))
     return drawing
+
+
+def _outside(drawing: _Drawing, painted: list[Any]) -> _Drawing:
+    """The drawing without what would be under an area painted over by hand."""
+    import pymupdf
+
+    cuts = [tuple(area) for area in painted]
+    bars = tuple(
+        pymupdf.Rect(piece) for bar in drawing.bars for piece in subtract(tuple(bar), cuts)
+    )
+    covered = drawing.room is not None and any(drawing.room.intersects(a) for a in painted)
+    return replace(drawing, text="" if covered else drawing.text, bars=bars)
 
 
 def _ocr_word_span(block: _Block, start: int, end: int) -> tuple[int, int]:
@@ -366,6 +423,35 @@ def _grow(box: Any, rotate: int | None) -> Any:
     return type(box)(box.x0 - margin, box.y0 - margin, box.x1 + margin, box.y1 + margin)
 
 
+def _character_boxes(page: Any) -> list[tuple[float, float, float, float]]:
+    """Where the page's characters are, spaces aside."""
+    import pymupdf
+
+    raw, _ = content_rawdict(page, pymupdf.TEXT_PRESERVE_LIGATURES)
+    return [
+        tuple(char["bbox"])
+        for block in raw["blocks"]
+        for line in block.get("lines", ())
+        for span in line["spans"]
+        for char in span["chars"]
+        if not char["c"].isspace()
+    ]
+
+
+def failed_pdf_areas(output: SourceFile, areas: Sequence[PageArea]) -> list[int]:
+    """The pages of an exported PDF where something is left under an area."""
+
+    with mupdf_errors():
+        document = open_pdf(output.data)
+        try:
+            # Hidden layers are checked too.
+            if document.get_ocgs():
+                document.set_layer(-1, on=list(document.get_ocgs()), off=[])
+            return failed_areas(document, areas, _mark, _character_boxes)
+        finally:
+            document.close()
+
+
 Position = tuple[str, float, float]  # character, x, baseline y
 
 
@@ -377,16 +463,20 @@ def _source_marks(model: PdfModel) -> dict[int, list[Any]]:
             continue
         for annot in page.annots():
             if annot.type[1] == "Redact":
-                marks[page.number].append(annot.rect * page.derotation_matrix)
+                marks[page.number].append(annot.rect)
     return marks
 
 
 def _kept_characters(
-    model: PdfModel, by_block: dict[str, list[Replacement]], marks: dict[int, list[Any]]
+    model: PdfModel,
+    by_block: dict[str, list[Replacement]],
+    marks: dict[int, list[Any]],
+    painted: dict[int, list[Any]],
 ) -> dict[int, list[Position]]:
     """Per page, the visible characters that must still be there, where they were.
 
-    Text under the source's own redaction marks goes when they are applied.
+    Text under the source's own redaction marks goes when they are applied, and a
+    character an area painted over by hand touches goes with it.
     """
     import pymupdf
 
@@ -403,6 +493,8 @@ def _kept_characters(
             x0, y0, x1, y1 = char.box
             centre = pymupdf.Point((x0 + x1) / 2, (y0 + y1) / 2)
             if any(centre in mark for mark in marks.get(block.page, ())):
+                continue
+            if any(area.intersects(char.box) for area in painted.get(block.page, ())):
                 continue
             kept[block.page].append((char.char, char.origin[0], char.origin[1]))
     return kept

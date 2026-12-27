@@ -1,12 +1,11 @@
 import Box from "@mui/joy/Box";
 import Button from "@mui/joy/Button";
 import Checkbox from "@mui/joy/Checkbox";
-import Input from "@mui/joy/Input";
 import Sheet from "@mui/joy/Sheet";
 import Stack from "@mui/joy/Stack";
 import ToggleButtonGroup from "@mui/joy/ToggleButtonGroup";
 import Typography from "@mui/joy/Typography";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
 import type { Block, DetectedEntity } from "../../api/types";
 import {
@@ -26,6 +25,7 @@ import {
 } from "../../review/model";
 import type { Mode } from "../../settings";
 import { entityName, t } from "../../strings";
+import { currentOf, Occurrences, PageNumber, type Target, usePages } from "./toolbar";
 import { TypeSelect } from "./ValueList";
 
 /** Past this many blocks, only those with detections are shown at first. */
@@ -36,12 +36,6 @@ const WIDE = 1100;
 const HEADS = 52;
 
 type View = "both" | "before" | "after";
-
-/** The occurrence to show; chosen in the text, it is in view already. */
-export interface Target {
-  id: string;
-  from: "list" | "text";
-}
 
 interface Props {
   documentId: string;
@@ -60,10 +54,9 @@ interface Props {
   onHideHere: (entity: DetectedEntity, hidden: boolean) => void;
   onAdd: (value: string, type: string) => void;
   onSeen: (pages: number, of: number) => void;
+  /** Goes first in the toolbar: the choice between the text and the pages. */
+  children?: ReactNode;
 }
-
-// Which pages were on screen, by document, while the window is open: numbers only.
-const seenPages = new Map<string, Set<number>>();
 
 interface Picked {
   value: string;
@@ -75,7 +68,7 @@ interface Picked {
 /** The document before and after, paragraph against paragraph. */
 export function BeforeAfter(props: Props) {
   const { documentId, blocks, flow, entities, types, group, target, busy, mode } = props;
-  const { onMode, onPick, onStep, onHideHere, onAdd, onSeen } = props;
+  const { onMode, onPick, onStep, onHideHere, onAdd, onSeen, children } = props;
   const scroller = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<View>(() => (window.innerWidth < WIDE ? "after" : "both"));
   const [picked, setPicked] = useState<Picked | null>(null);
@@ -92,60 +85,12 @@ export function BeforeAfter(props: Props) {
   );
   const parts = useMemo(() => sections(shown), [shown]);
   const lastPage = useMemo(() => Math.max(0, ...parts.map((p) => p.page ?? 0)), [parts]);
-  const totalPages = useMemo(
-    () => new Set(blocks.map((b) => b.origin.page).filter((p) => p !== null)).size,
+  const pages = useMemo(
+    () => [...new Set(blocks.map((b) => b.origin.page).filter((p) => p !== null))],
     [blocks],
   );
-
-  const index = group?.entities.findIndex((e) => e.id === target?.id) ?? -1;
-  const current = index >= 0 ? group!.entities[index] : null;
-  const step = (by: number) => {
-    const n = group!.entities.length;
-    onStep(group!.entities[(index + by + n) % n].id);
-  };
-
-  // --- pages: which one is on screen, and which ones have been
-  const [page, setPage] = useState(1);
-  const [typed, setTyped] = useState<string | null>(null);
-  const look = useCallback(() => {
-    const box = scroller.current;
-    if (box === null || lastPage === 0) return;
-    const top = box.scrollTop + HEADS;
-    const middle = box.scrollTop + box.clientHeight / 2;
-    const bottom = box.scrollTop + box.clientHeight;
-    const seen = seenPages.get(documentId) ?? new Set<number>();
-    let now: number | null = null;
-    for (const part of box.querySelectorAll<HTMLElement>("[data-page]")) {
-      const [start, end] = [part.offsetTop, part.offsetTop + part.offsetHeight];
-      if (start > bottom) break;
-      if (end <= top) continue;
-      const number = Number(part.dataset.page);
-      now ??= number;
-      // Seen: it fills the middle of the view, or all of the rest of it is in view.
-      if (start <= middle ? end > middle || end <= bottom : end <= bottom) seen.add(number);
-    }
-    if (now !== null) setPage(now);
-    seenPages.set(documentId, seen);
-    onSeen(seen.size, totalPages);
-  }, [documentId, lastPage, totalPages, onSeen]);
-  useEffect(look, [look]);
-  const timer = useRef<number | null>(null);
-  const onScroll = () => {
-    if (picked !== null) setPicked(null);
-    // Not every page a quick scroll flies past: a look every now and then.
-    timer.current ??= window.setTimeout(() => {
-      timer.current = null;
-      look();
-    }, 250);
-  };
-  useEffect(() => () => window.clearTimeout(timer.current ?? undefined), []);
-
-  const toPage = (wanted: number) => {
-    const box = scroller.current;
-    const all = [...(box?.querySelectorAll<HTMLElement>("[data-page]") ?? [])];
-    const part = all.find((p) => Number(p.dataset.page) >= wanted) ?? all[all.length - 1];
-    if (box !== null && part !== undefined) box.scrollTop = part.offsetTop - HEADS + 1;
-  };
+  const { page, onScroll, toPage } = usePages(scroller, documentId, pages, HEADS, onSeen);
+  const current = currentOf(group, target);
 
   // --- the chosen occurrence into view
   useEffect(() => {
@@ -200,6 +145,7 @@ export function BeforeAfter(props: Props) {
   return (
     <Stack spacing={1} sx={{ minHeight: 0, minWidth: 0 }}>
       <Stack direction="row" alignItems="center" flexWrap="wrap" useFlexGap columnGap={1} rowGap={0.5}>
+        {children}
         <ToggleButtonGroup
           size="sm"
           value={view}
@@ -210,29 +156,7 @@ export function BeforeAfter(props: Props) {
           <Button value="before">{t.review.before}</Button>
           <Button value="after">{t.review.after}</Button>
         </ToggleButtonGroup>
-        {group !== null && current !== null && (
-          <Stack direction="row" alignItems="center" spacing={0.75} data-testid="occurrences">
-            <Button size="sm" variant="outlined" color="neutral" aria-label={t.review.previous} onClick={() => step(-1)}>
-              ←
-            </Button>
-            <Typography level="body-sm" sx={{ whiteSpace: "nowrap" }}>
-              {t.review.of(index + 1, group.entities.length)}
-            </Typography>
-            <Button size="sm" variant="outlined" color="neutral" aria-label={t.review.next} onClick={() => step(1)}>
-              →
-            </Button>
-            {group.entities.length > 1 && (
-              <Button
-                size="sm"
-                variant="plain"
-                disabled={busy}
-                onClick={() => onHideHere(current, !isHidden(current))}
-              >
-                {isHidden(current) ? t.review.keepHere : t.review.hideHere}
-              </Button>
-            )}
-          </Stack>
-        )}
+        <Occurrences group={group} target={target} busy={busy} onStep={onStep} onHideHere={onHideHere} />
         <Box sx={{ flex: 1 }} />
         {many && (
           <Checkbox
@@ -243,25 +167,7 @@ export function BeforeAfter(props: Props) {
             onChange={(event) => setOnlyFound(event.target.checked)}
           />
         )}
-        {lastPage > 1 && (
-          <Stack direction="row" alignItems="center" spacing={0.75}>
-            <Typography level="body-sm">{t.review.pageShort}</Typography>
-            <Input
-              size="sm"
-              value={typed ?? String(page)}
-              sx={{ width: 52 }}
-              slotProps={{ input: { inputMode: "numeric", "aria-label": t.review.pageLabel } }}
-              onChange={(event) => setTyped(event.target.value)}
-              onKeyDown={(event) => event.key === "Enter" && (event.target as HTMLElement).blur()}
-              onBlur={() => {
-                const wanted = Number(typed);
-                if (typed !== null && Number.isInteger(wanted) && wanted > 0) toPage(wanted);
-                setTyped(null);
-              }}
-            />
-            <Typography level="body-sm">{t.review.ofPages(lastPage)}</Typography>
-          </Stack>
-        )}
+        <PageNumber page={page} last={lastPage} onPage={toPage} />
       </Stack>
 
       <Box sx={{ position: "relative", flex: 1, minHeight: 0 }}>
@@ -272,7 +178,10 @@ export function BeforeAfter(props: Props) {
           data-view={view}
           data-mode={mode}
           onMouseUp={takeSelection}
-          onScroll={onScroll}
+          onScroll={() => {
+            if (picked !== null) setPicked(null);
+            onScroll();
+          }}
           sx={PAPER}
         >
           <div className="row heads">

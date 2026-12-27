@@ -107,6 +107,7 @@ WARNING_KINDS: dict[str, WarningKind] = {
     "image_placeholder_small": WarningKind.CHANGED,
     "image_replacement_not_drawn": WarningKind.CHANGED,
     "images_metadata_removed": WarningKind.CHANGED,
+    "pdf_area_drawings_removed": WarningKind.CHANGED,
     "pdf_identity_removed": WarningKind.CHANGED,
     "pdf_layout_changed": WarningKind.CHANGED,
     "pdf_placeholder_small": WarningKind.CHANGED,
@@ -190,6 +191,8 @@ class DocumentReport(BaseModel):
     pending_redacted: int = 0
     suggestions_kept: int = 0
     rejected: int = 0
+    # Areas painted over by hand; one for every page counts once.
+    areas: int = 0
     warnings: list[ReportWarning] = Field(default_factory=list)
     verification: VerificationReport | None = None
     statement: str = STATEMENT
@@ -284,6 +287,7 @@ def build_document_report(
         pending_redacted=export.pending_redacted if export else 0,
         suggestions_kept=export.suggestions_kept if export else 0,
         rejected=export.rejected if export else 0,
+        areas=export.areas if export else 0,
         warnings=warnings,
         verification=export.verification if export else None,
     )

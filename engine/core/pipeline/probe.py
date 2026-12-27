@@ -41,7 +41,9 @@ __all__ = [
     "PROBED_FORMATS",
     "DocumentTooComplex",
     "ProbeLimits",
+    "memory_of",
     "probe",
+    "start_reader",
 ]
 
 DEFAULT_SECONDS = 60
@@ -92,15 +94,8 @@ def probe(
     if document_format not in PROBED_FORMATS:
         return
     limits = limits or ProbeLimits.from_environment()
-    command = _command(document_format, source.suffix)
     try:
-        child = subprocess.Popen(  # noqa: S603 (fixed arguments, no shell)
-            command,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            env={"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8"},
-        )
+        child = _start(_command(document_format, source.suffix))
     except OSError as error:
         raise DocumentTooComplex(
             "crash", "the document cannot be checked: its reader could not be started"
@@ -119,17 +114,29 @@ def probe(
 def _command(document_format: DocumentFormat, suffix: str) -> list[str]:
     # The file name is not passed on (it may name a person): only a plain suffix.
     plain = suffix if _SUFFIX.fullmatch(suffix) else ""
+    return _module("engine.probe_worker", document_format.value, plain)
+
+
+def _module(module: str, *arguments: str) -> list[str]:
     # -B: nothing is written next to the engine's code (in the application it is signed).
-    command = [
-        sys.executable,
-        "-I",
-        "-B",
-        "-m",
-        "engine.probe_worker",
-        document_format.value,
-        plain,
-    ]
+    command = [sys.executable, "-I", "-B", "-m", module, *arguments]
     return sandboxed(command) if sandbox_available() else command
+
+
+def _start(command: list[str]) -> subprocess.Popen[bytes]:
+    return subprocess.Popen(  # noqa: S603 (fixed arguments, no shell)
+        command,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        env={"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8"},
+    )
+
+
+def start_reader(module: str, *arguments: str) -> subprocess.Popen[bytes]:
+    """Start an engine module as a child that reads a document given on its stdin:
+    sandboxed where that is possible, without the environment."""
+    return _start(_module(module, *arguments))
 
 
 def _watch(child: subprocess.Popen[bytes], data: bytes, limits: ProbeLimits) -> None:

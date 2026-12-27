@@ -10,6 +10,10 @@
     GET    /api/v1/documents/{id}/blocks        the document's text, for a preview
     POST   /api/v1/documents/{id}/decisions     approve / reject / change replacements
     POST   /api/v1/documents/{id}/manual        add a value the detection missed
+    GET    /api/v1/documents/{id}/layout        page sizes, and where detections are on them
+    GET    /api/v1/documents/{id}/pages/{n}     a picture of a page, for a preview
+    GET    /api/v1/documents/{id}/areas         areas of pages painted over by hand
+    POST   /api/v1/documents/{id}/areas         all of them anew (undo: send the old ones)
     GET    /api/v1/documents/{id}/report        counts and warnings, no values
     DELETE /api/v1/documents/{id}
     GET    /api/v1/mappings                     saved mappings (encrypted store)
@@ -24,13 +28,15 @@ and there are no interactive docs (they load scripts from a CDN).
 
 from __future__ import annotations
 
+import base64
 import logging
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from typing import Annotated
 from uuid import UUID
 
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.telemetry import TelemetryConfig
@@ -39,6 +45,8 @@ from engine import __version__
 from engine.api.errors import ApiError
 from engine.api.schemas import (
     AnalyzeRequest,
+    AreasRequest,
+    AreasView,
     BlocksView,
     BlockView,
     DecisionsRequest,
@@ -50,11 +58,15 @@ from engine.api.schemas import (
     HealthView,
     JobAccepted,
     JobView,
+    LayoutView,
     ManualEntityRequest,
     ManualEntityResult,
     MappingsView,
     MappingView,
     ModelsView,
+    PagePictureView,
+    PageSizeView,
+    PlaceView,
     ProcessRequest,
     RedactRequest,
     RestoreRequest,
@@ -69,6 +81,7 @@ from engine.core.anonymization.models import AnonymizationMode, PendingPolicy
 from engine.core.detection.entity_types import BUILTIN_ENTITY_TYPES, DEFAULT_ENTITY_TYPES
 from engine.core.detection.models import AnalysisResult, ReviewStatus
 from engine.core.pipeline.documents import LoadedDocument
+from engine.core.pipeline.render import MAX_WIDTH, MIN_WIDTH
 from engine.core.pipeline.report import DocumentReport
 from engine.core.pipeline.review import add_manual_entity, set_status, set_status_everywhere
 from engine.formats import supported_formats
@@ -297,6 +310,69 @@ def create_app(
             state.report = None
             return ManualEntityResult(added=added)
 
+    @app.get(f"{PREFIX}/documents/{{document_id}}/layout")
+    def layout(document_id: UUID, response: Response) -> LayoutView:
+        response.headers.update(_NO_STORE)
+        state = engine.document(document_id)
+        with state.lock:
+            loaded, analysis = _analyzed(state)
+            if loaded.layout is None:
+                return LayoutView(pages=[], places={})
+            return LayoutView(
+                pages=[PageSizeView(width=p.width, height=p.height) for p in loaded.layout.pages],
+                places={
+                    e.id: [
+                        PlaceView(**place._asdict())
+                        for place in loaded.layout.places(e.block_id, e.start, e.end)
+                    ]
+                    for e in analysis.entities
+                },
+            )
+
+    @app.get(f"{PREFIX}/documents/{{document_id}}/pages/{{number}}")
+    def page(
+        document_id: UUID,
+        number: int,
+        response: Response,
+        width: Annotated[int, Query(ge=MIN_WIDTH, le=MAX_WIDTH)] = 1200,
+    ) -> PagePictureView:
+        response.headers.update(_NO_STORE)
+        state = engine.document(document_id)
+        with state.lock:
+            loaded, _ = _analyzed(state)
+        if not 1 <= number <= _page_count(loaded):
+            raise ApiError(404, "page_not_found", "No such page in this document.")
+        # Without the lock: decisions go on while a page is drawn.
+        picture = engine.page_picture(document_id, loaded, number, width)
+        return PagePictureView(
+            media_type="image/jpeg", data=base64.b64encode(picture).decode("ascii")
+        )
+
+    @app.get(f"{PREFIX}/documents/{{document_id}}/areas")
+    def areas(document_id: UUID, response: Response) -> AreasView:
+        response.headers.update(_NO_STORE)
+        state = engine.document(document_id)
+        with state.lock:
+            return AreasView(areas=list(_analysis(state).areas))
+
+    @app.post(f"{PREFIX}/documents/{{document_id}}/areas")
+    def set_areas(document_id: UUID, body: AreasRequest, response: Response) -> AreasView:
+        response.headers.update(_NO_STORE)
+        state = engine.document(document_id)
+        with state.lock:
+            analysis = _editable(state)
+            loaded, _ = _analyzed(state)
+            count = _page_count(loaded)
+            if body.areas and count == 0:
+                raise ApiError(400, "no_pages", "The document has no pages to paint over.")
+            if any(area.page is not None and area.page > count for area in body.areas):
+                raise ApiError(404, "page_not_found", "No such page in this document.")
+            if len({area.id for area in body.areas}) != len(body.areas):
+                raise ApiError(400, "duplicate_area", "Two areas have the same id.")
+            analysis.areas = list(body.areas)
+            state.report = None
+            return AreasView(areas=list(analysis.areas))
+
     @app.get(f"{PREFIX}/documents/{{document_id}}/report")
     def report(document_id: UUID) -> DocumentReport:
         state = engine.document(document_id)
@@ -379,6 +455,10 @@ def _analyzed(state: DocumentState) -> tuple[LoadedDocument, AnalysisResult]:
     if state.analysis is None or state.loaded is None:
         raise ApiError(409, "document_not_ready", "The document is not analyzed yet.")
     return state.loaded, state.analysis
+
+
+def _page_count(loaded: LoadedDocument) -> int:
+    return 0 if loaded.layout is None else len(loaded.layout.pages)
 
 
 def _analysis(state: DocumentState) -> AnalysisResult:

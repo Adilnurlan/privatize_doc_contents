@@ -14,6 +14,7 @@ from dataclasses import field as _field
 from datetime import datetime
 from enum import Enum
 from typing import Any
+from uuid import uuid4
 
 __all__ = [
     "Block",
@@ -28,7 +29,10 @@ __all__ = [
     "Location",
     "Mode",
     "Models",
+    "PageArea",
+    "PageSize",
     "Pending",
+    "Place",
     "ProcessingWarning",
     "Report",
     "Restored",
@@ -356,6 +360,69 @@ class Block:
 
 
 @dataclass(frozen=True)
+class PageSize:
+    """A page as shown: points for a PDF, pixels for an image."""
+
+    width: float
+    height: float
+
+    @classmethod
+    def from_json(cls, data: JSON) -> PageSize:
+        return cls(width=data["width"], height=data["height"])
+
+
+@dataclass(frozen=True)
+class Place:
+    """One line of a value on a page: shares (0 to 1) of the page as shown, from its top
+    left corner."""
+
+    page: int
+    x: float
+    y: float
+    width: float
+    height: float
+
+    @classmethod
+    def from_json(cls, data: JSON) -> Place:
+        return cls(data["page"], data["x"], data["y"], data["width"], data["height"])
+
+
+@dataclass(frozen=True)
+class PageArea:
+    """An area to paint over (a signature, a stamp): whatever is under it is removed.
+    ``page=None``: the same place on every page. Shares of the page, as in
+    :class:`Place`."""
+
+    page: int | None
+    x: float
+    y: float
+    width: float
+    height: float
+    id: str = _field(default_factory=lambda: str(uuid4()))
+
+    @classmethod
+    def from_json(cls, data: JSON) -> PageArea:
+        return cls(
+            page=data.get("page"),
+            x=data["x"],
+            y=data["y"],
+            width=data["width"],
+            height=data["height"],
+            id=data["id"],
+        )
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "page": self.page,
+            "x": self.x,
+            "y": self.y,
+            "width": self.width,
+            "height": self.height,
+        }
+
+
+@dataclass(frozen=True)
 class Decision:
     """A reviewer's decision on one detection. ``scope=EVERYWHERE`` applies it to every
     pending occurrence of the same value."""
@@ -403,6 +470,7 @@ class Report:
     pending_redacted: int = 0
     suggestions_kept: int = 0
     rejected: int = 0
+    areas: int = 0  # areas of pages painted over by hand
     warnings: tuple[Mapping[str, Any], ...] = ()
     verification: Mapping[str, Any] | None = None
     # The engine's reminder that automatic detection is never complete.
@@ -437,6 +505,7 @@ class Report:
             pending_redacted=data.get("pending_redacted", 0),
             suggestions_kept=data.get("suggestions_kept", 0),
             rejected=data.get("rejected", 0),
+            areas=data.get("areas", 0),
             warnings=tuple(dict(w) for w in data.get("warnings") or ()),
             verification=dict(data["verification"]) if data.get("verification") else None,
             statement=data.get("statement", ""),

@@ -4,9 +4,10 @@ import { join } from "node:path";
 import { DOCUMENTS, REPOSITORY } from "./environment";
 import { expect, test, type App } from "./fixtures";
 
-async function review(app: App, name = "contract.txt") {
+async function review(app: App, name = "contract.txt", kind?: "Текст") {
   const card = await app.analyzed(join(DOCUMENTS, name), name);
   await card.getByRole("button", { name: "Перейти к проверке" }).click();
+  if (kind !== undefined) await app.page.getByRole("button", { name: kind, exact: true }).click();
   await expect(app.page.getByTestId("document-text")).toBeVisible();
 }
 
@@ -174,8 +175,8 @@ test("the text after is blacked out on demand, and the export follows", async ({
 
 test("a long PDF: pages, and a name broken over a line", async ({ app }) => {
   execFileSync(join(REPOSITORY, ".venv", "bin", "python"), ["-c", LONG_PDF, join(DOCUMENTS, "long.pdf")]);
-  await review(app, "long.pdf");
-  const page = app.page.getByLabel("Страница");
+  await review(app, "long.pdf", "Текст");
+  const page = app.page.getByLabel("Страница", { exact: true });
   await expect(page).toHaveValue("1");
   await expect(app.page.getByTestId("pages-seen")).toHaveText("Просмотрено страниц: 1 из 12");
   await page.fill("9");

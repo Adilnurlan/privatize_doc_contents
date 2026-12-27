@@ -34,6 +34,7 @@ from privacy_engine_sdk.client import server_proof
 from engine.api import schemas
 from engine.api.security import server_proof as engine_proof
 from engine.core.detection.models import DetectedEntity, ProcessingWarning
+from engine.core.document_ir.layout import PageArea
 from engine.core.document_ir.models import BlockOrigin, SourceLocation
 from engine.core.pipeline.report import DocumentReport
 from engine.paths import app_data_dir
@@ -246,6 +247,9 @@ def _fields(model: type[Any]) -> set[str]:
         (models.SavedMapping, schemas.MappingView),
         (models.Restored, schemas.RestoreView),
         (models.Decision, schemas.Decision),
+        (models.PageSize, schemas.PageSizeView),
+        (models.Place, schemas.PlaceView),
+        (models.PageArea, PageArea),
     ],
 )
 def test_the_models_have_every_field_of_the_api(sdk: type[Any], api: Any) -> None:
