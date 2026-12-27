@@ -269,11 +269,11 @@ class Sampler:
 
     def _run(self) -> None:
         while not self._stop.is_set():
-            if self.roots:
-                self.sample()
+            self.sample()
             self._stop.wait(SAMPLE_SECONDS)
 
-    def _tree(self) -> set[int]:
+    @staticmethod
+    def _tree(roots: set[int]) -> set[int]:
         table = subprocess.run(  # noqa: S603 (fixed arguments)
             [PS, "-A", "-o", "pid=,ppid="], capture_output=True, text=True, check=False
         ).stdout
@@ -281,7 +281,7 @@ class Sampler:
         for line in table.splitlines():
             pid, ppid = (int(x) for x in line.split())
             children.setdefault(ppid, []).append(pid)
-        tree, pending = set(), list(self.roots)
+        tree, pending = set(), list(roots)
         while pending:
             pid = pending.pop()
             if pid not in tree:
@@ -290,7 +290,12 @@ class Sampler:
         return tree
 
     def sample(self) -> None:
-        pids = self._tree()
+        # Read once: the main thread empties it when a run ends, and ``lsof`` given no
+        # process lists the sockets of the whole computer.
+        roots = self.roots
+        if not roots:
+            return
+        pids = self._tree(roots)
         listing = subprocess.run(  # noqa: S603 (fixed arguments, numeric pids)
             [LSOF, "-nP", "-a", "-i", "-p", ",".join(map(str, sorted(pids)))],
             capture_output=True,

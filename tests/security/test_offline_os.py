@@ -202,3 +202,25 @@ def test_the_engine_serves_from_its_sandbox_as_the_application_starts_it(
         except subprocess.TimeoutExpired:  # pragma: no cover
             server.kill()
             server.wait()
+
+
+def test_the_offline_check_never_asks_for_the_sockets_of_no_process(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``lsof`` given no process lists the sockets of the whole computer."""
+    from scripts import verify_offline
+
+    asked: list[str] = []
+
+    def run(command: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        if command[0] == verify_offline.LSOF:
+            asked.append(command[-1])
+        return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(verify_offline.subprocess, "run", run)
+    sampler = verify_offline.Sampler()
+    sampler.sample()  # as when a run has just ended
+    assert (sampler.samples, asked) == (0, [])
+    sampler.roots = {123}
+    sampler.sample()
+    assert (sampler.samples, asked) == (1, ["123"])
