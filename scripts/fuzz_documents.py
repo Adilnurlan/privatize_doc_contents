@@ -39,12 +39,16 @@ def main() -> int:
     from engine.core.pipeline.probe import ProbeLimits
     from engine.evaluation.corpus import load_corpus
     from engine.evaluation.document_corpus import build_cases
-    from engine.evaluation.fuzz import image_seeds, run_case, seeds_of
+    from engine.evaluation.fuzz import code_seeds, image_seeds, run_case, seeds_of
 
     cases = build_cases(
         load_corpus(sorted((ROOT / "tests" / "fixtures" / "corpus").glob("*.yaml")))
     )
-    seeds = [s for s in (*seeds_of(cases), *image_seeds()) if not args.only or args.only in s.name]
+    seeds = [
+        s
+        for s in (*seeds_of(cases), *image_seeds(), *code_seeds())
+        if not args.only or args.only in s.name
+    ]
     # Deterministic recognizers only: the models add time, not reading paths.
     analyzer = Analyzer(EngineSettings(ner_languages=frozenset()))
     limits = ProbeLimits(seconds=args.seconds, memory_mb=2048)

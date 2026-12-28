@@ -42,7 +42,7 @@ from engine.evaluation.document_corpus import DocumentCase
 from engine.parsers.base import DocumentError, SourceFile
 from engine.safe_logging import ScrubbingFormatter
 
-__all__ = ["CaseResult", "Seed", "image_seeds", "mutate", "run_case", "seeds_of"]
+__all__ = ["CaseResult", "Seed", "code_seeds", "image_seeds", "mutate", "run_case", "seeds_of"]
 
 _SUFFIXES = {
     DocumentFormat.DOCX: ".docx",
@@ -295,6 +295,29 @@ def seeds_of(cases: Sequence[DocumentCase]) -> list[Seed]:
         Seed(f"{case.id}{_SUFFIXES[case.format]}", case.data, tuple(g.text for g in case.gold))
         for case in cases
     ]
+
+
+def code_seeds() -> list[Seed]:
+    """A PDF and a PNG with a QR code on them, for the library that reads codes."""
+    import numpy as np
+    import pymupdf
+    import zxingcpp
+
+    link = "https://example.kz/check?iin=900101300126"
+    made = zxingcpp.create_barcode(link, zxingcpp.BarcodeFormat.QRCode)
+    pixels = np.array(zxingcpp.write_barcode_to_image(made, scale=6), dtype=np.uint8)
+    height, width = pixels.shape
+    picture = pymupdf.Pixmap(pymupdf.csGRAY, width, height, pixels.tobytes(), False)
+    document = pymupdf.open()
+    page = document.new_page()
+    page.insert_text((72, 72), "Invoice for the services of March", fontsize=12)
+    page.insert_image((72, 100, 222, 250), pixmap=picture)
+    seeds = [
+        Seed("code.pdf", document.tobytes(), (link,)),
+        Seed("code.png", picture.tobytes("png"), (link,)),
+    ]
+    document.close()
+    return seeds
 
 
 def image_seeds() -> list[Seed]:

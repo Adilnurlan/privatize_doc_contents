@@ -30,11 +30,10 @@ from typing import Any
 
 import regex
 
-from engine.core.anonymization.anonymizer import plan_replacements
 from engine.core.anonymization.models import AnonymizationMode, PendingPolicy
 from engine.core.detection.analyzer import Analyzer
 from engine.core.document_ir.models import BlockKind, DocumentFormat
-from engine.core.pipeline.documents import export_document, load_document
+from engine.core.pipeline.documents import export_document, load_document, plan_export
 from engine.evaluation.document_corpus import TRAPS, DocumentCase, Gold, all_text, decode_text
 from engine.parsers.base import DocumentError, SourceFile
 
@@ -118,7 +117,7 @@ def _evaluate(analyzer: Analyzer, case: DocumentCase, mode: AnonymizationMode) -
         in_place = not contains(case.place_text(gold.place, output), gold.text)
         result.removal.append((gold, in_place, not contains(everything, gold.text)))
 
-    plan = plan_replacements(loaded.document, analysis, mode, PendingPolicy.REDACT)
+    plan = plan_export(loaded, analysis, mode, PendingPolicy.REDACT)
     values = sorted({e.original_text for e in plan.replaced})
     result.replaced = len(values)
     result.replaced_left = [v for v in values if contains(everything, v)]

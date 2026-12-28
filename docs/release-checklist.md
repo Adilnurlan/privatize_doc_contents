@@ -246,7 +246,32 @@ packaged engine, 78 of 78; the offline check of the packaged application, passed
 signature; 3377 damaged DOCX and XLSX files read for their look, none failed. A picture with
 a number in it was tried once in the window with OCR on (its tests run without). Not run
 again, since detection did not change: the benchmarks. Not tried: a file saved by Word
-itself. Not done yet: starting the built application by hand.
+itself. The built application was started by hand on 2026-12-27: `/health` ok, engine
+0.1.7, offline and sandboxed. Its window was tried only in a browser, not in the
+application.
+
+## 0.9.0 (2026-12-28)
+
+QR codes on PDF pages and in PNG and JPEG files are found, shown in the review and painted
+over whole (ADR 0033). **Text in hidden layers of a PDF is now read, removed and checked:
+every version before left it in the file, and its warning said otherwise.** A PDF exported
+before with the warning about layers (`pdf_layers`) should be exported again. The engine is
+0.1.8, with one new package, `zxing-cpp` 3.2.2 (Apache-2.0). The model pack is that of
+0.1.0.
+
+| File | Size | SHA-256 |
+| --- | --- | --- |
+| `Privacy Engine_0.9.0_aarch64.dmg` | 225 002 874 bytes | `d425da23f73325756f8036cfc21bb73e8b4f84ea2154d0323324949eaa05bb24` |
+| the packaged engine (`bundle.json`, `bundle_digest`) | 13 937 files | `8fda06d6c0fec08c4301818dbd137157c21320d36eaa3dbb6a7bbfc64631a862` |
+
+Run for it: pytest, 2226 passed; lint and types clean; the window's types, 68 unit and 55
+end-to-end tests; Rust, 13 passed, clippy clean; the bundle, 9 of 9; the SDKs against the
+packaged engine, 78 of 78; the offline check of the packaged application (quick), passed;
+the signature; the packaged engine reads codes inside the application's sandbox; 120
+damaged files with codes, none failed. The built application was started by hand on
+2026-12-28: `/health` ok, engine 0.1.8, offline and sandboxed. Its window was tried only in
+a browser, not in the application. Not run again: the benchmarks (no recognizer or model
+changed). Not tried: a photo or a scan of a printed code, only drawn ones.
 
 ## Afterwards
 

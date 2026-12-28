@@ -13,14 +13,18 @@ from engine.core.detection.analyzer import Analyzer
 from engine.core.pipeline.probe import ProbeLimits
 from engine.evaluation.corpus import load_corpus
 from engine.evaluation.document_corpus import build_cases
-from engine.evaluation.fuzz import Seed, image_seeds, mutate, run_case, seeds_of
+from engine.evaluation.fuzz import Seed, code_seeds, image_seeds, mutate, run_case, seeds_of
 
 CORPUS = Path(__file__).resolve().parents[1] / "fixtures" / "corpus"
 CASES_PER_SEED = 6
 SEEDS = [
     s
-    for s in (*seeds_of(build_cases(load_corpus(sorted(CORPUS.glob("*.yaml"))))), *image_seeds())
-    if s.name.startswith(("docx-ru", "xlsx-kk", "pdf-mixed", "csv-en", "scan"))
+    for s in (
+        *seeds_of(build_cases(load_corpus(sorted(CORPUS.glob("*.yaml"))))),
+        *image_seeds(),
+        *code_seeds(),
+    )
+    if s.name.startswith(("docx-ru", "xlsx-kk", "pdf-mixed", "csv-en", "scan", "code"))
 ]
 
 

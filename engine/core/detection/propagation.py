@@ -45,6 +45,7 @@ from engine.core.detection.entity_types import (
     EMAIL_ADDRESS,
     ORGANIZATION,
     PERSON,
+    QR_CODE,
 )
 from engine.core.detection.models import DetectedEntity, DetectionMethod
 from engine.core.detection.person_names import other_forms, surname_forms
@@ -60,8 +61,9 @@ SCORE_FACTOR = 0.95
 PART_SCORE_FACTOR = 0.7
 _NAME_PART = regex.compile(r"\p{Lu}[\p{Ll}'’-]{3,}")
 _CASE_INSENSITIVE = {EMAIL_ADDRESS}
-# Spread by calendar date, not by text: engine.core.detection.birth_dates.
-_NOT_PROPAGATED = {DATE_OF_BIRTH}
+# Dates are spread by calendar date, not by text (engine.core.detection.birth_dates); a
+# QR code is hidden as a picture, and the link it holds may stand in the text for all to see.
+_NOT_PROPAGATED = {DATE_OF_BIRTH, QR_CODE}
 _DIGIT = regex.compile(r"\d")
 _PLACES = frozenset(p.casefold() for p in (*COUNTRIES, *KNOWN_CITIES))
 

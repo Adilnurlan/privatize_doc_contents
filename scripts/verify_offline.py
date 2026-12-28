@@ -318,10 +318,10 @@ class Sampler:
 
 
 def _documents(docs: Path, quick: bool) -> None:
-    """The synthetic corpus in every format, two images and a scanned PDF."""
+    """The synthetic corpus in every format, images, files with QR codes, a scanned PDF."""
     from engine.evaluation.corpus import load_corpus
     from engine.evaluation.document_corpus import build_cases
-    from engine.evaluation.fuzz import image_seeds
+    from engine.evaluation.fuzz import code_seeds, image_seeds
     from tests.documents.pdf_builder import build_pdf
 
     cases = build_cases(load_corpus(sorted((ROOT / "tests/fixtures/corpus").glob("*.yaml"))))
@@ -331,7 +331,7 @@ def _documents(docs: Path, quick: bool) -> None:
             continue
         seen.add(case.format.value)
         (docs / f"{case.id}.{case.format.value}").write_bytes(case.data)
-    for seed in image_seeds():
+    for seed in (*image_seeds(), *code_seeds()):
         (docs / seed.name).write_bytes(seed.data)
     (docs / "scanned.pdf").write_bytes(build_pdf(scanned_page=True))
     (docs / "notes.txt").write_text(

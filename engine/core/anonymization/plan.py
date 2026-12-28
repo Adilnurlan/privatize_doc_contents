@@ -46,8 +46,11 @@ class ReplacementPlan:
     # The changed blocks with the plan applied, a replaced date of birth as a redaction
     # mark: what the date-of-birth scan reads again (see verify_output).
     rescans: tuple[str, ...] = field(default=(), repr=False)
-    # Areas of pages painted over by hand: everything under them is removed.
+    # Areas of pages painted over: everything under them is removed. Those of a person come
+    # first, then one for each code of ``codes``.
     areas: tuple[PageArea, ...] = ()
+    # The blocks of QR codes that are painted over (engine.core.pipeline.codes).
+    codes: tuple[str, ...] = ()
 
     def by_block(self) -> dict[str, list[Replacement]]:
         grouped: dict[str, list[Replacement]] = {}

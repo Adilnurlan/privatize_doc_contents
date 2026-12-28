@@ -60,7 +60,9 @@ __all__ = [
     "TextChar",
     "mupdf_errors",
     "open_pdf",
+    "open_shown",
     "read_pdf",
+    "restore_layers",
 ]
 
 MAX_PAGES = 5000
@@ -135,8 +137,8 @@ class PdfModel:
     document: Any  # pymupdf.Document
     blocks: list[_Block] = field(default_factory=list)
     warnings: list[ProcessingWarning] = field(default_factory=list)
-    # Layer configuration as found: (on, off) lists of OCG xrefs, restored on save.
-    layers: tuple[list[int], list[int]] | None = None
+    # What the file says of its layers, taken out while it is read and put back on save.
+    layers: str | None = None
     image_counts: ImageCounts = field(default_factory=ImageCounts)
     # Images whose metadata is removed on export, by xref.
     image_metadata: dict[int, PdfImage] = field(default_factory=dict)
@@ -203,6 +205,38 @@ def open_pdf(data: bytes) -> Any:
     return document
 
 
+def open_shown(data: bytes) -> tuple[Any, str | None]:
+    """The PDF with everything in its layers (optional content) shown, hidden or not, and
+    what :func:`restore_layers` puts back.
+
+    MuPDF decides what is shown when it opens a file, and switching layers on afterwards
+    changes nothing (PyMuPDF's ``set_layer`` only writes it down). Nor would all layers
+    on be enough: content can be shown just while a layer is off. So the file is opened
+    again without its list of layers, and all of it is then plain content.
+    """
+    import pymupdf
+
+    document = open_pdf(data)
+    catalog = document.pdf_catalog()
+    kind, layers = document.xref_get_key(catalog, "OCProperties")
+    if kind == "null":
+        return document, None
+    try:
+        document.xref_set_key(catalog, "OCProperties", "null")
+        shown = document.tobytes(encryption=pymupdf.mupdf.PDF_ENCRYPT_KEEP)
+    except Exception as error:  # MuPDF raises its own error types
+        raise DocumentError("the layers of the PDF cannot be read") from error
+    finally:
+        document.close()
+    return open_pdf(shown), str(layers)
+
+
+def restore_layers(document: Any, layers: str | None) -> None:
+    """Put back what :func:`open_shown` took out: it holds again once the file is saved."""
+    if layers is not None:
+        document.xref_set_key(document.pdf_catalog(), "OCProperties", layers)
+
+
 def read_pdf(
     data: bytes,
     ocr: OcrSource | None = None,
@@ -218,9 +252,10 @@ def read_pdf(
 
     ``only``: one page (from 0), without what belongs to the whole document.
     """
-    document = open_pdf(data)
-    model = PdfModel(document)
-    _show_all_layers(model)
+    document, layers = open_shown(data)
+    model = PdfModel(document, layers=layers)
+    if layers is not None:
+        model.warnings.append(_layers_warning())
     counts = _Counts()
     if only is not None:
         _read_page(model, only, counts, ocr, output)
@@ -252,20 +287,11 @@ class _Counts:
     invisible: bool = False
 
 
-def _show_all_layers(model: PdfModel) -> None:
-    """Text in hidden layers (optional content) is extracted only while shown."""
-    document = model.document
-    if not document.get_ocgs():
-        return
-    state = document.get_layer(-1)
-    model.layers = (list(state.get("on") or []), list(state.get("off") or []))
-    document.set_layer(-1, on=list(document.get_ocgs()), off=[])
-    model.warnings.append(
-        ProcessingWarning(
-            code="pdf_layers",
-            message="The PDF has layers (optional content). Text in hidden layers is "
-            "analyzed and anonymized like visible text; layers keep their visibility.",
-        )
+def _layers_warning() -> ProcessingWarning:
+    return ProcessingWarning(
+        code="pdf_layers",
+        message="The PDF has layers (optional content). Text in hidden layers is "
+        "analyzed and anonymized like visible text; layers keep their visibility.",
     )
 
 

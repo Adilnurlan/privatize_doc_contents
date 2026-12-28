@@ -60,6 +60,7 @@ class WarningKind(StrEnum):
 
 WARNING_KINDS: dict[str, WarningKind] = {
     # not inspected
+    "codes_not_read": WarningKind.NOT_INSPECTED,
     "embedded_content": WarningKind.NOT_INSPECTED,
     "image_file_not_read": WarningKind.NOT_INSPECTED,
     "images_not_inspected": WarningKind.NOT_INSPECTED,
@@ -73,6 +74,7 @@ WARNING_KINDS: dict[str, WarningKind] = {
     "xlsx_printer_settings": WarningKind.NOT_INSPECTED,
     "xlsx_revision_log": WarningKind.NOT_INSPECTED,
     # limited detection
+    "codes_unreadable": WarningKind.LIMITED,
     "csv_unterminated_quote": WarningKind.LIMITED,
     "dates_without_birth_label": WarningKind.LIMITED,
     "encoding_cp1251": WarningKind.LIMITED,

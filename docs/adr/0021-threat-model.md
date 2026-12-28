@@ -115,6 +115,13 @@ the code; tests of the fixes cover them.
    a built application runs its own packaged engine from its resources, with `-I`, and
    never looks for another Python ([ADR 0027](0027-packaging.md)).
 
+9. **Text in hidden layers of a PDF was not read** (high; found 2026-12-28, there since
+   Phase 2). It stayed in the export, and the warning said that it had been checked.
+   *Fixed in engine 0.1.8* ([ADR 0033](0033-qr-codes.md)).
+
+The library that reads QR codes, added in 0.1.8, is native code on untrusted pictures: it
+runs only in a child process with limits (the same record).
+
 The audit of what steps 5 to 7 added (the SDKs, the model pack, the packaged engine) is
 in `docs/security/mvp-security-report.md`.
 

@@ -49,6 +49,7 @@ requirements.
 | `RU_SNILS` | Russian pension number: check number; `XXX-XXX-XXX YY` needs no label, 11 bare digits do |
 | `RU_OGRN` | ОГРН (13 digits) and ОГРНИП (15): record kind, year, check digit |
 | `RU_BANK_ACCOUNT` | Russian 20-digit account: its key agrees with a БИК in the text, or after an account label |
+| `QR_CODE` | a QR code on a PDF page or in a PNG or JPEG file, whatever it says: painted over whole. One that is there and cannot be read is shown for review. Not in pictures inside DOCX and XLSX |
 | `BIC` | БИК / SWIFT of Kazakh banks, Russian БИК after a label, a Russian bank's correspondent account. Off by default: it names a bank, not a person |
 
 Every type is on by default except `BIC`. Choose types with `--entities`, e.g.
@@ -111,7 +112,10 @@ privacy-engine process contract.txt                 # analyze + anonymize, no re
   removed from the image pixels and the output is read again. Check pages read by OCR;
   pages OCR is unsure of refuse the export until you confirm (`--allow-unsupported`).
   Without OCR, scanned pages and text that cannot be read refuse the export. Check the
-  pages named in a `pdf_layout_changed` warning.
+  pages named in a `pdf_layout_changed` warning. Text in hidden layers is treated as the
+  rest.
+* QR codes are read locally, in a separate process; their links are never opened. Very
+  small or damaged ones can be missed: look through the pages (`docs/adr/0033-qr-codes.md`).
 * Images (PNG and JPEG files; PNG and JPEG images in DOCX, XLSX and on PDF pages with
   text) are read with OCR when it is installed: values found in them are removed from
   the pixels (a placeholder is drawn there, or the area is filled black) and the output's

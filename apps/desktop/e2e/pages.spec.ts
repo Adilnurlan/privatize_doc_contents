@@ -10,8 +10,8 @@ import { expect, test, type App } from "./fixtures";
 const python = (code: string, ...args: string[]) =>
   execFileSync(join(REPOSITORY, ".venv", "bin", "python"), ["-c", code, ...args], { encoding: "utf-8" });
 
-async function pages(app: App, name: string) {
-  python(SIGNED_PDF, join(DOCUMENTS, name));
+async function pages(app: App, name: string, program = SIGNED_PDF) {
+  python(program, join(DOCUMENTS, name));
   const card = await app.analyzed(join(DOCUMENTS, name), name);
   await card.getByRole("button", { name: "Перейти к проверке" }).click();
   await expect(app.page.getByTestId("page-1").locator("img")).toBeVisible();
@@ -82,6 +82,36 @@ test("a signature is painted over, on one page or on all, and is gone from the f
   await expect(app.page.getByTestId("report")).toContainText("областей закрашено: 1");
   // Per page: curves left in the file, and whether the place is black.
   expect(JSON.parse(python(CURVES, output))).toEqual([[0, true], [1, false], [1, false]]);
+});
+
+test("a QR code is a value of its own, painted over in the file", async ({ app }) => {
+  await pages(app, "codes.pdf", CODES_PDF);
+  const [read, unread] = [app.value("https://pay.example.kz/invoice?id=2041"), app.value("QR 1")];
+  await expect(read).toHaveAttribute("data-hidden", "all");
+  await expect(unread).toContainText("Похоже на QR-код, но прочитать его не удалось");
+  await expect(app.page.getByTestId("page-1").locator(".mark")).toHaveCount(2);
+  await read.getByRole("button", { name: "https://pay" }).click();
+  await expect(app.page.getByTestId("page-1").locator(".mark.on")).toBeInViewport();
+  await expect(read.getByTestId("value-details")).toContainText("закрашивается целиком");
+  await expect(read.getByRole("button", { name: "Изменить" })).toHaveCount(0);
+
+  // In the text it is what it says before, and a black place after.
+  await app.page.getByRole("button", { name: "Текст", exact: true }).click();
+  const row = app.page.locator("[data-block*=code]").filter({ hasText: "https://pay" });
+  await expect(row.locator(".b")).toHaveText("https://pay.example.kz/invoice?id=2041");
+  await expect(row.locator(".a")).toHaveText("█████");
+  await app.page.getByRole("button", { name: "Страница", exact: true }).click();
+
+  await unread.getByRole("button", { name: "Оставить" }).click();
+  await app.page.getByRole("button", { name: "К экспорту" }).click();
+  const output = join(OUTPUT, "codes-painted.pdf");
+  rmSync(output, { force: true });
+  await app.saveTo(output);
+  await app.page.getByRole("button", { name: "Экспортировать" }).click();
+  await expect(app.page.getByTestId("export-done")).toContainText("Проверка экспорта пройдена");
+  await expect(app.page.getByTestId("report")).toContainText("QR-коды");
+  // The middle of the first code is black, that of the second is as it was: white.
+  expect(JSON.parse(python(MIDDLES, output))).toEqual([[0, 0, 0], [255, 255, 255]]);
 });
 
 test("an area is moved, resized, moved by keys and removed", async ({ app }) => {
@@ -276,6 +306,28 @@ for n in range(1, 4):
     page.insert_htmlbox((60, 480, 400, 520), "<p>Исполнитель ____________________</p>")
     page.draw_bezier((90, 430), (130, 370), (170, 490), (230, 425), color=(0.1, 0.2, 0.7), width=2.5)
 d.save(sys.argv[1])
+`;
+
+// A code that can be read, and one with its middle torn out.
+const CODES_PDF = `
+import sys, numpy, pymupdf, zxingcpp
+d = pymupdf.open()
+page = d.new_page()
+page.insert_htmlbox((60, 30, 540, 90), "<p>Счёт на оплату услуг за март. Отсканируйте код или оплатите в отделении банка.</p>" * 3)
+made = zxingcpp.create_barcode("https://pay.example.kz/invoice?id=2041", zxingcpp.BarcodeFormat.QRCode)
+code = numpy.array(zxingcpp.write_barcode_to_image(made, scale=8), dtype=numpy.uint8)
+torn, n = code.copy(), len(code)
+torn[n // 3 : 5 * n // 6, n // 3 : 5 * n // 6] = 255
+for x, pixels in ((60, code), (300, torn)):
+    picture = pymupdf.Pixmap(pymupdf.csGRAY, n, n, pixels.tobytes(), False)
+    page.insert_image((x, 100, x + 150, 250), pixmap=picture)
+d.save(sys.argv[1])
+`;
+
+const MIDDLES = `
+import json, sys, pymupdf
+picture = pymupdf.open(sys.argv[1])[0].get_pixmap()
+print(json.dumps([picture.pixel(135, 175), picture.pixel(375, 185)]))
 `;
 
 // Forty pages; a value on every third.

@@ -288,3 +288,19 @@ test("a long selection is offered as other text, and shown cut", () => {
   assert.equal(short("коротко"), "коротко");
   assert.equal(short("слово ".repeat(20), 12), "слово слово…");
 });
+
+test("a QR code is hidden whole or not at all", () => {
+  const text = "https://example.kz/?iin=900101300126&n=7";
+  const inside = entity(text, "900101300126", { entity_type: "KZ_IIN" });
+  const shown = (list: DetectedEntity[]) =>
+    afterPieces(text, list, "placeholder", true).map((p) => [p.text, p.end, p.entity?.id]);
+  assert.deepEqual(shown([inside]), [["█████", text.length, inside.id]]);
+  assert.deepEqual(shown([{ ...inside, status: "rejected" }]), [[text, text.length, undefined]]);
+  assert.deepEqual(shown([]), [[text, text.length, undefined]]);
+});
+
+test("a QR code that could not be read is to be looked at", () => {
+  const unread = entity("QR 1", "QR 1", { entity_type: "QR_CODE", recognizer: "qr_code_unread", score: 0.5 });
+  assert.equal(valueGroups([unread])[0].doubt, "unread");
+  assert.equal(valueGroups([{ ...unread, status: "approved" }])[0].doubt, null);
+});

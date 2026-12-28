@@ -78,13 +78,12 @@ from engine.api.schemas import (
 from engine.api.security import DEFAULT_ORIGINS, PathPolicy, RequestGuard
 from engine.api.service import DocumentState, DocumentStatus, Engine, ExportRequest, Job
 from engine.config import EngineSettings
-from engine.core.anonymization.anonymizer import plan_replacements
 from engine.core.anonymization.mapping import restore as restore_text
 from engine.core.anonymization.models import AnonymizationMode, PendingPolicy
 from engine.core.detection.entity_types import BUILTIN_ENTITY_TYPES, DEFAULT_ENTITY_TYPES
 from engine.core.detection.models import AnalysisResult, ReviewStatus
 from engine.core.document_ir.formatting import Formatting
-from engine.core.pipeline.documents import LoadedDocument
+from engine.core.pipeline.documents import LoadedDocument, plan_export
 from engine.core.pipeline.render import MAX_WIDTH, MIN_WIDTH
 from engine.core.pipeline.report import DocumentReport
 from engine.core.pipeline.review import add_manual_entity, set_status, set_status_everywhere
@@ -352,7 +351,7 @@ def create_app(
                 raise ApiError(404, "page_not_found", "No such page in this document.")
             plan = None
             if after is not None:
-                plan = plan_replacements(loaded.document, analysis, after)
+                plan = plan_export(loaded, analysis, after)
         # Without the lock: decisions go on while a page is drawn.
         picture = engine.page_picture(document_id, loaded, number, width, plan)
         return PagePictureView(
@@ -387,7 +386,7 @@ def create_app(
             part = pictures[number - 1].part if pictures[number - 1].shown else None
             plan = None
             if after is not None:
-                plan = plan_replacements(loaded.document, analysis, after)
+                plan = plan_export(loaded, analysis, after)
         draw = loaded.handler.picture
         if part is None or draw is None:
             raise ApiError(422, "picture_not_drawn", "The picture cannot be drawn.")

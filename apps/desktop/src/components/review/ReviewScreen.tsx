@@ -17,6 +17,7 @@ import {
   inDocumentOrder,
   isHidden,
   OTHER,
+  QR_CODE,
   short,
   valueGroups,
   type ValueGroup,
@@ -83,7 +84,7 @@ interface ReviewProps {
 function Review({ documentId, types: found, mode, onMode }: ReviewProps) {
   // What can be marked by hand: any text at all comes first, then as in the list.
   const types = useMemo(
-    () => [OTHER, ...ENTITY_ORDER.filter((x) => x !== OTHER && found.includes(x)),
+    () => [OTHER, ...ENTITY_ORDER.filter((x) => x !== OTHER && x !== QR_CODE && found.includes(x)),
       ...found.filter((x) => !ENTITY_ORDER.includes(x))],
     [found],
   );

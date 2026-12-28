@@ -220,7 +220,8 @@ text in Phase 1). Detection, review and placeholders are unchanged from Phase 1.
 * **Identity**: author emptied, annotation authors -> "Author", XMP and page
   thumbnails removed.
 * Warnings: images not inspected, invisible text, annotations, unapplied redaction
-  marks, layers (all are shown while reading, their state restored on export).
+  marks, layers (all are shown while reading, their state restored on export; this did
+  not work before engine 0.1.8, see ADR 0033).
   Blocking: scanned pages (no text layer), unreadable text, embedded files,
   JavaScript. **Unreadable text is blocking, not only warned as planned**: Cyrillic in
   a font without a character map extracts as a repeated letter ("ЇЇЇ"), not as U+FFFD,

@@ -801,3 +801,9 @@ models.
     rule now finds. They were kept, as ADR 0012 decides; the count confirms that
     replacing model organizations by default would remove mostly technologies.
   A sample written like it (`ru-cv-org-01`, invented) is in the corpus.
+
+## QR codes (2026-12-28)
+
+`QR_CODE`, on by default: a QR code on a PDF page or in an image file, hidden whole
+whatever it says. It is found in the picture of the page, not in the text, so no recognizer
+is behind it and it is not spread to other places. How, and what is missed: ADR 0033.

@@ -9,8 +9,8 @@ caller writes the output only when verification passed.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from dataclasses import dataclass, field
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field, replace
 
 from engine.core.anonymization.anonymizer import (
     build_report,
@@ -24,9 +24,24 @@ from engine.core.anonymization.models import (
     PendingPolicy,
     VerificationReport,
 )
+from engine.core.anonymization.plan import ReplacementPlan
+from engine.core.detection.entity_types import QR_CODE
 from engine.core.detection.models import AnalysisResult, ProcessingWarning
 from engine.core.document_ir.layout import PageLayout
 from engine.core.document_ir.models import DocumentFormat, DocumentIR
+from engine.core.pipeline.codes import (
+    CODE_FORMATS,
+    Code,
+    CodeReading,
+    check_codes,
+    code_surface,
+    codes_warning,
+    not_codes,
+    paint_codes,
+    read_codes,
+    with_codes,
+    without_codes,
+)
 from engine.core.pipeline.probe import DocumentTooComplex, ProbeLimits, probe
 from engine.formats import FormatHandler, detect_format, handler_for
 from engine.parsers.base import DocumentError, SourceFile
@@ -41,6 +56,7 @@ __all__ = [
     "export_document",
     "load_document",
     "load_untrusted",
+    "plan_export",
 ]
 
 
@@ -55,6 +71,9 @@ class LoadedDocument:
     document: DocumentIR
     warnings: list[ProcessingWarning] = field(default_factory=list)
     layout: PageLayout | None = field(default=None, repr=False)  # with pages only
+    # QR codes of the pages: as they were read, and each by its block of the document.
+    reading: CodeReading = field(default_factory=CodeReading, repr=False)
+    codes: Mapping[str, Code] = field(default_factory=dict, repr=False)
 
 
 @dataclass(frozen=True)
@@ -83,7 +102,23 @@ def load_untrusted(source: SourceFile, limits: ProbeLimits | None = None) -> Loa
 def _load(source: SourceFile, document_format: DocumentFormat) -> LoadedDocument:
     handler = handler_for(document_format)
     parsed = handler.parser.parse(source)
-    return LoadedDocument(source, handler, parsed.document, parsed.warnings, parsed.layout)
+    document, layout, warnings = parsed.document, parsed.layout, parsed.warnings
+    if document_format not in CODE_FORMATS or layout is None:
+        return LoadedDocument(source, handler, document, warnings, layout)
+    reading = read_codes(source, document_format, len(layout.pages))
+    document, codes = with_codes(document, layout, reading.codes)
+    warnings = [*warnings, *codes_warning(reading)]
+    return LoadedDocument(source, handler, document, warnings, layout, reading, codes)
+
+
+def plan_export(
+    loaded: LoadedDocument,
+    analysis: AnalysisResult,
+    mode: AnonymizationMode = AnonymizationMode.PLACEHOLDER,
+    pending: PendingPolicy = PendingPolicy.REDACT,
+) -> ReplacementPlan:
+    """What the export of a document replaces and paints over, its QR codes included."""
+    return paint_codes(plan_replacements(loaded.document, analysis, mode, pending), loaded.codes)
 
 
 def export_document(
@@ -103,16 +138,17 @@ def export_document(
     check_areas = loaded.handler.failed_areas
     if analysis.areas and check_areas is None:
         raise UnsupportedContentError("this format has no pages: nothing can be painted over")
-    plan = plan_replacements(loaded.document, analysis, mode, pending)
+    plan = plan_export(loaded, analysis, mode, pending)
     with sensitive_values(e.original_text for e in (*plan.replaced, *plan.rejected)):
-        exported = loaded.handler.exporter.export(loaded.source, loaded.document, plan)
+        document = without_codes(loaded.document)
+        exported = loaded.handler.exporter.export(loaded.source, document, plan)
         output = SourceFile(loaded.source.name, exported.data)
         try:
             surfaces = loaded.handler.parser.surfaces(output)
         except DocumentError:
             verification = VerificationReport(passed=False, readable=False)
         else:
-            verification = verify_surfaces(surfaces, plan, analysis.entity_types, scanners)
+            verification = _verified(loaded, analysis, plan, output, surfaces, scanners)
             failed = check_areas(output, plan.areas) if check_areas and plan.areas else []
             if failed:
                 verification = verification.model_copy(
@@ -120,3 +156,30 @@ def export_document(
                 )
     report = build_report(plan, verification, [*analysis.warnings, *exported.warnings])
     return ExportOutcome(exported.data, report, mapping_entries(loaded.document, plan))
+
+
+def _verified(
+    loaded: LoadedDocument,
+    analysis: AnalysisResult,
+    plan: ReplacementPlan,
+    output: SourceFile,
+    surfaces: Sequence[str],
+    scanners: Sequence[DeterministicRecognizer] | None,
+) -> VerificationReport:
+    """The check of the output's text, and of its QR codes where the format has them."""
+    if loaded.document.format not in CODE_FORMATS or loaded.layout is None:
+        return verify_surfaces(surfaces, plan, analysis.entity_types, scanners)
+    reading = read_codes(output, loaded.document.format, len(loaded.layout.pages))
+    if QR_CODE not in analysis.entity_types:
+        # What they say was analyzed as text, and is checked as text.
+        surfaces = [*surfaces, *(code_surface(c.text) for c in reading.codes if c.text)]
+    # A code's own text is looked for in codes only: the page may print the same link.
+    of_text = replace(
+        plan,
+        replaced=not_codes(plan.replaced, loaded.codes),
+        rejected=not_codes(plan.rejected, loaded.codes),
+    )
+    verification = verify_surfaces(surfaces, of_text, analysis.entity_types, scanners)
+    return check_codes(
+        verification, reading, plan, loaded.reading, loaded.codes, analysis.entity_types
+    )

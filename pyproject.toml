@@ -1,6 +1,6 @@
 [project]
 name = "privacy-engine"
-version = "0.1.7"
+version = "0.1.8"
 description = "Local-first PII detection and anonymization engine"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
@@ -27,6 +27,9 @@ dependencies = [
     "openpyxl>=3.1",
     "defusedxml>=0.7",
     "pymupdf>=1.26,<2",
+    # QR codes (ADR 0033). An exact version: it reads untrusted pictures, and is changed
+    # only on purpose.
+    "zxing-cpp==3.2.2",
     "fastapi>=0.115,<1",
     "uvicorn>=0.32,<1",
     "cryptography>=44,<47",

@@ -9,6 +9,7 @@ import { useEffect, useState } from "react";
 import type { DetectedEntity } from "../../api/types";
 import {
   MAX_REPLACEMENT,
+  QR_CODE,
   replacementOf,
   replacementProblem,
   short,
@@ -36,7 +37,9 @@ export function ValueDetails({ group, current, busy, onReplace }: Props) {
 
   return (
     <Stack spacing={0.5} sx={{ mt: 0.5 }} data-testid="value-details">
-      {editing ? (
+      {group.type === QR_CODE ? (
+        <Typography level="body-xs">{t.review.codePainted}</Typography>
+      ) : editing ? (
         <FormControl error={problem !== null}>
           <Input
             size="sm"
@@ -87,12 +90,14 @@ export function ValueDetails({ group, current, busy, onReplace }: Props) {
           {t.review.variants(group.variants.slice(0, 8).map((v) => short(v)).join(", "), group.variants.length - 8)}
         </Typography>
       )}
-      <Typography level="body-xs">
-        {t.review.found(
-          t.review.methods[current.detection_method] ?? current.detection_method,
-          Math.round(current.score * 100),
-        )}
-      </Typography>
+      {group.type !== QR_CODE && (
+        <Typography level="body-xs">
+          {t.review.found(
+            t.review.methods[current.detection_method] ?? current.detection_method,
+            Math.round(current.score * 100),
+          )}
+        </Typography>
+      )}
     </Stack>
   );
 }

@@ -23,6 +23,7 @@ from uuid import UUID, uuid4
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 __all__ = [
+    "CODE_KINDS",
     "BlockKind",
     "BlockOrigin",
     "DocumentFormat",
@@ -82,8 +83,15 @@ class BlockKind(StrEnum):
     TIMESTAMP = "timestamp"
     # Text read with OCR from an image (an image file, or an image in a document).
     IMAGE_TEXT = "image_text"
+    # What a QR code on a page says, and one that is there but could not be read: its text
+    # is then a name for it ("QR 1"). Added by the pipeline, not by a parser.
+    CODE = "code"
+    UNREAD_CODE = "unread_code"
     # Text found in a part the parser has no specific model for.
     OTHER_TEXT = "other_text"
+
+
+CODE_KINDS = frozenset({BlockKind.CODE, BlockKind.UNREAD_CODE})
 
 
 class BlockOrigin(BaseModel):

@@ -41,6 +41,7 @@ export interface Drawing {
 export function blockProps(block: Block, { flow, formats, mode, byBlock, selected, onPick }: Drawing): TextProps {
   return {
     text: block.text,
+    whole: block.kind === "code" || block.kind === "unread_code",
     spans: formats[block.id]?.spans,
     flow,
     mode,
@@ -52,6 +53,7 @@ export function blockProps(block: Block, { flow, formats, mode, byBlock, selecte
 
 interface TextProps {
   text: string;
+  whole: boolean; // a QR code: hidden whole or not at all
   spans: BlockFormat["spans"];
   flow: boolean;
   mode: Mode;
@@ -127,9 +129,9 @@ export const Before = memo(function Before({ text: own, spans, flow, entities, s
   );
 });
 
-export const After = memo(function After({ text: own, spans, flow, mode, entities, selectedId, onPick }: TextProps) {
+export const After = memo(function After({ text: own, whole, spans, flow, mode, entities, selectedId, onPick }: TextProps) {
   const text = useShown(own, flow);
-  const after = useMemo(() => afterPieces(text, entities, mode), [text, entities, mode]);
+  const after = useMemo(() => afterPieces(text, entities, mode, whole), [text, entities, mode, whole]);
   const places = useMemo(() => {
     const at = utf16Index(text);
     return entities.map((e) => ({ id: e.id, start: at(e.start), end: at(e.end) }));

@@ -28,6 +28,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from functools import cache
 
@@ -44,6 +45,7 @@ __all__ = [
     "memory_of",
     "probe",
     "start_reader",
+    "watched",
 ]
 
 DEFAULT_SECONDS = 60
@@ -52,6 +54,7 @@ SECONDS_ENV = "PRIVACY_ENGINE_PROBE_SECONDS"
 MEMORY_ENV = "PRIVACY_ENGINE_PROBE_MEMORY_MB"
 PROBED_FORMATS = frozenset(DocumentFormat)
 _POLL_SECONDS = 0.02
+_WATCH_SECONDS = 0.05
 _SUFFIX = re.compile(r"\.[a-z0-9]{1,5}")
 
 
@@ -137,6 +140,35 @@ def start_reader(module: str, *arguments: str) -> subprocess.Popen[bytes]:
     """Start an engine module as a child that reads a document given on its stdin:
     sandboxed where that is possible, without the environment."""
     return _start(_module(module, *arguments))
+
+
+@contextlib.contextmanager
+def watched(
+    child: subprocess.Popen[bytes], seconds: float, memory: int
+) -> Iterator[Callable[[], None]]:
+    """Kill the child when the block takes too long, or the child too many bytes of memory.
+    Gives a function that starts the time anew."""
+    done = threading.Event()
+    started = time.monotonic()
+
+    def again() -> None:
+        nonlocal started
+        started = time.monotonic()
+
+    def watch() -> None:
+        while not done.wait(_WATCH_SECONDS):
+            used = memory_of(child.pid)
+            if time.monotonic() - started > seconds or (used is not None and used > memory):
+                child.kill()
+                return
+
+    watcher = threading.Thread(target=watch, name="child-watch", daemon=True)
+    watcher.start()
+    try:
+        yield again
+    finally:
+        done.set()
+        watcher.join()
 
 
 def _watch(child: subprocess.Popen[bytes], data: bytes, limits: ProbeLimits) -> None:

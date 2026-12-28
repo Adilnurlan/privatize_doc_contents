@@ -43,6 +43,7 @@ from engine.core.detection.entity_types import (
     MODEL_ORGANIZATION,
     ORGANIZATION,
     PERSON,
+    QR_CODE,
 )
 from engine.core.detection.language import (
     LanguageDetector,
@@ -61,7 +62,12 @@ from engine.core.detection.nlp_engine import LocalSpacyNlpEngine
 from engine.core.detection.presidio_adapter import to_entity
 from engine.core.detection.propagation import propagate
 from engine.core.detection.table_hints import author_hints, column_hints
-from engine.core.document_ir.models import DocumentIR, Language
+from engine.core.document_ir.models import (
+    BlockKind,
+    DocumentIR,
+    Language,
+    TextBlock,
+)
 from engine.core.kazakh_latin import is_latin_script, to_cyrillic
 from engine.models.registry import ModelIntegrityError, ModelNotInstalledError
 from engine.recognizers.base import DETECTION_METHOD_KEY
@@ -235,12 +241,13 @@ class Analyzer:
         entities: list[DetectedEntity] = []
         runs: dict[str, list[LanguageRun]] = {}
         entity_types = sorted(self.settings.entities)
+        in_text = [e for e in entity_types if e != QR_CODE]  # codes come as blocks
         # The models' organizations, where a model of the language finds them.
         asked = {
-            language: [*entity_types, MODEL_ORGANIZATION]
+            language: [*in_text, MODEL_ORGANIZATION]
             if ORGANIZATION in entity_types
             and MODEL_ORGANIZATION in self.engine.get_supported_entities(language.value)
-            else entity_types
+            else in_text
             for language in DETECTION_LANGUAGES
         }
         # Tables repeat values ("Алматы", "да", the same name): each distinct text is
@@ -250,6 +257,13 @@ class Analyzer:
         results_cache: dict[tuple[str, Language], list[tuple[RecognizerResult, Language]]] = {}
         deadline = time.monotonic() + self.settings.max_seconds
         for block in document.blocks:
+            if block.kind is BlockKind.UNREAD_CODE or (
+                block.kind is BlockKind.CODE and QR_CODE in self.settings.entities
+            ):
+                runs[block.id] = [LanguageRun(0, len(block.text), Language.UNKNOWN)]
+                if QR_CODE in self.settings.entities:
+                    entities.append(_code_entity(document, block))
+                continue
             if block.text not in runs_cache:
                 runs_cache[block.text] = language_runs(block.text, self.detector)
             runs[block.id] = runs_cache[block.text]
@@ -268,7 +282,7 @@ class Analyzer:
                         if any(c.isalpha() for c in text)
                         else self.nlp_engine.tokenize_only(text, run.language.value)
                     )
-                    wanted = asked.get(run.language, entity_types)
+                    wanted = asked.get(run.language, in_text)
                     if run.language is Language.KK and is_latin_script(text):
                         found = self._analyze_kazakh_latin(text, wanted)
                     else:
@@ -327,6 +341,8 @@ class Analyzer:
                 dates_warning = unlabelled_dates_warning(entities, document)
                 if dates_warning is not None:
                     warnings.append(dates_warning)
+            if QR_CODE not in self.settings.entities:
+                warnings += _unreadable_codes(document)
             logger.info(
                 "analysis done: %d entities in %d blocks", len(entities), len(document.blocks)
             )
@@ -388,6 +404,44 @@ def _analyze_kazakh_latin_with(
                 )
             )
     return found
+
+
+# An unread code is shown as something to look at: it may be no code at all.
+_UNREAD_SCORE = 0.5
+
+
+def _code_entity(document: DocumentIR, block: TextBlock) -> DetectedEntity:
+    """A QR code, whole: whatever it says, nobody can read it by eye."""
+    unread = block.kind is BlockKind.UNREAD_CODE
+    return DetectedEntity(
+        entity_type=QR_CODE,
+        original_text=block.text,
+        block_id=block.id,
+        start=0,
+        end=len(block.text),
+        score=_UNREAD_SCORE if unread else 1.0,
+        language=Language.UNKNOWN,
+        location=document.location(block.id, 0),
+        detection_method=DetectionMethod.PATTERN if unread else DetectionMethod.PATTERN_VALIDATED,
+        recognizer="qr_code_unread" if unread else "qr_code",
+    )
+
+
+def _unreadable_codes(document: DocumentIR) -> list[ProcessingWarning]:
+    """QR codes are not a category to look for: what they say is read as text, but these
+    say nothing."""
+    unread = [b for b in document.blocks if b.kind is BlockKind.UNREAD_CODE]
+    if not unread:
+        return []
+    return [
+        ProcessingWarning(
+            code="codes_unreadable",
+            count=len(unread),
+            pages=tuple(sorted({b.origin.page or 1 for b in unread})),
+            message=f"{len(unread)} place(s) look like a QR code that cannot be read: what it "
+            "says is not checked, and it stays. Look at it yourself.",
+        )
+    ]
 
 
 def _language_at(runs: dict[str, list[LanguageRun]]) -> Callable[[str, int], Language]:

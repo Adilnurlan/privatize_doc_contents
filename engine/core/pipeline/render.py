@@ -20,16 +20,15 @@ from __future__ import annotations
 import json
 import subprocess
 import threading
-import time
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager, suppress
+from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import asdict
 from typing import Any
 from uuid import UUID
 
 from engine.core.anonymization.plan import ReplacementPlan
 from engine.core.document_ir.models import BlockKind, DocumentFormat, DocumentIR
-from engine.core.pipeline.probe import DEFAULT_MEMORY_MB, memory_of, start_reader
+from engine.core.pipeline.probe import DEFAULT_MEMORY_MB, start_reader, watched
 from engine.ocr import OcrError, OcrSource, default_ocr
 from engine.parsers.base import SourceFile
 
@@ -38,7 +37,6 @@ __all__ = ["MAX_WIDTH", "MIN_WIDTH", "PageNotDrawn", "PageRenderer"]
 MIN_WIDTH, MAX_WIDTH = 100, 3000
 PAGE_SECONDS = 30.0
 IDLE_SECONDS = 120.0
-_POLL_SECONDS = 0.05
 _MAX_ANSWER = 200_000_000
 _MAX_READINGS = 500  # images of one page read with OCR
 
@@ -91,7 +89,7 @@ class PageRenderer:
             if child is None:
                 child = self._start(document_id, document.format)
             try:
-                with self._watched(child) as more_time:
+                with watched(child, self._seconds, self._memory) as more_time:
                     if new:
                         _write(child, len(source.data).to_bytes(8, "big"), source.data)
                     _write(child, _line(request))
@@ -174,34 +172,6 @@ class PageRenderer:
             if stream is not None:
                 with suppress(OSError):  # what was left to write goes nowhere
                     stream.close()
-
-    @contextmanager
-    def _watched(self, child: subprocess.Popen[bytes]) -> Iterator[Callable[[], None]]:
-        """Kill the child when the block takes too long, or the child too much memory.
-        Gives a function that starts the time anew."""
-        done = threading.Event()
-        started = time.monotonic()
-
-        def again() -> None:
-            nonlocal started
-            started = time.monotonic()
-
-        def watch() -> None:
-            while not done.wait(_POLL_SECONDS):
-                used = memory_of(child.pid)
-                if time.monotonic() - started > self._seconds or (
-                    used is not None and used > self._memory
-                ):
-                    child.kill()
-                    return
-
-        watcher = threading.Thread(target=watch, name="page-watch", daemon=True)
-        watcher.start()
-        try:
-            yield again
-        finally:
-            done.set()
-            watcher.join()
 
 
 def _line(value: Any) -> bytes:

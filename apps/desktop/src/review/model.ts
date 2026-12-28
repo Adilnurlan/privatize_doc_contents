@@ -161,7 +161,10 @@ export function isHidden(entity: DetectedEntity): boolean {
 }
 
 /** Why a person should look at a value themselves. */
-export type Doubt = "suggestion" | "conflict" | "low";
+export type Doubt = "suggestion" | "conflict" | "unread" | "low";
+
+/** What the engine calls the finder of a QR code that it could not read. */
+const UNREAD_CODE = "qr_code_unread";
 
 /** Below this, the best detection of a value is a guess (a number with no label, say). */
 const SURE = 0.6;
@@ -225,9 +228,11 @@ export function valueGroups(entities: readonly DetectedEntity[]): ValueGroup[] {
           ? "suggestion"
           : list.some((e) => e.conflict)
             ? "conflict"
-            : Math.max(...list.map((e) => e.score)) < SURE
-              ? "low"
-              : null,
+            : list.some((e) => e.recognizer === UNREAD_CODE)
+              ? "unread"
+              : Math.max(...list.map((e) => e.score)) < SURE
+                ? "low"
+                : null,
     };
   });
   return groups.sort((a, b) => b.entities.length - a.entities.length);
@@ -265,13 +270,20 @@ export const BLACKOUT = "█████";
 
 /**
  * A block with its hidden values replaced, as the export does it: overlapping ones become
- * one replacement. A preview: the export itself is checked by the engine.
+ * one replacement. `whole`: a QR code, which is painted over if anything in it is hidden.
+ * A preview: the export itself is checked by the engine.
  */
 export function afterPieces(
   text: string,
   entities: readonly DetectedEntity[],
   mode: "placeholder" | "blackout",
+  whole = false,
 ): AfterPiece[] {
+  if (whole) {
+    const hidden = entities.filter(isHidden);
+    const entity = hidden.length > 0 ? hidden.reduce(stronger) : null;
+    return [{ text: entity === null ? text : BLACKOUT, start: 0, end: text.length, entity }];
+  }
   const at = utf16Index(text);
   const spans = entities
     .filter(isHidden)
@@ -332,6 +344,9 @@ export function wholeWords(text: string, start: number, end: number): [number, n
 
 /** Any text a person chose to hide: the category of what no other category covers. */
 export const OTHER = "OTHER";
+
+/** Found as a picture, never marked in a text. */
+export const QR_CODE = "QR_CODE";
 
 /** The longest text the engine takes as one marked by hand. */
 export const MAX_VALUE = 5000;

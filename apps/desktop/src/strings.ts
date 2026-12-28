@@ -133,6 +133,7 @@ export const t = {
       suggestion: "Нашла только языковая модель. Пока останется в документе как есть.",
       conflict: "Пересекается с находкой другой категории: посмотрите в тексте. Пока будет скрыто.",
       low: "Похоже на эту категорию, но уверенности мало. Пока будет скрыто.",
+      unread: "Похоже на QR-код, но прочитать его не удалось. Пока будет скрыто.",
     },
     hide: "Скрыть",
     keep: "Оставить",
@@ -177,6 +178,7 @@ export const t = {
     ofPages: (n: number) => `из ${n}`,
     replacement: "Замена",
     replacementHint: "Одна замена для всех мест. При закрашивании не используется.",
+    codePainted: "QR-код закрашивается целиком, метка вместо него не пишется.",
     editReplacement: "Изменить",
     cancel: "Отмена",
     saveReplacement: "Сохранить",
@@ -263,6 +265,8 @@ export const t = {
       image_text: "Текст на изображении (OCR)",
       timestamp: "Дата в свойствах файла",
       other_text: "Прочий текст",
+      code: "QR-код",
+      unread_code: "QR-код, который не удалось прочитать",
     } as Record<string, string>,
   },
   settings: {
@@ -500,6 +504,7 @@ export const t = {
     RU_SNILS: "СНИЛС",
     RU_OGRN: "ОГРН и ОГРНИП",
     RU_BANK_ACCOUNT: "Банковские счета РФ",
+    QR_CODE: "QR-коды",
     OTHER: "Другое",
   } as Record<string, string>,
   errors: {

@@ -73,7 +73,9 @@ from engine.parsers.pdf import (
     content_rawdict,
     mupdf_errors,
     open_pdf,
+    open_shown,
     read_pdf,
+    restore_layers,
 )
 from engine.parsers.pdf_images import PdfImage, load_picture, remove_metadata, write_picture
 
@@ -209,7 +211,7 @@ def _redact(
             done.small += s
             done.undrawable += u
         draw_bars(page, boxes)
-    _restore_layers(model)
+    restore_layers(model.document, model.layers)
     _remove_thumbnails(model)
     return done
 
@@ -239,6 +241,8 @@ def redacted_page(
             elif not replacement.block_id.startswith(IMAGE_BLOCK):
                 raise DocumentError("the page does not read as it did")
         _redact(model, by_block, areas, blackout, only=number - 1)
+        if model.layers is not None:  # hidden ones are hidden in the picture as well
+            return open_pdf(model.document.tobytes(encryption=_constant("PDF_ENCRYPT_KEEP")))
         model.document.reload_page(model.document[number - 1])
         return model.document
 
@@ -495,11 +499,8 @@ def failed_pdf_areas(output: SourceFile, areas: Sequence[PageArea]) -> list[int]
     """The pages of an exported PDF where something is left under an area."""
 
     with mupdf_errors():
-        document = open_pdf(output.data)
+        document, _ = open_shown(output.data)  # hidden layers are checked too
         try:
-            # Hidden layers are checked too.
-            if document.get_ocgs():
-                document.set_layer(-1, on=list(document.get_ocgs()), off=[])
             return failed_areas(document, areas, _mark, _character_boxes)
         finally:
             document.close()
@@ -554,7 +555,7 @@ def _changed_pages(data: bytes, expected: dict[int, list[Position]]) -> list[int
     """Pages where characters that should have stayed are gone or have moved."""
     import pymupdf
 
-    document = open_pdf(data)
+    document, _ = open_shown(data)
     try:
         changed = []
         for index, kept in sorted(expected.items()):
@@ -601,12 +602,6 @@ def _remove_thumbnails(model: PdfModel) -> None:
     for page in document:
         if document.xref_get_key(page.xref, "Thumb")[0] != "null":
             document.xref_set_key(page.xref, "Thumb", "null")
-
-
-def _restore_layers(model: PdfModel) -> None:
-    if model.layers is not None:
-        on, off = model.layers
-        model.document.set_layer(-1, on=on, off=off)
 
 
 def _warnings(small: int, undrawable: int, changed_pages: list[int]) -> list[ProcessingWarning]:

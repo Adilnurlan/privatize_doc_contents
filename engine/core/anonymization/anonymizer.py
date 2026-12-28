@@ -45,7 +45,7 @@ from engine.core.detection.models import (
     ProcessingWarning,
     ReviewStatus,
 )
-from engine.core.document_ir.models import DocumentIR
+from engine.core.document_ir.models import CODE_KINDS, DocumentIR
 from engine.core.verification.residual import default_scanners, document_dates, verify_output
 from engine.recognizers.base import REDACTION_MARK, DeterministicRecognizer
 from engine.safe_logging import sensitive_values
@@ -119,7 +119,10 @@ def _rescans(document: DocumentIR, replacements: Sequence[Replacement]) -> tuple
         by_block.setdefault(replacement.block_id, []).append(replacement)
     texts = []
     for block_id, block_replacements in by_block.items():
-        text = document.block(block_id).text
+        block = document.block(block_id)
+        if block.kind in CODE_KINDS:
+            continue  # painted over whole: no text is left of it
+        text = block.text
         for r in sorted(block_replacements, key=lambda r: r.start, reverse=True):
             # A replaced date of birth took its label with it, whatever replaced it.
             new = BLACKOUT_TEXT if r.entity_type == DATE_OF_BIRTH else r.text
@@ -213,7 +216,7 @@ def build_report(
         pending_redacted=plan.pending_redacted,
         suggestions_kept=plan.suggestions_kept,
         rejected=len(plan.rejected),
-        areas=len(plan.areas),
+        areas=len(plan.areas) - len(plan.codes),
         warnings=list(warnings),
         verification=verification,
     )
