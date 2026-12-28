@@ -39,3 +39,5 @@ not by editing it. Phase write-ups (`docs/architecture/`) describe what was buil
 | [0031](0031-approximate-pages-of-docx.md) | Approximate pages of DOCX, from the marks Word leaves | Accepted |
 | [0032](0032-how-the-text-looks.md) | How the text looks in the review: headings, lists, bold text, pictures | Accepted |
 | [0033](0033-qr-codes.md) | QR codes on pages, in image files and in pictures inside DOCX and XLSX: read in a child process, painted over whole; hidden layers of a PDF | Accepted |
+| [0034](0034-tables-of-a-pdf.md) | Tables of a PDF, put together from the lines on the page and read cell by cell | Accepted |
+| [0035](0035-reading-ahead.md) | The names' model reads several texts at once | Accepted |

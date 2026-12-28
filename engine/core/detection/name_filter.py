@@ -8,7 +8,7 @@ Found on a real CV; a synthetic CV in the corpus keeps it covered.
 Recall comes first: a rule drops a span only when no person's name has that form or
 context. Every rule but the last is about the span's form; the last is a short
 dictionary (CLAUDE.md layer 3) of technology names that are not also given names, and
-of payment-document labels.
+of payment-document labels and the names of identifiers ("ИИН", a table's title).
 Only NER results are filtered: patterns, context hints and manual additions are not.
 """
 
@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import regex
 
-__all__ = ["DOCUMENT_LABELS", "NOT_PERSON_TERMS", "is_plausible_person"]
+__all__ = ["DOCUMENT_LABELS", "IDENTIFIER_LABELS", "NOT_PERSON_TERMS", "is_plausible_person"]
 
 # Characters a written name never contains. Hyphen, apostrophe and dots (initials,
 # "Jr.") are allowed; "&" is not a name either.
@@ -109,6 +109,12 @@ DOCUMENT_LABELS: frozenset[str] = frozenset(
     }
 )
 _NOT_NAMES = NOT_PERSON_TERMS | DOCUMENT_LABELS
+# Names of identifiers, titles of a table's columns. Only in capitals: "Бин" and "Bin" are
+# names.
+IDENTIFIER_LABELS: frozenset[str] = frozenset(
+    {"ИИН", "БИН", "ИИК", "ИНН", "КПП", "ОГРН", "ОГРНИП", "СНИЛС", "БИК", "ФИО"}
+    | {"ЖСН", "БСН", "ЖСК", "IIN", "BIN", "IBAN"}
+)
 # An invoice's field: "Bill to:", "Ship to:", "Sold to:". "Bill" is a name, "Bill to:"
 # is not.
 _FIELD_AFTER = regex.compile(r"\s+(?:to|from)\s*:", regex.IGNORECASE)
@@ -129,4 +135,6 @@ def is_plausible_person(text: str, start: int, end: int) -> bool:
         before, after = text[max(0, start - 4) : start], text[end : end + 8]
         if _NUMBER_BEFORE.search(before) or _NUMBER_AFTER.search(after):
             return False
-    return not all(w.lower().replace("ё", "е") in _NOT_NAMES for w in words)
+    return not all(
+        w in IDENTIFIER_LABELS or w.lower().replace("ё", "е") in _NOT_NAMES for w in words
+    )

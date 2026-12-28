@@ -761,3 +761,50 @@ def test_verification_finds_a_quoted_organization_left_behind(deterministic: Ana
     result = anonymize(document, analysis)
     assert result.text == "[ORGANIZATION_001] и роза в вазе."
     assert result.report.verification.passed
+
+
+@pytest.mark.parametrize(
+    ("value", "entity_type", "left"),
+    [
+        # The next cell of a table begins right under the number.
+        ("+7 701 123 45 67", "PHONE_NUMBER", "+7 701 123 45\n67\n450000"),
+        ("+7 701 123 45 67", "PHONE_NUMBER", "390000\n8 (701) 123-45-67 450000"),
+        ("87011234567", "PHONE_NUMBER", "100\n+7 701\n123 45 67\n200"),
+        ("920812300452", "KZ_IIN", "450000\n920812\n300452\n1"),
+        ("4111 1111 1111 1111", "PAYMENT_CARD", "12\n4111111111111111\n12"),
+    ],
+)
+def test_a_replaced_number_among_other_numbers_is_a_residual(
+    deterministic: Analyzer, value: str, entity_type: str, left: str
+) -> None:
+    from engine.core.verification.residual import verify_output
+
+    label = {"PHONE_NUMBER": "тел.", "KZ_IIN": "ИИН", "PAYMENT_CARD": "карта"}[entity_type]
+    _, analysis = analyze(deterministic, f"{label} {value}.")
+    entity = next(e for e in analysis.entities if e.entity_type == entity_type)
+    assert verify_output(left, [entity], [], []).residual_by_type == {entity_type: 1}
+
+
+def test_numbers_that_only_end_alike_are_no_residual(deterministic: Analyzer) -> None:
+    from engine.core.verification.residual import verify_output
+
+    _, analysis = analyze(deterministic, "тел. +7 701 123 45 67.")
+    entity = next(e for e in analysis.entities if e.entity_type == "PHONE_NUMBER")
+    output = "+7 702 123 45 67\n1234567\n701 123 45 678\n5701 123 45 67"
+    assert verify_output(output, [entity], [], []).residual_by_type == {}
+
+
+def test_a_replaced_value_over_a_line_break_is_replaced_or_a_residual(
+    deterministic: Analyzer,
+) -> None:
+    text = "ТОО «Ромашка Тест», a.kim@example.com.\n\nТОО «Ромашка\nТест», a.kim@exam\nple.com."
+    document, analysis = analyze(deterministic, text)
+    assert [e.entity_type for e in analysis.entities] == ["ORGANIZATION", "EMAIL_ADDRESS"] * 2
+    result = anonymize(document, analysis)
+    assert result.report.verification.passed
+    line = "[ORGANIZATION_001], [EMAIL_ADDRESS_001]."
+    assert result.text == f"{line}\n\n{line}"
+    # Left in the output, they are residuals.
+    analysis.entities = analysis.entities[:2]
+    report = anonymize(document, analysis).report.verification
+    assert report.residual_by_type == {"ORGANIZATION": 1, "EMAIL_ADDRESS": 1}

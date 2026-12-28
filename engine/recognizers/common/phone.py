@@ -111,7 +111,12 @@ class PhoneRecognizer(DeterministicRecognizer):
             # Same length, so offsets stay valid ("\r\n" becomes two spaces). Only
             # numbers across a break are taken from it: joining lines can also spoil a
             # number that ends a line ("+7 701 123 45 67\n2 copies").
-            texts.append(_WRAP.sub(lambda m: " " * len(m.group()), text))
+            texts.append(_joined(text, breaks))
+            if len(breaks) > 1:
+                # A number under the wrapped one ("+7 701 123 45\n67\n450000", a column
+                # of a table) would join it too, and the whole is no number. With every
+                # other break joined, one of the two texts joins a break and not the next.
+                texts += [_joined(text, breaks[::2]), _joined(text, breaks[1::2])]
         for region in self.regions:
             for source in texts:
                 matcher = phonenumbers.PhoneNumberMatcher(
@@ -139,6 +144,17 @@ class PhoneRecognizer(DeterministicRecognizer):
                         continue
                     insort(taken, (match.start, match.end))
                     yield Candidate(match.start, match.end, self.SCORE, True, "phone: valid number")
+
+
+def _joined(text: str, breaks: Sequence[int]) -> str:
+    """The text with spaces for the line breaks at these places, as long as before."""
+    pieces: list[str] = []
+    position = 0
+    for start in breaks:
+        end = start + (2 if text.startswith("\r\n", start) else 1)
+        pieces += (text[position:start], " " * (end - start))
+        position = end
+    return "".join((*pieces, text[position:]))
 
 
 def _breaks_inside(breaks: list[int], start: int, end: int) -> bool:

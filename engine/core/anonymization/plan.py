@@ -54,6 +54,8 @@ class ReplacementPlan:
     pictures: Mapping[str, tuple[PageArea, ...]] = field(default_factory=dict)
     # The blocks of QR codes that are painted over (engine.core.pipeline.codes).
     codes: tuple[str, ...] = ()
+    # The output has lines, and one may break inside a value (see verify_output).
+    lines: bool = False
 
     @property
     def by_hand(self) -> int:

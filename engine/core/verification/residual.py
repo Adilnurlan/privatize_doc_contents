@@ -1,8 +1,11 @@
 """Check the anonymized output before it is handed out.
 
 1. **Residuals.** No replaced value may still occur in the output: neither verbatim
-   (case-insensitive, at word boundaries) nor, for phone numbers, IINs, BINs and card
-   numbers, as the same digit sequence written differently, nor, for IBANs, with
+   (case-insensitive, at word boundaries), nor with a line break inside it where the
+   output has lines (``lines``; the text nodes of a DOCX or XLSX are no lines), nor, for
+   phone numbers, IINs, BINs and card numbers, as the same digit sequence written
+   differently, also over a line break and with other numbers right before or after it
+   (the next cell of a table), nor, for IBANs, with
    different spacing, nor, for dates of birth, as the same calendar date written another
    way (either reading of "05/06/1979"; a spreadsheet formula's ``DATE(1979,6,5)``). A
    date of birth that is a year alone, or a month and a year, is checked by the fresh
@@ -43,6 +46,7 @@ from engine.core.anonymization.models import VerificationReport
 from engine.core.anonymization.placeholders import EXTENSION, normalization_key
 from engine.core.detection.entity_types import (
     DATE_OF_BIRTH,
+    EMAIL_ADDRESS,
     KZ_BIN,
     KZ_IBAN,
     KZ_ID_CARD,
@@ -59,7 +63,7 @@ from engine.core.detection.entity_types import (
     RU_SNILS,
 )
 from engine.core.detection.models import DetectedEntity
-from engine.core.text_search import NOT_AFTER_WORD, NOT_BEFORE_WORD, WordIndex
+from engine.core.text_search import NOT_AFTER_WORD, NOT_BEFORE_WORD, Unwrapped, WordIndex
 from engine.recognizers.base import DeterministicRecognizer
 from engine.recognizers.common.address import AddressRecognizer
 from engine.recognizers.common.bic import BicRecognizer
@@ -88,6 +92,12 @@ from engine.recognizers.russian.snils import RuSnilsRecognizer
 __all__ = ["default_scanners", "document_dates", "verify_output"]
 
 _DIGIT_RUN = regex.compile(r"\+?\d[\d\s().\-]{5,}\d")
+_DIGIT_GROUP = regex.compile(r"\d+")
+# No identifier has more digits (a Russian bank account).
+_MOST_DIGITS = 20
+# Numbers are compared in full only when their last digits agree: a country or trunk
+# prefix stands at the beginning.
+_LAST_DIGITS = 7
 _DIGIT_TYPES = {
     PHONE_NUMBER,
     KZ_IIN,
@@ -184,6 +194,33 @@ def _digit_spans(text: str, entity_type: str) -> dict[str, list[Span]]:
     return spans
 
 
+def _last_digits(value: str) -> str:
+    return regex.sub(r"\D", "", value)[-_LAST_DIGITS:]
+
+
+def _numbers_ending(text: str, endings: frozenset[str]) -> dict[str, list[Span]]:
+    """Where whole groups of digits next to each other end like one of ``endings``, by
+    that ending. A run of digits may be several numbers ("+7 701 123 45\\n67\\n450000"
+    is a phone number and an amount), so every sequence of groups in it is a candidate."""
+    found: dict[str, list[Span]] = {}
+    if not endings:
+        return found
+    for run in _DIGIT_RUN.finditer(text):
+        groups = [m.span() for m in _DIGIT_GROUP.finditer(text, *run.span())]
+        for first, (start, _) in enumerate(groups):
+            if start > run.start() and text[start - 1] == "+":
+                start -= 1
+            digits = ""
+            for group_start, end in groups[first:]:
+                digits += text[group_start:end]
+                if len(digits) > _MOST_DIGITS:
+                    break
+                ending = digits[-_LAST_DIGITS:]
+                if ending in endings:
+                    found.setdefault(ending, []).append((start, end))
+    return found
+
+
 def _date_spans(text: str) -> dict[str, list[Span]]:
     """The calendar dates of a text by key (every reading), a formula's DATE(y,m,d) too."""
     spans: dict[str, list[Span]] = {}
@@ -258,8 +295,17 @@ def _kept_spans(text: str, rejected: Sequence[DetectedEntity]) -> dict[str, list
 class _Surface:
     """The output as the residual check reads it, with what it computes once."""
 
-    def __init__(self, text: str, rejected: Sequence[DetectedEntity]) -> None:
+    def __init__(
+        self,
+        text: str,
+        rejected: Sequence[DetectedEntity],
+        endings: frozenset[str],
+        lines: bool,
+    ) -> None:
+        """``endings``: the last digits of the replaced numbers."""
         self.text = text
+        self._unwrapped = Unwrapped(text) if lines else None
+        self._numbers = _numbers_ending(text, endings)
         self.index = WordIndex(text)
         self._kept = _kept_spans(text, rejected)
         self._kept_starts = {t: [s for s, _ in spans] for t, spans in self._kept.items()}
@@ -282,11 +328,21 @@ class _Surface:
         if entity_type == DATE_OF_BIRTH:
             return self._date_hits(value)
         spans = list(self.index.find(value, ignore_case=entity_type not in _CASED))
+        if self._unwrapped is not None:
+            if entity_type == EMAIL_ADDRESS:
+                spans += self._unwrapped.find_token("".join(value.split()))
+            else:
+                spans += self._unwrapped.find(value, ignore_case=entity_type not in _CASED)
         # A digit run has no extension: a phone with one is matched as text and rescanned.
         if entity_type in _DIGIT_TYPES and EXTENSION not in key:
             if entity_type not in self._digits:
                 self._digits[entity_type] = _digit_spans(self.text, entity_type)
             spans += self._digits[entity_type].get(key, [])
+            spans += [
+                (start, end)
+                for start, end in self._numbers.get(_last_digits(key), [])
+                if normalization_key(entity_type, self.text[start:end]) == key
+            ]
         if entity_type == KZ_IBAN and len(key) >= 8:
             if self._compact is None:
                 self._compact = _compact_positions(self.text)
@@ -320,6 +376,8 @@ def verify_output(
     scanners: Iterable[DeterministicRecognizer],
     known_dates: frozenset[str] = frozenset(),
     rescans: Sequence[str] = (),
+    *,
+    lines: bool = False,
 ) -> VerificationReport:
     rejected_keys = {
         (e.entity_type, normalization_key(e.entity_type, e.original_text)) for e in rejected
@@ -328,7 +386,12 @@ def verify_output(
 
     residual: Counter[str] = Counter()
     kept = 0
-    surface = _Surface(output, rejected)
+    endings = frozenset(
+        _last_digits(normalization_key(e.entity_type, e.original_text))
+        for e in replaced
+        if e.entity_type in _DIGIT_TYPES
+    )
+    surface = _Surface(output, rejected, endings, lines)
     seen: set[tuple[str, ...]] = set()
     for entity in replaced:
         key = (entity.entity_type, normalization_key(entity.entity_type, entity.original_text))

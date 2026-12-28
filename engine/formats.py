@@ -27,7 +27,12 @@ from engine.exporters.xlsx import XlsxExporter
 from engine.ocr import default_ocr
 from engine.ocr.images import image_format
 from engine.parsers import docx_format, xlsx_format
-from engine.parsers.base import Parser, SourceFile, UnsupportedFormatError
+from engine.parsers.base import (
+    Parser,
+    PasswordProtectedError,
+    SourceFile,
+    UnsupportedFormatError,
+)
 from engine.parsers.delimited import CsvParser
 from engine.parsers.docx import DocxParser, read_docx
 from engine.parsers.image import ImageParser
@@ -42,6 +47,9 @@ _PDF_HEADER = b"%PDF-"
 _ZIP_HEADER = b"PK\x03\x04"
 # OLE compound file: legacy .doc/.xls, and password-protected (encrypted) .docx/.xlsx.
 _CFB_HEADER = bytes.fromhex("d0cf11e0a1b11ae1")
+# The stream an encrypted .docx or .xlsx is kept in ([MS-OFFCRYPTO] 2.3.4.4); an old
+# .doc or .xls has none.
+_ENCRYPTED_PACKAGE = "EncryptedPackage".encode("utf-16-le")
 _CONTENT_TYPES = "[Content_Types].xml"
 _MAX_CONTENT_TYPES_BYTES = 2**20
 _WORD_MAIN = (".document.main+xml", ".document.macroEnabled.main+xml", ".template.main+xml")
@@ -153,6 +161,10 @@ def _sniff(data: bytes) -> DocumentFormat:
     if image_format(data) is not None:
         return DocumentFormat.IMAGE
     if data.startswith(_CFB_HEADER):
+        if _ENCRYPTED_PACKAGE in data:
+            raise PasswordProtectedError(
+                "password-protected document: not supported. Remove the password first."
+            )
         raise UnsupportedFormatError(
             "legacy Office file (.doc/.xls) or password-protected document: not supported. "
             "Save it as .docx/.xlsx without a password."

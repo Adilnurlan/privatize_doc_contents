@@ -25,6 +25,7 @@ __all__ = [
     "DocumentError",
     "ParseResult",
     "Parser",
+    "PasswordProtectedError",
     "SourceFile",
     "UnsupportedEncodingError",
     "UnsupportedFormatError",
@@ -41,6 +42,10 @@ class UnsupportedFormatError(DocumentError):
 
 class UnsupportedEncodingError(DocumentError):
     pass
+
+
+class PasswordProtectedError(UnsupportedFormatError):
+    """The file opens with a password only: whoever has it can save a copy without one."""
 
 
 @dataclass(frozen=True)

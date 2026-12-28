@@ -19,12 +19,20 @@ How text is fed to the model:
    a word in an overlap takes the prediction from the window where it is most central.
 4. IOB2 labels are decoded into entity spans; the score is the mean probability of the
    words in the span.
+
+Most texts are short, and several processor cores help little with one short text; so
+:meth:`KazakhNerRecognizer.prepare` reads the texts of a document ahead, several at once
+(ADR 0035). A text gets the same numbers either way: texts are not put in one batch, which
+would change them, as the int8 model scales its input to what is in it.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import threading
+from collections.abc import Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
@@ -44,6 +52,8 @@ __all__ = ["KazakhNerRecognizer", "decode_iob", "split_words"]
 MAX_TOKENS = 512
 OVERLAP_WORDS = 32
 _WORD = regex.compile(r"\w+(?:[-'’]\w+)*|[^\w\s]")
+# Texts read at once: more gain little, and each takes memory of its own.
+MAX_WORKERS = 8
 
 
 def split_words(text: str) -> list[tuple[int, int]]:
@@ -92,6 +102,9 @@ class _Model:
         self.id2label: dict[int, str] = {}
         self.bos = self.eos = self.unk = 0
         self.lock = threading.Lock()
+        # What :meth:`KazakhNerRecognizer.prepare` read ahead, by text: values of a
+        # document, let go when its analysis ends.
+        self.ahead: dict[str, list[WordPrediction]] = {}
 
     def ensure_loaded(self) -> None:
         with self.lock:
@@ -156,6 +169,27 @@ class KazakhNerRecognizer(LocalRecognizer):
         revision = manifest.get("revision", "unknown")
         return {self.supported_language: f"{KAZAKH_NER.source_repo}@{revision}"}
 
+    def prepare(self, texts: Iterable[str], stop: Callable[[], bool] = lambda: False) -> None:
+        """Read ``texts`` ahead, several at a time, until ``stop`` says to: what is left is
+        read when it is asked for. :meth:`forget` lets go of what was read."""
+        wanted = [t for t in dict.fromkeys(texts) if t not in self._model.ahead and _has_letters(t)]
+        workers = min(MAX_WORKERS, os.cpu_count() or 1, len(wanted))
+        if workers < 2:
+            return
+        self._model.ensure_loaded()
+
+        def read(text: str) -> None:
+            if not stop():
+                self._model.ahead[text] = self.predict_words(text, split_words(text))
+
+        # The longest first, so that no core is left alone with a long one at the end.
+        with ThreadPoolExecutor(workers, thread_name_prefix="names") as pool:
+            for _ in pool.map(read, sorted(wanted, key=len, reverse=True)):
+                pass
+
+    def forget(self) -> None:
+        self._model.ahead.clear()
+
     def predict_words(self, text: str, words: list[tuple[int, int]]) -> list[WordPrediction]:
         model = self._model
         model.ensure_loaded()
@@ -198,10 +232,11 @@ class KazakhNerRecognizer(LocalRecognizer):
         self, text: str, entities: list[str] | None, nlp_artifacts: Any = None
     ) -> list[RecognizerResult]:
         words = split_words(text)
-        if not words or not any(c.isalpha() for c in text):
+        if not words or not _has_letters(text):
             return []
         results: list[RecognizerResult] = []
-        for first, last, kind, score in decode_iob(self.predict_words(text, words)):
+        predictions = self._model.ahead.get(text) or self.predict_words(text, words)
+        for first, last, kind, score in decode_iob(predictions):
             entity_type = self._labels.get(kind)
             if entity_type is None or (entities and entity_type not in entities):
                 continue
@@ -232,6 +267,10 @@ class KazakhNerRecognizer(LocalRecognizer):
                 DETECTION_METHOD_KEY: DetectionMethod.NER.value,
             },
         )
+
+
+def _has_letters(text: str) -> bool:
+    return any(c.isalpha() for c in text)
 
 
 def _windows(token_counts: list[int], limit: int) -> list[tuple[int, int]]:

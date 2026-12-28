@@ -183,3 +183,27 @@ def test_spellings_never_join_two_people() -> None:
     names = ["Есенов Арман", "Esenova Aigerim", "Ахмедов Арман", "Akhmetov Arman"]
     text = "; ".join(names)
     assert len(set(_placeholders(text, names))) == 4
+
+
+def test_a_first_name_in_a_case_joins_its_person() -> None:
+    # Alone, "Ержану" could also be a surname: the document has no such one.
+    for person, first_name in (
+        ("Сапаров Ержан Болатович", "Ержану"),
+        ("Смирнов Иван Петрович", "Иваном"),
+        ("Смирнова Ольга Петровна", "Ольге"),
+    ):
+        text = f"{person} здесь. Скажите {first_name} об этом."
+        assert len(set(_placeholders(text, [person, first_name]))) == 1, first_name
+
+
+def test_a_first_name_in_a_case_of_two_people_links_to_neither() -> None:
+    text = "Петров Иван, Сидоров Иван. Скажите Ивану."
+    assert len(set(_placeholders(text, ["Петров Иван", "Сидоров Иван", "Ивану"]))) == 3
+    # Саид in the dative, or Саида in the accusative.
+    text = "Алиев Саид, Омарова Саида. Видели Саиду."
+    assert len(set(_placeholders(text, ["Алиев Саид", "Омарова Саида", "Саиду"]))) == 3
+
+
+def test_a_word_that_is_a_surname_in_the_document_is_no_first_name() -> None:
+    text = "Мурат Асхат, Асхат Болат. Скажите Асхату."
+    assert len(set(_placeholders(text, ["Мурат Асхат", "Асхат Болат", "Асхату"]))) == 3

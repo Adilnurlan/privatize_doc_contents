@@ -36,6 +36,14 @@ test("what cannot be read is explained, in Russian", async ({ app }) => {
   await expect(app.card("outside.txt")).toContainText("Движок читает только файлы");
 });
 
+test("a document with a password says what to do", async ({ app }) => {
+  await app.choose(join(DOCUMENTS, "locked.pdf"));
+  const card = app.card("locked.pdf");
+  await expect(card).toContainText("Документ защищён паролем");
+  await expect(card).toContainText("сохраните копию без пароля");
+  await expect(card).not.toContainText("повреждён");
+});
+
 test("a removed document is gone from the list and the engine", async ({ app }) => {
   const card = await app.analyzed(join(DOCUMENTS, "contract.txt"), "contract.txt");
   const removed = app.page.waitForResponse(

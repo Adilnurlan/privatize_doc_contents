@@ -109,7 +109,8 @@ class PendingReview(JobFailed):
 
 
 class UnreadableDocument(JobFailed):
-    """The file cannot be read, or its format is not supported."""
+    """The file cannot be read, its format is not supported, or it is protected with a
+    password (``code`` is ``password_protected``)."""
 
 
 class VerificationFailed(JobFailed):
@@ -140,6 +141,7 @@ _JOB_ERRORS: dict[str, type[JobFailed]] = {
     "pending_review": PendingReview,
     "unreadable_document": UnreadableDocument,
     "unreadable_file": UnreadableDocument,
+    "password_protected": UnreadableDocument,
     "verification_failed": VerificationFailed,
     "model_missing": ModelMissing,
 }

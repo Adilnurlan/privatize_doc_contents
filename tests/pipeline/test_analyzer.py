@@ -1,7 +1,11 @@
+from collections.abc import Callable
+from typing import ClassVar
+
 import pytest
+from presidio_analyzer import RecognizerResult
 
 from engine.config import EngineSettings
-from engine.core.detection.analyzer import Analyzer
+from engine.core.detection.analyzer import AnalysisTooLong, Analyzer
 from engine.core.detection.models import DetectionMethod, ReviewStatus
 from engine.core.document_ir.models import Language
 from engine.core.document_ir.text_builder import build_text_document
@@ -124,6 +128,67 @@ def test_russian_names_come_from_xlmr_when_it_serves_russian() -> None:
     assert ("PERSON", "Анна Петрова") not in found(
         analyzer.analyze(build_text_document("Договор подписала Анна Петрова."))
     )
+
+
+class _AheadFakeNer(_SharedFakeNer):
+    """One that can read ahead, and remembers what it was asked for."""
+
+    ahead: ClassVar[list[str]] = []
+    asked: ClassVar[list[str]] = []
+    forgotten: ClassVar[list[bool]] = []
+
+    def prepare(self, texts: list[str], stop: Callable[[], bool]) -> None:
+        self.ahead.extend(texts)
+
+    def forget(self) -> None:
+        self.forgotten.append(True)
+
+    def for_language(self, language: str) -> FakeKazakhNer:
+        other = _AheadFakeNer()
+        other.supported_language = language
+        return other
+
+    def analyze(self, text: str, *args: object, **kwargs: object) -> list[RecognizerResult]:
+        self.asked.append(text)
+        return super().analyze(text, *args, **kwargs)  # type: ignore[arg-type]
+
+
+@pytest.fixture
+def ahead() -> type[_AheadFakeNer]:
+    for values in (_AheadFakeNer.ahead, _AheadFakeNer.asked, _AheadFakeNer.forgotten):
+        values.clear()
+    return _AheadFakeNer
+
+
+def test_what_is_read_ahead_is_what_the_model_is_asked(ahead: type[_AheadFakeNer]) -> None:
+    """A text read ahead for nothing is time lost; one left out is read alone, slowly."""
+    text = (
+        "Договор подписал Ганнибал Тестовский.\n\n"
+        "Келісімге Нұрлан Әбдіқадыров қол қойды.\n\n"
+        "Kelisimge Nurlan Ábdiqadyrov qol qoıdy, bul mańyzdy qujat.\n\n"
+        "The agreement was signed by Анна Петрова yesterday in London.\n\n"
+        "The agreement was signed by John Smith yesterday in London.\n\n"
+        "12 500,00"
+    )
+    analyzer = Analyzer(EngineSettings(), kazakh_ner_factory=ahead)
+    analyzer.analyze(build_text_document(text))
+    with_letters = {t for t in ahead.asked if any(c.isalpha() for c in t)}
+    assert len(with_letters) == 4
+    assert {t for t in ahead.ahead if any(c.isalpha() for c in t)} == with_letters
+    assert ahead.forgotten
+
+
+def test_nothing_is_read_ahead_when_no_names_are_wanted(ahead: type[_AheadFakeNer]) -> None:
+    settings = EngineSettings(entities=frozenset({"KZ_IIN", "PHONE_NUMBER"}))
+    Analyzer(settings, kazakh_ner_factory=ahead).analyze(build_text_document(TEXT))
+    assert ahead.ahead == []
+
+
+def test_what_was_read_is_let_go_after_an_error(ahead: type[_AheadFakeNer]) -> None:
+    analyzer = Analyzer(EngineSettings(max_seconds=1e-9), kazakh_ner_factory=ahead)
+    with pytest.raises(AnalysisTooLong):
+        analyzer.analyze(build_text_document(TEXT))
+    assert ahead.forgotten
 
 
 def test_russian_can_stay_with_spacy() -> None:

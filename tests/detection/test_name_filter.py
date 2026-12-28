@@ -56,7 +56,14 @@ def test_not_names(text: str, span: str) -> None:
         ("Получатель Иванов Иван", "Получатель Иванов Иван"),  # a label and a name: kept
         ("Bill to Anna: thanks", "Bill"),
         ("Bill Evans signed", "Bill"),
+        ("Мистер Бин пришёл", "Бин"),  # in capitals only is it an identifier's name
+        ("ИИН Иванов", "ИИН Иванов"),
     ],
 )
 def test_names_are_kept(text: str, span: str) -> None:
     assert plausible(text, span)
+
+
+@pytest.mark.parametrize("title", ["ИИН", "БИН", "ЖСН", "ФИО", "IIN", "ИИН БИН"])
+def test_titles_of_identifier_columns_are_no_names(title: str) -> None:
+    assert not plausible(title, title)

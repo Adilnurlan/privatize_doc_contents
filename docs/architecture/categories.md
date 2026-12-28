@@ -391,11 +391,11 @@ tests).
 * Over-redaction by the verbs and day labels: "Our company was born in 2015", "The idea
   was born in 2019", "Компанияның туған күні 2024 жылғы 1 маусымда тойланады" mark the
   year or date. The reviewer rejects them.
-* PDF tables are read one cell per line: under a header line "Дата приёма | ФИО | Дата
-  рождения", the label "Дата рождения" ends the line before the first row's first cell,
-  so that date (the hire date) is marked and the date-of-birth column is not; the
-  warning counts the unmarked dates. Column hints need table cells, which PDF does not
-  give.
+* A PDF table without lines between its columns, or on a scanned page, is read one cell
+  per line (ADR 0034): under a header line "Дата приёма | ФИО | Дата рождения", the label
+  "Дата рождения" ends the line before the first row's first cell, so that date (the hire
+  date) is marked and the date-of-birth column is not; the warning counts the unmarked
+  dates. Column hints need table cells, which only a table with lines gives.
 * A date of birth stored in a General-format cell as its serial number (`35867`), or
   copied there by a formula, is a number to every reader and is not found; nor is a
   serial in another sheet's formula constants. A cell in a date format is found.

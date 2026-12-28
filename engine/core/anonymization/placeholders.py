@@ -110,10 +110,11 @@ def placeholder(entity_type: str, number: int) -> str:
 def normalization_key(entity_type: str, text: str) -> str:
     value = unicodedata.normalize("NFKC", text).strip()
     if entity_type == EMAIL_ADDRESS:
-        return value.casefold()
+        return re.sub(r"\s+", "", value).casefold()
     if entity_type == PHONE_NUMBER:
         # An extension is part of the number: "доб. 100" and "доб. 345" of one office
-        # line reach two people.
+        # line reach two people. A number wrapped over a line is the same one.
+        value = re.sub(r"\s+", " ", value)
         try:
             parsed = phonenumbers.parse(value, "KZ")
         except phonenumbers.NumberParseException:
@@ -144,7 +145,7 @@ def normalization_key(entity_type: str, text: str) -> str:
     if entity_type == ADDRESS:
         return address_key(value)
     if entity_type == ORGANIZATION:
-        return organization_key(value)
+        return organization_key(re.sub(r"\s+", " ", value))
     if entity_type == IP_ADDRESS:
         try:
             return ipaddress.ip_address(value.split("%")[0]).compressed
@@ -213,7 +214,8 @@ def _person_keys(
     or the one person it could be. Then a surname with initials, then the rest
     (a surname, a first name, a first name with a patronymic), join the one person they
     could be. A name that could be two people, or whose readings disagree on the surname
-    (``Иванова``: Иванов or Иванова), keeps the key of its text.
+    (``Иванова``: Иванов or Иванова), keeps the key of its text, unless it can be read as
+    a first name and no one in the document has it as a surname (``Ержану``).
     """
     people: list[list[list[NameReading]]] = []  # a person: the readings of each name
     uncertain: set[int] = set()  # people of one undecided name with initials
@@ -274,8 +276,13 @@ def _person_keys(
             if not _decided(found):
                 uncertain.add(alone[shape])
         join(entity, found, alone[shape])
+    surnames = {
+        skeleton(r.surname) for person in people for name in person for r in name if r.surname
+    }
     for entity, found in rest:
-        if not _decided(found) or _in_longer_name(entity, texts):
+        if not _decided(found):
+            found = _as_first_name(found, surnames)
+        if not found or _in_longer_name(entity, texts):
             continue
         candidates = [n for n, person in enumerate(people) if could_be(found, person)]
         # Every part of the name is known of the person: "Виктор Романович" is not
@@ -338,6 +345,15 @@ def _decided(found: list[NameReading]) -> bool:
     """The readings agree on the surname, where they have one: "Иванова" does not
     (Иванов in the genitive, or Иванова)."""
     return len({skeleton(r.surname) for r in found if r.surname}) <= 1
+
+
+def _as_first_name(found: list[NameReading], surnames: set[str]) -> list[NameReading]:
+    """The readings of one word as a first name, when it is no surname the document has:
+    "Ержану" could be the surname Ержан or Ержану, but next to "Сапаров Ержан" it is his
+    first name. Empty if the word can only be a surname, or is one of the document's."""
+    if any(r.surname and (r.given or skeleton(r.surname) in surnames) for r in found):
+        return []
+    return [r for r in found if r.surname is None and r.given is not None]
 
 
 def _parts(reading: NameReading) -> int:

@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 import regex
@@ -129,6 +129,7 @@ class Analyzer:
         )
         self.nlp_engine.load()
         self.models = self.nlp_engine.versions()
+        self._model_ner = model_ner
         for recognizer in model_ner.values():
             versions = getattr(recognizer, "versions", None)
             if callable(versions):
@@ -182,6 +183,34 @@ class Analyzer:
             elif callable(other := getattr(kazakh, "for_language", None)):
                 recognizers[language] = other(language.value)
         return recognizers
+
+    def _read_ahead(self, blocks: Sequence[TextBlock], deadline: float) -> None:
+        """Let the names' model read the document's texts several at a time (ADR 0035).
+        The analysis then goes through the document in order, with the same results."""
+        if not {PERSON, ORGANIZATION} & self.settings.entities:
+            return  # the model is not asked at all
+        texts: list[str] = []
+        for text in dict.fromkeys(b.text for b in blocks):
+            for run in language_runs(text, self.detector):
+                part = text[run.start : run.end]
+                if run.language is Language.KK and is_latin_script(part):
+                    texts.append(to_cyrillic(part).text)
+                elif run.language in self._model_ner or (
+                    (other := other_script(part, run.language, self.detector)) is not None
+                    and other.language in self._model_ner
+                ):
+                    texts.append(part)
+        # One model, shared by its languages.
+        for recognizer in self._model_ner.values():
+            prepare = getattr(recognizer, "prepare", None)
+            if callable(prepare):
+                prepare(texts, stop=lambda: time.monotonic() > deadline)
+                return
+
+    def _forget(self) -> None:
+        for recognizer in self._model_ner.values():
+            if callable(forget := getattr(recognizer, "forget", None)):
+                forget()
 
     def _analyze_kazakh_latin(self, text: str, entities: list[str]) -> list[RecognizerResult]:
         return _analyze_kazakh_latin_with(
@@ -238,6 +267,12 @@ class Analyzer:
         return results
 
     def analyze(self, document: DocumentIR) -> AnalysisResult:
+        try:
+            return self._analyze(document)
+        finally:
+            self._forget()
+
+    def _analyze(self, document: DocumentIR) -> AnalysisResult:
         entities: list[DetectedEntity] = []
         runs: dict[str, list[LanguageRun]] = {}
         entity_types = sorted(self.settings.entities)
@@ -256,6 +291,10 @@ class Analyzer:
         runs_cache: dict[str, list[LanguageRun]] = {}
         results_cache: dict[tuple[str, Language], list[tuple[RecognizerResult, Language]]] = {}
         deadline = time.monotonic() + self.settings.max_seconds
+        self._read_ahead(
+            [b for b in document.blocks if b.kind not in (BlockKind.CODE, BlockKind.UNREAD_CODE)],
+            deadline,
+        )
         for block in document.blocks:
             if block.kind is BlockKind.UNREAD_CODE or (
                 block.kind is BlockKind.CODE and QR_CODE in self.settings.entities

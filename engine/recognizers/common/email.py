@@ -19,8 +19,11 @@ __all__ = ["EmailRecognizer", "is_valid_email"]
 _LOCAL = r"[\w!#$%&'*+/=?^`{|}~-]+(?:\.[\w!#$%&'*+/=?^`{|}~-]+)*"
 _LABEL = r"[^\W_](?:[\w-]{0,61}[^\W_])?"
 _TLD = r"(?:[^\W\d_]{2,63}|xn--[a-z0-9-]{1,59})"
+# A line may break after the "@": nothing else ends with one. After a dot it may be the end
+# of a sentence; such an address is found if it stands whole elsewhere in the document.
+_WRAP = r"(?:[^\S\r\n]*(?:\r\n|\n)[^\S\r\n]*)?"
 _EMAIL = regex.compile(
-    rf"(?<![\w.!#$%&'*+/=?^`{{|}}~-])(?P<local>{_LOCAL})@(?P<domain>(?:{_LABEL}\.)+{_TLD})(?![\w-])",
+    rf"(?<![\w.!#$%&'*+/=?^`{{|}}~-])(?P<local>{_LOCAL})@{_WRAP}(?P<domain>(?:{_LABEL}\.)+{_TLD})(?![\w-])",
     regex.IGNORECASE,
 )
 
@@ -52,6 +55,6 @@ class EmailRecognizer(DeterministicRecognizer):
 
     def find(self, text: str) -> Iterable[Candidate]:
         for match in _EMAIL.finditer(text):
-            if is_valid_email(match.group()):
+            if is_valid_email(f"{match['local']}@{match['domain']}"):
                 start, end = match.span()
                 yield Candidate(start, end, self.SCORE, True, "email: structure valid")

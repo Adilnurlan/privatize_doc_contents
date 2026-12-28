@@ -109,3 +109,19 @@ def test_many_numbers_take_linear_time() -> None:
     began = time.perf_counter()
     assert len(PhoneRecognizer("ru").analyze(text, None)) == 5000
     assert time.perf_counter() - began < 3.0
+
+
+@pytest.mark.parametrize(
+    ("text", "found"),
+    [
+        # A column of a PDF table: the number is wrapped, another number is under it.
+        ("+7 701 123 45\n67\n450000", ["+7 701 123 45\n67"]),
+        ("450000\n+7 701 123 45\r\n67\r\n450000", ["+7 701 123 45\r\n67"]),
+        ("тел. 8 702 555 12\n34\n390000", ["8 702 555 12\n34"]),
+        ("+7 701 123 45\n67\n+7 702 555 12\n34", ["+7 701 123 45\n67", "+7 702 555 12\n34"]),
+    ],
+)
+def test_a_wrapped_number_may_have_a_number_under_it(
+    recognizer: PhoneRecognizer, text: str, found: list[str]
+) -> None:
+    assert [text[r.start : r.end] for r in results(recognizer, text)] == found

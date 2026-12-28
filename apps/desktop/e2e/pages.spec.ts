@@ -25,6 +25,9 @@ async function drag(app: App, sheet: Locator, from: [number, number], to: [numbe
   // The middle of the gesture to the middle of the view.
   await sheet.evaluate((page, y) => {
     const view = page.closest("[data-testid=document-pages]")!;
+    // As a person scrolls: after a change of view the window holds its place for a moment,
+    // and lets go of it at the wheel (settle.ts).
+    view.dispatchEvent(new WheelEvent("wheel"));
     const [a, b] = [page.getBoundingClientRect(), view.getBoundingClientRect()];
     view.scrollTop += a.top + y * a.height - (b.top + b.height / 2);
   }, (from[1] + to[1]) / 2);

@@ -78,3 +78,43 @@ def test_person_spans_do_not_cross_lines() -> None:
     text = "Ерлан Сәрсенбаев\nКелісілді"
     found = recognizer_predicting("B-PERSON", "I-PERSON", "I-PERSON").analyze(text, ["PERSON"])
     assert [text[r.start : r.end] for r in found] == ["Ерлан Сәрсенбаев"]
+
+
+class _CountingModel(KazakhNerRecognizer):
+    """Reads without model files, and remembers what it was asked to read."""
+
+    def __init__(self) -> None:
+        super().__init__(model_path=Path("/nonexistent"))
+        self._model.ensure_loaded = lambda: None  # type: ignore[method-assign]
+        self.read: list[str] = []
+
+    def predict_words(self, text: str, words: list[tuple[int, int]]) -> list[WordPrediction]:
+        self.read.append(text)
+        return preds(*["B-PERSON", *["I-PERSON"] * (len(words) - 1)])
+
+
+def test_texts_read_ahead_are_not_read_again() -> None:
+    recognizer = _CountingModel()
+    texts = ["Ерлан Сәрсенбаев", "Асель Нурланова", "Ерлан Сәрсенбаев", "12 345"]
+    recognizer.prepare(texts)
+    assert sorted(recognizer.read) == ["Асель Нурланова", "Ерлан Сәрсенбаев"]
+    # The other language's recognizer shares what was read.
+    found = recognizer.for_language("ru").analyze("Асель Нурланова", ["PERSON"])
+    assert [(r.start, r.end) for r in found] == [(0, 15)]
+    assert len(recognizer.read) == 2
+
+
+def test_nothing_of_a_document_is_kept() -> None:
+    recognizer = _CountingModel()
+    recognizer.prepare(["Ерлан Сәрсенбаев", "Асель Нурланова"])
+    assert recognizer._model.ahead
+    recognizer.forget()
+    assert not recognizer._model.ahead
+
+
+def test_reading_ahead_stops_when_told() -> None:
+    recognizer = _CountingModel()
+    recognizer.prepare(["Ерлан Сәрсенбаев", "Асель Нурланова"], stop=lambda: True)
+    assert recognizer.read == []
+    recognizer.analyze("Асель Нурланова", ["PERSON"])  # read when asked for
+    assert recognizer.read == ["Асель Нурланова"]

@@ -10,6 +10,7 @@ from engine.core.document_ir.text_builder import build_text_document
     ("entity_type", "a", "b"),
     [
         ("PHONE_NUMBER", "8 701 123 45 67", "+7 (701) 123-45-67"),
+        ("PHONE_NUMBER", "+7 701 123 45\n67", "+7 701 123 45 67"),
         ("EMAIL_ADDRESS", "Ivan@Mail.KZ", "ivan@mail.kz"),
         ("IP_ADDRESS", "2001:0db8:0000:0000:0000:0000:0000:0001", "2001:db8::1"),
         ("PERSON", "Семён  Пётров", "семен петров"),

@@ -130,6 +130,20 @@ def test_unreadable_document_fails_the_job(api: Api) -> None:
     assert redact.json()["error"]["code"] == "document_not_ready"
 
 
+def test_a_password_is_named_as_the_reason(api: Api) -> None:
+    import pymupdf
+
+    document = pymupdf.open()
+    document.new_page().insert_text((72, 72), "tel. +7 701 123 45 67")
+    locked = document.tobytes(encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw="1", owner_pw="1")
+    office = bytes.fromhex("d0cf11e0a1b11ae1") + bytes(600)
+    office += "EncryptedPackage".encode("utf-16-le") + bytes(600)
+    for name, data in (("locked.pdf", locked), ("locked.docx", office)):
+        (api.root / name).write_bytes(data)
+        job = api.wait(api.post("/analyze", {"path": str(api.root / name)}).json()["job_id"])
+        assert (job["status"], job["error"]["code"]) == ("failed", "password_protected"), name
+
+
 def test_existing_output_needs_overwrite(api: Api) -> None:
     document_id = api.analyzed()
     output = api.root / "exists.txt"

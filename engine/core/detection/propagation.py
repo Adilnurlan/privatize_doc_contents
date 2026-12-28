@@ -4,7 +4,8 @@ NER models often tag a name once and miss its repetitions. After detection, ever
 detected value is searched for in all blocks; occurrences not yet covered are added with
 method ``propagated``, so the reviewer sees them and the anonymizer replaces them.
 
-Matching is exact, at word boundaries. Names are matched case-sensitively (``Роза`` the
+Matching is exact, at word boundaries, but for a line break inside the value, which stands
+for a space, or in an e-mail address for nothing. Names are matched case-sensitively (``Роза`` the
 name, not ``роза`` the flower); e-mail addresses case-insensitively. Very short values are
 not propagated: they produce too many accidental matches.
 
@@ -34,6 +35,7 @@ number: a street's name under a "Улица" column ("Абая") is no address e
 
 from __future__ import annotations
 
+import itertools
 from bisect import bisect_left, insort
 from collections.abc import Callable, Iterable
 
@@ -139,7 +141,11 @@ def propagate(
         for (entity_type, value), source in _longest_first(group):
             ignore_case = entity_type in _CASE_INSENSITIVE
             takes_over = entity_type == ORGANIZATION and not source.suggestion
-            for number, start, end in index.find(value, ignore_case):
+            places = itertools.chain(
+                index.find(value, ignore_case),
+                index.find_wrapped(value, token=entity_type == EMAIL_ADDRESS),
+            )
+            for number, start, end in places:
                 block = blocks[number]
                 spans = covered.setdefault(block.id, _Spans())
                 clashes = spans.overlapping(start, end)

@@ -11,6 +11,10 @@ the first word of the value must be a complete word of the text (the value's own
 characters around it are either word boundaries or non-word characters that must match
 too). A word is letters and digits; unlike regex ``\\w``, an underscore separates words,
 as in file names ("Иванов_договор.docx") and identifiers.
+
+A line may break inside a value: "ТОО «Ромашка\\nТест»" is "ТОО «Ромашка Тест»".
+:class:`Unwrapped` reads a text with its single line breaks as spaces; a blank line parts
+paragraphs and stays.
 """
 
 from __future__ import annotations
@@ -20,7 +24,7 @@ from collections.abc import Iterator, Sequence
 
 import regex
 
-__all__ = ["NOT_AFTER_WORD", "NOT_BEFORE_WORD", "BlockIndex", "WordIndex"]
+__all__ = ["NOT_AFTER_WORD", "NOT_BEFORE_WORD", "BlockIndex", "Unwrapped", "WordIndex"]
 
 _WORD = regex.compile(r"[^\W_]+")
 _WORD_CHAR = regex.compile(r"[^\W_]")
@@ -83,6 +87,74 @@ def _regex_find(text: str, value: str, ignore_case: bool) -> Iterator[tuple[int,
         yield match.span()
 
 
+# One line break with the spaces around it, between two characters.
+_WRAP = regex.compile(r"(?<=\S)[^\S\r\n]*(?:\r\n|\n|\r)[^\S\r\n]*(?=\S)")
+_TOKEN_BEFORE = regex.compile(r"\S+$")
+_TOKEN_AFTER = regex.compile(r"\S+")
+# An e-mail address is shorter than this.
+_LONGEST_TOKEN = 320
+
+
+class Unwrapped:
+    """Finds the values of a text that a line break goes through. Values without one are
+    :class:`WordIndex`'s to find."""
+
+    def __init__(self, text: str) -> None:
+        self._breaks = [m.span() for m in _WRAP.finditer(text)]
+        pieces: list[str] = []
+        # Where each break is in the joined text, and how much longer the text was by then.
+        self._places: list[int] = []
+        self._longer: list[int] = []
+        position = length = 0
+        for start, end in self._breaks:
+            pieces += (text[position:start], " ")
+            length += start - position
+            self._places.append(length)
+            length += 1
+            self._longer.append(end - length)
+            position = end
+        self._text = text
+        self._index = WordIndex("".join((*pieces, text[position:]))) if pieces else None
+        self._tokens: dict[str, list[tuple[int, int]]] | None = None
+
+    def find(self, value: str, ignore_case: bool = False) -> Iterator[tuple[int, int]]:
+        """Spans of a value of several words with a line break between two of them."""
+        words = value.split()
+        if self._index is None or len(words) < 2:
+            return
+        for start, end in self._index.find(" ".join(words), ignore_case):
+            first = bisect_right(self._places, start)
+            if first < len(self._places) and self._places[first] < end:
+                yield self._source(start), self._source(end)
+
+    def _source(self, position: int) -> int:
+        index = bisect_right(self._places, position - 1) - 1
+        return position + (self._longer[index] if index >= 0 else 0)
+
+    def find_token(self, value: str) -> list[tuple[int, int]]:
+        """Spans of a value without spaces that a line break cuts in two
+        ("a.kim@exam\\nple.com"), whatever its case."""
+        if self._tokens is None:
+            self._tokens = {}
+            for start, end in self._breaks:
+                before = _TOKEN_BEFORE.search(self._text[max(0, start - _LONGEST_TOKEN) : start])
+                after = _TOKEN_AFTER.match(self._text, end, end + _LONGEST_TOKEN)
+                if before is None or after is None:
+                    continue
+                left, right = before.group(), after.group()
+                # Punctuation around the value is not a part of it: "(a.kim@…com),".
+                skipped = len(left) - len(left.lstrip(_AROUND))
+                token = (left + right).strip(_AROUND)
+                stop = end + len(token) - (len(left) - skipped)
+                if stop > end:
+                    span = (start - len(left) + skipped, stop)
+                    self._tokens.setdefault(token.lower(), []).append(span)
+        return self._tokens.get(value.lower(), [])
+
+
+_AROUND = "()[]{}<>«»\"'“”„,;:.!?"
+
+
 class BlockIndex:
     """A :class:`WordIndex` over many blocks at once; matches never cross blocks."""
 
@@ -96,6 +168,9 @@ class BlockIndex:
             position += len(text) + len(self.SEPARATOR)
         self.lengths = [len(t) for t in texts]
         self.index = WordIndex(self.SEPARATOR.join(texts))
+        self._texts = texts
+        self._unwrapped: Unwrapped | None = None
+        self._wrapped_starts: list[int] = []
 
     def find(self, value: str, ignore_case: bool = False) -> Iterator[tuple[int, int, int]]:
         """``(block number, start, end)`` of every occurrence, block-relative."""
@@ -104,3 +179,16 @@ class BlockIndex:
             offset = self.starts[block]
             if end - offset <= self.lengths[block]:
                 yield block, start - offset, end - offset
+
+    def find_wrapped(self, value: str, *, token: bool = False) -> Iterator[tuple[int, int, int]]:
+        """Like :meth:`find`, the occurrences with a line break inside; ``token``: of a
+        value without spaces, whatever its case."""
+        if self._unwrapped is None:
+            # A blank line is no break inside a value, so none is found over two blocks.
+            self._unwrapped = Unwrapped((self.SEPARATOR * 2).join(self._texts))
+            self._wrapped_starts = [s + number for number, s in enumerate(self.starts)]
+        found = self._unwrapped.find_token(value) if token else self._unwrapped.find(value)
+        for start, end in found:
+            block = bisect_right(self._wrapped_starts, start) - 1
+            offset = self._wrapped_starts[block]
+            yield block, start - offset, end - offset

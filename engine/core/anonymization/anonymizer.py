@@ -45,7 +45,7 @@ from engine.core.detection.models import (
     ProcessingWarning,
     ReviewStatus,
 )
-from engine.core.document_ir.models import CODE_KINDS, DocumentIR
+from engine.core.document_ir.models import CODE_KINDS, DocumentFormat, DocumentIR
 from engine.core.verification.residual import default_scanners, document_dates, verify_output
 from engine.recognizers.base import REDACTION_MARK, DeterministicRecognizer
 from engine.safe_logging import sensitive_values
@@ -64,6 +64,9 @@ __all__ = [
 BLACKOUT_TEXT = REDACTION_MARK * 5
 # Surfaces are joined with a blank line so that no value can run across two of them.
 SURFACE_SEPARATOR = "\n\n"
+# Formats whose output is read line by line. In a DOCX or XLSX a line break parts the text
+# nodes of the XML, in a CSV its records.
+_WITH_LINES = frozenset({DocumentFormat.TEXT, DocumentFormat.PDF, DocumentFormat.IMAGE})
 
 
 def plan_replacements(
@@ -110,6 +113,7 @@ def plan_replacements(
             ),
             rescans=_rescans(document, replacements) if births else (),
             areas=tuple(analysis.areas),
+            lines=document.format in _WITH_LINES,
         )
 
 
@@ -190,6 +194,7 @@ def verify_surfaces(
             scanners if scanners is not None else default_scanners(entity_types),
             plan.known_dates,
             plan.rescans,
+            lines=plan.lines,
         )
 
 

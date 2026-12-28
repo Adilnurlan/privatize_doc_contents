@@ -45,7 +45,7 @@ from engine.core.pipeline.files import read_source, write_output
 from engine.core.pipeline.render import PageNotDrawn, PageRenderer
 from engine.core.pipeline.report import DocumentReport, build_document_report
 from engine.models.registry import ModelIntegrityError, ModelNotInstalledError
-from engine.parsers.base import DocumentError
+from engine.parsers.base import DocumentError, PasswordProtectedError
 from engine.storage.mappings import MappingStore, StoreUnavailable
 
 __all__ = [
@@ -266,6 +266,12 @@ class Engine:
                 "Reading the document went past the engine's limits on time or memory, or "
                 "its reader stopped: it may be built to exhaust the computer. It was not "
                 "processed.",
+            ) from None
+        except PasswordProtectedError:
+            raise ApiError(
+                422,
+                "password_protected",
+                "The document is protected with a password. Save a copy without it.",
             ) from None
         except DocumentError:
             raise ApiError(

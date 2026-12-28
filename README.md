@@ -107,7 +107,8 @@ privacy-engine process contract.txt                 # analyze + anonymize, no re
 * Documents with content that cannot be inspected (embedded objects, macros, an Excel
   shared-workbook change history) are refused on export unless `--allow-unsupported` is
   given; that content is kept as is.
-* PDF: text is really removed (redaction), not covered. Scanned pages are read with OCR
+* PDF: text is really removed (redaction), not covered. Tables with lines between their
+  columns are read cell by cell; others line by line. Scanned pages are read with OCR
   (Tesseract, English, Russian and Kazakh) when it is installed: values found in them are
   removed from the image pixels and the output is read again. Check pages read by OCR;
   pages OCR is unsure of refuse the export until you confirm (`--allow-unsupported`).

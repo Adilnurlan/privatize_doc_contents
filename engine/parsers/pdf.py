@@ -50,8 +50,17 @@ from engine.ocr.base import OcrEngine, OcrError, OcrSource, OcrWord
 from engine.ocr.image_text import ImageCounts, metadata_warning, read_picture
 from engine.ocr.images import ImageError, small_size
 from engine.ocr.layout import OcrBlock
-from engine.parsers.base import DocumentError, ParseResult, SourceFile
+from engine.parsers.base import DocumentError, ParseResult, PasswordProtectedError, SourceFile
 from engine.parsers.pdf_images import PdfImage, has_metadata, load_picture, page_images
+from engine.parsers.pdf_tables import (
+    MOST_CROSSED,
+    SNAP,
+    PageTable,
+    TableCell,
+    find_cell,
+    find_tables,
+    ruled_lines,
+)
 
 __all__ = [
     "OcrSource",
@@ -196,7 +205,9 @@ def open_pdf(data: bytes) -> Any:
         raise DocumentError("the file is not a readable PDF") from error
     if document.needs_pass:
         document.close()
-        raise DocumentError("password-protected PDF: not supported. Remove the password first.")
+        raise PasswordProtectedError(
+            "password-protected PDF: not supported. Remove the password first."
+        )
     if document.page_count > MAX_PAGES:
         document.close()
         raise DocumentError(f"the PDF has more than {MAX_PAGES} pages")
@@ -310,15 +321,13 @@ def _read_page(
     total = unreadable = 0
     letters: Counter[str] = Counter()
     line_number = 0
+    paragraphs: list[tuple[int, list[list[TextChar]]]] = []  # block number, its lines
     for block_number, block in enumerate(raw["blocks"], 1):
         if block.get("type") != 0:
             continue
-        text: list[str] = []
-        chars: list[TextChar | None] = []
+        lines: list[list[TextChar]] = []
         for line in block["lines"]:
-            if text:
-                text.append("\n")
-                chars.append(None)
+            chars: list[TextChar] = []
             line_number += 1
             rotate = _DIRECTIONS.get((round(line["dir"][0]), round(line["dir"][1])))
             if rotate is not None and abs(abs(line["dir"][0]) + abs(line["dir"][1]) - 1) > 1e-3:
@@ -326,7 +335,6 @@ def _read_page(
             for span in line["spans"]:
                 for char in span["chars"]:
                     value = char["c"]
-                    text.append(value)
                     chars.append(
                         TextChar(
                             value,
@@ -342,16 +350,9 @@ def _read_page(
                     unreadable += value == REPLACEMENT_CHAR
                     if value.isalpha():
                         letters[value.casefold()] += 1
-        model.add(
-            _Block(
-                f"p{number}#b{block_number}",
-                BlockKind.PARAGRAPH,
-                "".join(text),
-                BlockOrigin(page=number),
-                page=index,
-                chars=chars,
-            )
-        )
+            lines.append(chars)
+        paragraphs.append((block_number, lines))
+    _add_page_text(model, page, index, paragraphs)
     images = page_images(page)
     for image in images:
         if image.xref not in model._metadata_checked:
@@ -374,6 +375,163 @@ def _read_page(
     _read_annotations(model, page, number, counts)
     _read_widgets(model, page, number, counts)
     _read_links(model, page, number)
+
+
+def _add_page_text(
+    model: PdfModel,
+    page: Any,
+    index: int,
+    paragraphs: list[tuple[int, list[list[TextChar]]]],
+) -> None:
+    """The text of a page as blocks: the cells of its tables (ADR 0034), each table where
+    its first word was, and MuPDF's blocks without them."""
+    number = index + 1
+    tables = _page_tables(page) if paragraphs else []
+    words = [w for _, lines in paragraphs for line in lines for w in _words(line)]
+    tables = _true_tables(tables, words)
+    in_cells: dict[int, dict[TableCell, list[list[TextChar]]]] = {}
+    pieces: list[int | _Block] = []  # a table's number, or a paragraph
+    for block_number, lines in paragraphs:
+        outside: list[list[TextChar]] = []
+        for line in lines:
+            rest: list[TextChar] = []
+            before: list[TextChar] | None = None  # where the line's last word went
+            for word in _words(line):
+                found = find_cell(tables, *_middle(word)) if tables else None
+                if found is None:
+                    rest += word
+                    before = None
+                    continue
+                table, cell = found
+                if table not in in_cells:
+                    in_cells[table] = {}
+                    pieces.append(table)
+                fragments = in_cells[table].setdefault(cell, [])
+                if before is None or not fragments or fragments[-1] is not before:
+                    before = []
+                    fragments.append(before)
+                before += word
+            if rest or not line:
+                outside.append(rest)
+        text, chars = _text_of(outside)
+        pieces.append(
+            _Block(
+                f"p{number}#b{block_number}",
+                BlockKind.PARAGRAPH,
+                text,
+                BlockOrigin(page=number),
+                page=index,
+                chars=chars,
+            )
+        )
+    for piece in pieces:
+        if isinstance(piece, _Block):
+            model.add(piece)
+            continue
+        name = f"p{number}t{piece + 1}"
+        for cell in tables[piece].cells:
+            text, chars = _text_of(_in_reading_order(in_cells[piece].get(cell, [])))
+            model.add(
+                _Block(
+                    f"{name}r{cell.row}c{cell.column}",
+                    BlockKind.TABLE_CELL,
+                    text,
+                    BlockOrigin(
+                        page=number,
+                        table=name,
+                        row=cell.row,
+                        column=cell.column,
+                        row_span=cell.row_span if cell.row_span > 1 else None,
+                        column_span=cell.column_span if cell.column_span > 1 else None,
+                    ),
+                    page=index,
+                    chars=chars,
+                )
+            )
+
+
+def _page_tables(page: Any) -> list[PageTable]:
+    """The tables drawn on a page, where its characters are: on the unrotated page."""
+    rotation = page.rotation
+    if rotation:
+        page.set_rotation(0)
+    try:
+        return find_tables(*ruled_lines(page.get_cdrawings()))
+    finally:
+        if rotation:
+            page.set_rotation(rotation)
+
+
+def _words(line: list[TextChar]) -> list[list[TextChar]]:
+    """The words of a line, each with the spaces after it; the first one also with those
+    before it. A word is never cut between two cells."""
+    words: list[list[TextChar]] = []
+    for char in line:
+        starts = not char.char.isspace() and words and words[-1][-1].char.isspace()
+        if not words or (starts and any(not c.char.isspace() for c in words[-1])):
+            words.append([])
+        words[-1].append(char)
+    return words
+
+
+def _word_box(word: list[TextChar]) -> tuple[float, float, float, float]:
+    boxes = [c.box for c in word if not c.char.isspace()] or [c.box for c in word]
+    x0, y0, x1, y1 = zip(*boxes, strict=True)
+    return min(x0), min(y0), max(x1), max(y1)
+
+
+def _middle(word: list[TextChar]) -> tuple[float, float]:
+    x0, y0, x1, y1 = _word_box(word)
+    return (x0 + x1) / 2, (y0 + y1) / 2
+
+
+def _true_tables(tables: list[PageTable], words: list[list[TextChar]]) -> list[PageTable]:
+    """Without the grids whose lines run through words: those are drawings, and their
+    lines would part a value."""
+    if not tables:
+        return []
+    inside, crossed = [0] * len(tables), [0] * len(tables)
+    for word in words:
+        found = find_cell(tables, *_middle(word))
+        if found is None or (word[0].char.isspace() and len(word) == 1):
+            continue
+        table, cell = found
+        inside[table] += 1
+        upright = word[0].rotate in (90, 270)
+        box = _word_box(word)
+        start, end = box[upright], box[upright + 2]
+        # Borders are drawn over the blank edge of a letter's box.
+        slack = max(SNAP, word[0].size / 3)
+        if cell.box[upright] - start > slack or end - cell.box[upright + 2] > slack:
+            crossed[table] += 1
+    return [t for t, n, c in zip(tables, inside, crossed, strict=True) if c <= n * MOST_CROSSED]
+
+
+def _in_reading_order(lines: list[list[TextChar]]) -> list[list[TextChar]]:
+    """The lines of a cell from the top; as they come if the text is turned."""
+    if any(line[0].rotate != 0 for line in lines):
+        return lines
+    ordered = sorted(lines, key=lambda line: line[0].origin[1])
+    result: list[list[TextChar]] = []
+    row: list[list[TextChar]] = []  # pieces of one line, from the left
+    for line in ordered:
+        if row and line[0].origin[1] - row[0][0].origin[1] > line[0].size / 3:
+            result += sorted(row, key=lambda piece: piece[0].origin[0])
+            row = []
+        row.append(line)
+    return result + sorted(row, key=lambda piece: piece[0].origin[0])
+
+
+def _text_of(lines: list[list[TextChar]]) -> tuple[str, list[TextChar | None]]:
+    text: list[str] = []
+    chars: list[TextChar | None] = []
+    for number, line in enumerate(lines):
+        if number:
+            text.append("\n")
+            chars.append(None)
+        text += [c.char for c in line]
+        chars += line
+    return "".join(text), chars
 
 
 def _read_images(

@@ -54,6 +54,14 @@ function prepare(): string {
     ],
     { cwd: REPOSITORY },
   );
+  // One that opens with a password only.
+  execFileSync(PYTHON, [
+    "-I",
+    "-c",
+    "import sys, pymupdf; d = pymupdf.open(); d.new_page(); " +
+      "d.save(sys.argv[1], encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw='1', owner_pw='1')",
+    join(DOCUMENTS, "locked.pdf"),
+  ]);
   return modelsDir();
 }
 

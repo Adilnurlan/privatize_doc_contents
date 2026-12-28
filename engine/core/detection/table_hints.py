@@ -12,7 +12,9 @@ for, BICs. A "ИИН/БИН" column types each
 value by its shape.
 
 Hints are candidates for review (method ``context``, score 0.6), never silent decisions.
-A table is a sheet, a DOCX table or the whole CSV file; a cell is all its paragraphs.
+A table is a sheet, a DOCX table, a table drawn on a PDF page or the whole CSV file; a
+cell is all its paragraphs. A PDF table without titles that begins a page, right after a
+table of as many columns that ended the page before, goes on under its titles.
 Keywords are a small fixed list, compared after normalization (case, "ё", punctuation,
 spaces); a title matches when it *is* a keyword, so "Наименование товара" or "Name of
 product" do not make a column personal. A format hint in brackets and whose it is do
@@ -605,6 +607,19 @@ def _header(rows: dict[int, list[_Cell]], wanted: frozenset[str]) -> tuple[int, 
     return best_row, types
 
 
+@dataclass(frozen=True)
+class _PageEnd:
+    """The last table of a PDF page: what the next page's first one may go on."""
+
+    page: int
+    columns: int
+    types: dict[int, str]
+
+
+def _width(rows: dict[int, list[_Cell]]) -> int:
+    return max((c.column for row in rows.values() for c in row), default=0)
+
+
 def column_hints(
     document: DocumentIR,
     entity_types: Iterable[str],
@@ -645,10 +660,25 @@ def column_hints(
                     )
                 )
 
+    before: _PageEnd | None = None
     for blocks in tables.values():
         rows = _table_cells(blocks)
         _mark_labels(rows)
         header_row, column_types = _header(rows, wanted)
+        page = blocks[0].origin.page
+        if page is None:
+            before = None
+        else:
+            labelled = any(c.label for row in rows.values() for c in row)
+            if (
+                before is not None
+                and before.page == page - 1
+                and before.columns == _width(rows)
+                and not header_row
+                and not labelled
+            ):
+                column_types = before.types
+            before = _PageEnd(page, _width(rows), column_types)
         for number, row in rows.items():
             for cell in row:
                 # Under a title, except the title repeated and form labels.

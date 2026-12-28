@@ -51,7 +51,8 @@ export class JobFailed extends EngineError {
 /** The document needed more time or memory to read than allowed. */
 export class DocumentTooComplex extends JobFailed {}
 export class AnalysisTooLong extends JobFailed {}
-/** The file cannot be read, or its format is not supported. */
+/** The file cannot be read, its format is not supported, or it is protected with a
+ * password (`password_protected`). */
 export class UnreadableDocument extends JobFailed {}
 /** Refused before verification, e.g. content that cannot be inspected; see the report. */
 export class ExportRefused extends JobFailed {}
@@ -78,6 +79,7 @@ const JOB_ERRORS: Record<string, typeof JobFailed> = {
   analysis_too_long: AnalysisTooLong,
   unreadable_document: UnreadableDocument,
   unreadable_file: UnreadableDocument,
+  password_protected: UnreadableDocument,
   export_refused: ExportRefused,
   pending_review: PendingReview,
   verification_failed: VerificationFailed,

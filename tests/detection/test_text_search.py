@@ -1,8 +1,9 @@
+import pytest
 import regex
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from engine.core.text_search import BlockIndex, WordIndex
+from engine.core.text_search import BlockIndex, Unwrapped, WordIndex
 
 ALPHABET = st.sampled_from(list("аАbB +7-.@_ё\n"))
 
@@ -53,3 +54,39 @@ def test_values_with_a_common_first_word_take_linear_time() -> None:
     began = time.perf_counter()
     assert sum(len(list(index.find(v))) for v in values) == 5000
     assert time.perf_counter() - began < 2.0
+
+
+@pytest.mark.parametrize(
+    ("text", "value", "found"),
+    [
+        ("ТОО «Ромашка\nТест» и", "ТОО «Ромашка Тест»", ["ТОО «Ромашка\nТест»"]),
+        ("a\nИванов \r\n Иван\nb", "Иванов Иван", ["Иванов \r\n Иван"]),
+        ("Иванов\nИван\nПетрович.", "Иванов Иван Петрович", ["Иванов\nИван\nПетрович"]),
+        ("Иванов\n\nИван", "Иванов Иван", []),  # a blank line parts paragraphs
+        ("Иванов Иван\nПетрович", "Иванов Иван", []),  # no break inside: WordIndex finds it
+        ("Иванов\nИванович", "Иванов Иван", []),
+        ("x\ny\nИванов\nИван", "Иванов Иван", ["Иванов\nИван"]),
+    ],
+)
+def test_values_over_a_line_break(text: str, value: str, found: list[str]) -> None:
+    assert [text[s:e] for s, e in Unwrapped(text).find(value)] == found
+
+
+@pytest.mark.parametrize(
+    ("text", "found"),
+    [
+        ("(a.kim@exam\nple.com), да", ["a.kim@exam\nple.com"]),
+        ("почта A.Kim@example.\ncom.", ["A.Kim@example.\ncom"]),
+        ("a.kim@\r\n  example.com", ["a.kim@\r\n  example.com"]),
+        ("a.kim@example.com\nда", []),
+        ("xa.kim@exam\nple.com", []),
+        ("a.kim@exam\n\nple.com", []),
+    ],
+)
+def test_an_address_cut_by_a_line_break(text: str, found: list[str]) -> None:
+    assert [text[s:e] for s, e in Unwrapped(text).find_token("a.kim@example.com")] == found
+
+
+def test_wrapped_values_in_blocks() -> None:
+    index = BlockIndex(["нет", "x\nИванов\nИван", "Иванов", "Иван", "Иванов\nИван y"])
+    assert list(index.find_wrapped("Иванов Иван")) == [(1, 2, 13), (4, 0, 11)]
