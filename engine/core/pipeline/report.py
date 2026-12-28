@@ -109,6 +109,7 @@ WARNING_KINDS: dict[str, WarningKind] = {
     "image_placeholder_small": WarningKind.CHANGED,
     "image_replacement_not_drawn": WarningKind.CHANGED,
     "images_metadata_removed": WarningKind.CHANGED,
+    "images_vector_removed": WarningKind.CHANGED,
     "pdf_area_drawings_removed": WarningKind.CHANGED,
     "pdf_identity_removed": WarningKind.CHANGED,
     "pdf_layout_changed": WarningKind.CHANGED,

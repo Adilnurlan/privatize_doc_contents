@@ -298,8 +298,10 @@ def seeds_of(cases: Sequence[DocumentCase]) -> list[Seed]:
 
 
 def code_seeds() -> list[Seed]:
-    """A PDF and a PNG with a QR code on them, for the library that reads codes."""
+    """A PDF, a PNG, a DOCX and an XLSX with a QR code, for the library that reads codes."""
+    import docx
     import numpy as np
+    import openpyxl
     import pymupdf
     import zxingcpp
 
@@ -312,9 +314,30 @@ def code_seeds() -> list[Seed]:
     page = document.new_page()
     page.insert_text((72, 72), "Invoice for the services of March", fontsize=12)
     page.insert_image((72, 100, 222, 250), pixmap=picture)
+    png = picture.tobytes("png")
+    text, word = io.BytesIO(), docx.Document()
+    word.add_paragraph("Invoice for the services of March")
+    word.add_picture(io.BytesIO(png))
+    word.save(text)
+    cells, book = io.BytesIO(), openpyxl.Workbook()
+    book.create_sheet("Invoice", 0)["A1"] = "Invoice for the services of March"
+    book.save(cells)
+    with zipfile.ZipFile(cells) as archive:
+        files = {name: archive.read(name) for name in archive.namelist()}
+    # By hand: openpyxl adds pictures with Pillow only, which nothing else needs.
+    files["xl/media/image1.png"] = png
+    types = files["[Content_Types].xml"]
+    default = b'<Default Extension="png" ContentType="image/png"/><Default '
+    files["[Content_Types].xml"] = types.replace(b"<Default ", default, 1)
+    cells = io.BytesIO()
+    with zipfile.ZipFile(cells, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, data in files.items():
+            archive.writestr(name, data)
     seeds = [
         Seed("code.pdf", document.tobytes(), (link,)),
-        Seed("code.png", picture.tobytes("png"), (link,)),
+        Seed("code.png", png, (link,)),
+        Seed("code.docx", text.getvalue(), (link,)),
+        Seed("code.xlsx", cells.getvalue(), (link,)),
     ]
     document.close()
     return seeds

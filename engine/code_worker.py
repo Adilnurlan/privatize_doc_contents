@@ -1,15 +1,17 @@
 """The child process that reads the QR codes of one document (ADR 0033).
 
-Run as ``python -I -B -m engine.code_worker FORMAT`` by :mod:`engine.core.pipeline.codes`,
+Run as ``python -I -B -m engine.code_worker KIND`` by :mod:`engine.core.pipeline.codes`,
 which limits its time and memory and kills it past them: the library that reads codes is
-C++ and gets pictures nobody checked. On stdin: the document's length (8 bytes,
-big-endian) and the document. On stdout a JSON object on a line for each page:
+C++ and gets pictures nobody checked. On stdin, each as its length (8 bytes, big-endian)
+and its bytes: one PDF for ``pdf``, or for ``image`` any number of PNG and JPEG files, an
+image file itself or the pictures inside a DOCX or XLSX. On stdout a JSON object on a line
+for each page or picture, counted from 1:
 
     {"page": 1, "whole": true, "codes": [["https://...", x0, y0, x1, y1], ...]}
 
 The box is in shares of the page as shown. The text is null for something that has the
 look of a QR code and could not be read. ``whole`` is false when the page was not read,
-or only in part. A last line, ``{"done": true}``, says that no page is missing.
+or only in part.
 
 A page is drawn at two resolutions, as each finds codes the other misses. Hidden layers
 are drawn too, and annotations: a stamp can hold a code.
@@ -29,7 +31,7 @@ import re
 import sys
 import warnings
 from collections.abc import Iterator
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, BinaryIO
 
 if TYPE_CHECKING:
     import numpy as np
@@ -65,30 +67,36 @@ def main() -> None:
     answers = os.fdopen(os.dup(1), "w", encoding="ascii")
     nowhere = os.open(os.devnull, os.O_WRONLY)
     os.dup2(nowhere, 1)
-    stdin = sys.stdin.buffer
-    data = stdin.read(int.from_bytes(stdin.read(8), "big"))
-    for number, codes in enumerate(_pages(sys.argv[1], data), 1):
+    readers = {"pdf": _pages, "image": _pictures}
+    for number, codes in enumerate(readers[sys.argv[1]](_sent(sys.stdin.buffer)), 1):
         whole = codes is not None and len(codes) < MAX_CODES
         listed = [[text, *box] for text, box in codes or ()]
         answers.write(json.dumps({"page": number, "whole": whole, "codes": listed}) + "\n")
         answers.flush()
-    answers.write('{"done": true}\n')
-    answers.flush()
     os._exit(0)  # no teardown: nothing to keep
 
 
-def _pages(document_format: str, data: bytes) -> Iterator[list[Code] | None]:
-    """The codes of each page; None for one that cannot be drawn."""
-    if document_format == "image":
-        from engine.ocr.images import decode
+def _sent(stdin: BinaryIO) -> Iterator[bytes]:
+    while length := stdin.read(8):
+        yield stdin.read(int.from_bytes(length, "big"))
 
-        yield read_picture([_on_white(decode(data).pixels)])
-        return
-    if document_format != "pdf":
-        raise SystemExit(2)
+
+def _pictures(files: Iterator[bytes]) -> Iterator[list[Code] | None]:
+    """The codes of each picture; None for one that cannot be decoded."""
+    from engine.ocr.images import decode
+
+    for data in files:
+        try:
+            yield read_picture([_on_white(decode(data).pixels)])
+        except Exception:  # whatever is wrong with it: it was not read
+            yield None
+
+
+def _pages(files: Iterator[bytes]) -> Iterator[list[Code] | None]:
+    """The codes of each page; None for one that cannot be drawn."""
     from engine.parsers.pdf import open_shown
 
-    document, _ = open_shown(data)
+    document, _ = open_shown(next(files))
     for index in range(document.page_count):
         try:
             page = document[index]
@@ -110,9 +118,11 @@ def _drawn(page: Any, dpi: int) -> Grey:
 
 
 def _on_white(pixels: np.ndarray[Any, np.dtype[np.uint8]]) -> Grey:
-    """Grey, on white where the image is transparent."""
+    """Grey, on white where the image is transparent; a very large one is made smaller."""
     import numpy as np
 
+    step = math.ceil(math.sqrt(pixels.shape[0] * pixels.shape[1] / MAX_PIXELS))
+    pixels = pixels[::step, ::step]
     channels = pixels.shape[2]
     colours = 1 if channels < 3 else 3
     grey = pixels[:, :, :colours].mean(axis=2, dtype=np.float32)

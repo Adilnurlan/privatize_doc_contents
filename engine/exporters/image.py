@@ -17,13 +17,19 @@ from engine.core.document_ir.layout import PageArea
 from engine.core.document_ir.models import DocumentIR
 from engine.exporters.base import ExportResult
 from engine.ocr.base import OcrSource
-from engine.ocr.image_text import ImageEdit, rewrite_picture
-from engine.ocr.images import Cut, ImageFormat, Picture, encode, redact, without_metadata
-from engine.ocr.layout import Box, OcrBlock
+from engine.ocr.image_text import ImageEdit, area_box, rewrite_picture
+from engine.ocr.images import ImageFormat, Picture, encode, without_metadata
+from engine.ocr.layout import OcrBlock
 from engine.parsers.base import DocumentError, SourceFile
 from engine.parsers.image import block_id, decode_file, read_image_file
 
-__all__ = ["ImageExporter", "drawing_warnings", "failed_image_areas", "redacted_picture"]
+__all__ = [
+    "ImageExporter",
+    "drawing_warnings",
+    "failed_image_areas",
+    "left_under",
+    "redacted_picture",
+]
 
 
 class ImageExporter:
@@ -70,39 +76,28 @@ def _redact(
 ) -> tuple[int, int]:
     """Change the picture; returns placeholders (drawn small, not drawn)."""
     edits = [ImageEdit(blocks[r.block_id], r.start, r.end, r.text) for r in replacements]
-    drawn = rewrite_picture(picture, edits, mode == "blackout")
-    cuts = [Cut((_pixels(area, picture),)) for area in areas if area.on(1)]
-    redact(picture, cuts, blackout=True)
-    return drawn
-
-
-def _pixels(area: PageArea, picture: Picture) -> Box:
-    width, height = picture.width, picture.height
-    return (
-        area.x * width,
-        area.y * height,
-        (area.x + area.width) * width,
-        (area.y + area.height) * height,
-    )
+    return rewrite_picture(picture, edits, mode == "blackout", [a for a in areas if a.on(1)])
 
 
 def failed_image_areas(output: SourceFile, areas: Sequence[PageArea]) -> list[int]:
-    """[1] when something is left under an area of an exported image: every pixel there
-    must be black (almost, at the edges of a JPEG's blocks)."""
-    picture = decode_file(output.data)
+    """[1] when something is left under an area of an exported image."""
+    return [1] if left_under(decode_file(output.data), [a for a in areas if a.on(1)]) else []
+
+
+def left_under(picture: Picture, areas: Sequence[PageArea]) -> bool:
+    """Whether something is left under an area painted over: every pixel there must be black
+    (almost, at the edges of a JPEG's blocks)."""
     jpeg = picture.format is ImageFormat.JPEG
     for area in areas:
-        if not area.on(1):
-            continue
-        x0, y0, x1, y1 = (round(v) for v in _pixels(area, picture))
+        x0, y0, x1, y1 = (round(v) for v in area_box(area, picture))
         edge = min(16 if jpeg else 1, (x1 - x0) // 4, (y1 - y0) // 4)
         inner = picture.pixels[y0 + edge : y1 - edge, x0 + edge : x1 - edge]
         channels = inner.shape[2] - int(picture.alpha)
         if inner[:, :, :channels].size and inner[:, :, :channels].max() > (24 if jpeg else 0):
-            return [1]
+            return True
         if picture.alpha and inner[:, :, channels:].size and inner[:, :, channels:].min() < 255:
-            return [1]
-    return []
+            return True
+    return False
 
 
 def drawing_warnings(small: int, undrawable: int) -> list[ProcessingWarning]:

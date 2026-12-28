@@ -65,7 +65,7 @@ class DocxExporter:
         changed |= _remove_authors(model)
         removed = remove_thumbnails(model, changed)
         warnings = removed_values_warning("docx", model, (edit[0] for edit in edits))
-        media, drawn = rewrite_media(model, plan)
+        media, drawn = rewrite_media(model, plan, changed)
         return ExportResult(model.package.rebuild(changed, removed, media), warnings + drawn)
 
 

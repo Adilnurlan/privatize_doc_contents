@@ -13,6 +13,7 @@ import { chunkOfBlocks, layout, type Part } from "../../review/layout";
 import { withPictures } from "../../review/look";
 import {
   categoryFor,
+  isCode,
   isHidden,
   MAX_VALUE,
   occurrences,
@@ -109,7 +110,7 @@ export function BeforeAfter(props: Props) {
   const changed = useMemo(() => {
     const result = new Map<string, string>();
     for (const { id, kind, origin } of blocks) {
-      if (kind !== "image_text" || origin.part === null) continue;
+      if (!(kind === "image_text" || isCode(kind)) || origin.part === null) continue;
       const hidden = (byBlock.get(id) ?? []).filter(isHidden).map((e) => `${e.id} ${replacementOf(e)}`);
       if (hidden.length > 0) result.set(origin.part, [result.get(origin.part), ...hidden].join("|"));
     }

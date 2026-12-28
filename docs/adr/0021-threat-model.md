@@ -119,6 +119,11 @@ the code; tests of the fixes cover them.
    Phase 2). It stayed in the export, and the warning said that it had been checked.
    *Fixed in engine 0.1.8* ([ADR 0033](0033-qr-codes.md)).
 
+10. **An SVG picture kept what was removed from its PNG copy** (medium; found 2026-12-28,
+   there since images are read). Word keeps both and shows the SVG, so a value hidden in
+   the PNG could still be seen. An SVG was not reported as not inspected either. *Fixed in
+   engine 0.1.9* ([ADR 0033](0033-qr-codes.md)).
+
 The library that reads QR codes, added in 0.1.8, is native code on untrusted pictures: it
 runs only in a child process with limits (the same record).
 

@@ -348,6 +348,9 @@ export const OTHER = "OTHER";
 /** Found as a picture, never marked in a text. */
 export const QR_CODE = "QR_CODE";
 
+/** Whether a block is a QR code: there is no text to replace, it is painted over whole. */
+export const isCode = (kind: Block["kind"]): boolean => kind === "code" || kind === "unread_code";
+
 /** The longest text the engine takes as one marked by hand. */
 export const MAX_VALUE = 5000;
 

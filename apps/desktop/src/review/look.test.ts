@@ -28,6 +28,23 @@ test("pictures stand between the blocks, on their page", () => {
   assert.equal(withPictures(blocks, {}), blocks);
 });
 
+test("a QR code stands under the first picture that shows it, others stay where they were", () => {
+  const code = (id: string, part: string): Block => ({
+    ...block(id), kind: "code", origin: { ...block(id).origin, about_page: null, part },
+  });
+  const blocks = [block("a"), block("b", 2), code("one", "1.png"), code("two", "1.png"), code("else", "2.png")];
+  const inCell = { about_page: 1, table: "1", row: 1, column: 2 };
+  const shown = withPictures(blocks, {
+    pictures: [
+      { origin: inCell, part: "1.png", before: "b" },
+      { origin: { about_page: 2 }, part: "1.png" },
+    ],
+  });
+  assert.deepEqual(shown.map((b) => b.id), ["a", "picture 1", "one", "two", "b", "else", "picture 2"]);
+  const { about_page, table, row, column, part } = shown[2].origin;
+  assert.deepEqual([about_page, table, row, column, part], [1, "1", 1, 2, "1.png"]);
+});
+
 test("a picture is never wider than its column", () => {
   const width = (points?: number) =>
     withPictures([], { pictures: [{ origin: {}, width: points }] })[0].picture!.width;

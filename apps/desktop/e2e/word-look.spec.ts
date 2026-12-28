@@ -1,9 +1,10 @@
 import { execFileSync } from "node:child_process";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 
 import type { Locator } from "@playwright/test";
 
-import { DOCUMENTS, REPOSITORY } from "./environment";
+import { DOCUMENTS, OUTPUT, REPOSITORY } from "./environment";
 import { expect, test, type App } from "./fixtures";
 
 async function review(app: App, name: string, code: string) {
@@ -82,6 +83,35 @@ test("a picture in a Word file is shown, after as the file will have it", async 
   await expect(text.locator(".b .picture.none")).toContainText("Проверьте её в самом документе");
 });
 
+test("a QR code in a picture of a Word file is shown under it, and painted over in it", async ({ app }) => {
+  const asked: string[] = [];
+  await app.page.route(/\/pictures\/1\?.*after=/, async (route) => {
+    asked.push(route.request().url());
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), media_type: `image/jpeg;after=${asked.length}` } });
+  });
+  await review(app, "code.docx", CODE);
+  const text = app.page.getByTestId("document-text");
+  await expect(text.locator(".a .picture img")).toHaveAttribute("src", /after=1/);
+  const row = text.locator("[data-block*=code]");
+  await expect(row.locator(".b")).toHaveText(LINK);
+  await expect(row.locator(".a")).toHaveText("█████");
+  // The picture, the code, and only then the text after it.
+  const tops = [text.locator(".b .picture"), row.locator(".b"), text.locator(".b", { hasText: "После картинки" })];
+  const places = await Promise.all(tops.map(async (e) => (await e.boundingBox())!.y));
+  expect(places).toEqual([...places].sort((x, y) => x - y));
+
+  await app.page.getByRole("button", { name: "К экспорту" }).click();
+  const output = join(OUTPUT, "code-painted.docx");
+  rmSync(output, { force: true });
+  await app.saveTo(output);
+  await app.page.getByRole("button", { name: "Экспортировать" }).click();
+  await expect(app.page.getByTestId("export-done")).toContainText("Проверка экспорта пройдена");
+  await expect(app.page.getByTestId("report")).toContainText("QR-коды");
+  const python = join(REPOSITORY, ".venv", "bin", "python");
+  expect(execFileSync(python, ["-c", MIDDLE, output], { cwd: REPOSITORY, encoding: "utf8" }).trim()).toBe("0");
+});
+
 test("cells of a workbook look as in Excel", async ({ app }) => {
   await review(app, "look.xlsx", EXCEL);
   const cell = (words: string) => app.page.locator(".b .cell").filter({ hasText: words });
@@ -114,6 +144,26 @@ b = io.BytesIO(); d.save(b)
 k = OoxmlPackage.open(b.getvalue())
 last = sorted(n for n in k.names if n.startswith("word/media/"))[-1]
 open(sys.argv[1], "wb").write(k.rebuild(set(), replaced={last: b"\\x01\\x00\\x00\\x00 as an EMF begins"}))
+`;
+
+const LINK = "https://pay.example.kz/invoice?id=2041";
+const CODE = `
+import io, sys, docx
+from docx.shared import Cm
+from tests.documents.code_builder import code_pixels, on_sheet, png
+d = docx.Document()
+d.add_paragraph("Счёт на оплату")
+d.add_picture(io.BytesIO(png(on_sheet(code_pixels("${LINK}"), 900, 800))), width=Cm(12))
+d.add_paragraph("После картинки")
+d.save(sys.argv[1])
+`;
+
+/** How light the middle of the code is in the exported file. */
+const MIDDLE = `
+import sys, pymupdf
+from engine.parsers.ooxml.package import OoxmlPackage
+k = OoxmlPackage.open(open(sys.argv[1], "rb").read())
+print(pymupdf.Pixmap(k.read("word/media/image1.png")).pixel(330, 330)[0])
 `;
 
 const EXCEL = `

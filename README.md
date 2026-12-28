@@ -49,7 +49,7 @@ requirements.
 | `RU_SNILS` | Russian pension number: check number; `XXX-XXX-XXX YY` needs no label, 11 bare digits do |
 | `RU_OGRN` | ОГРН (13 digits) and ОГРНИП (15): record kind, year, check digit |
 | `RU_BANK_ACCOUNT` | Russian 20-digit account: its key agrees with a БИК in the text, or after an account label |
-| `QR_CODE` | a QR code on a PDF page or in a PNG or JPEG file, whatever it says: painted over whole. One that is there and cannot be read is shown for review. Not in pictures inside DOCX and XLSX |
+| `QR_CODE` | a QR code on a PDF page, in a PNG or JPEG file or in a PNG or JPEG picture inside a DOCX or XLSX, whatever it says: painted over whole. One that is there and cannot be read is shown for review |
 | `BIC` | БИК / SWIFT of Kazakh banks, Russian БИК after a label, a Russian bank's correspondent account. Off by default: it names a bank, not a person |
 
 Every type is on by default except `BIC`. Choose types with `--entities`, e.g.
@@ -122,7 +122,9 @@ privacy-engine process contract.txt                 # analyze + anonymize, no re
   images are read again. Every image is written without its metadata (EXIF with the
   location, XMP, comments). Images OCR is unsure of refuse the export until you confirm;
   icons are skipped, and images in other formats (EMF, WMF, SVG, GIF, TIFF) are reported
-  as not inspected. Check images yourself: OCR misreads and misses text.
+  as not inspected. A picture that Word keeps both as SVG and as PNG is read as PNG; with
+  anything hidden in it, the SVG is removed. Check images yourself: OCR misreads and misses
+  text.
 * XLSX: a value found in a sheet name, defined name or table name refuses the export
   (formulas refer to those names): rename it in Excel, or reject that detection. So
   does a date in a pivot table's cache (it must stay a date: leave the column out of the

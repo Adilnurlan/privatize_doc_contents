@@ -1,6 +1,7 @@
-# 0033. QR codes on pages and in image files
+# 0033. QR codes on pages and in pictures
 
-Status: accepted, 2026-12-28 (desktop 0.9.0, engine 0.1.8).
+Status: accepted, 2026-12-28 (desktop 0.9.0, engine 0.1.8). Pictures inside DOCX and XLSX:
+desktop 0.10.0, engine 0.1.9.
 
 ## Context
 
@@ -22,12 +23,16 @@ Measured before deciding, on invented pages (M-series Mac):
 * The library also reports codes it could not read. On frames most of these are not codes:
   with the check below, 1 of 361 stayed. Of 120 damaged codes 90 were noticed: nearly all
   of those torn, stained or crossed out, and 1 of 30 with a quarter of its dots wrong.
+* In a picture, a code is read from 2 pixels a module, slightly blurred and saved as a poor
+  JPEG (9 of 10), and from 1 pixel only when it is sharp. Of 90 photographs and pictures
+  that come with macOS, up to 16 megapixels, none was taken for a code. One takes 0.24 s on
+  average and 0.36 s at most.
 
 ## Decision
 
-**Only QR codes, on PDF pages and in PNG and JPEG files.** Hidden layers and stamps are
-read too. Pictures inside DOCX and XLSX are not read yet, nor other codes (Data Matrix,
-bar codes).
+**Only QR codes: on PDF pages, in PNG and JPEG files, and in the PNG and JPEG pictures of a
+DOCX or XLSX.** Hidden layers and stamps are read too. Other codes (Data Matrix, bar codes)
+are not, nor pictures in other formats, which are reported as not inspected (ADR 0019).
 
 **The library runs only in a child process** (`engine/code_worker.py`, started by
 `core/pipeline/codes.py`) as the probe does (ADR 0023): no network, no environment,
@@ -60,6 +65,24 @@ code: there is nothing in the file to put it back for.
 be read, when a code nobody saw turns up, when a kept code holds a value that was hidden
 elsewhere, and when a page of the output could not be looked at.
 
+## Pictures inside DOCX and XLSX
+
+They have no pages, so **each PNG or JPEG part is one**, in the order of the package. It is
+read once, whatever refers to it, as with OCR (ADR 0019). All go to one child process, one
+after another, unpacked one at a time. A document without pictures starts none.
+
+* A code's block comes after the text of its picture and has the picture's part as its
+  origin. In a DOCX the window shows it right under the picture.
+* The picture itself is painted over and encoded anew; the others only lose their metadata,
+  as before. The place is checked in the exported picture, and its codes are read again.
+* A picture that cannot be decoded was not looked at: `codes_not_read` blocks the export.
+  It says how many pictures, as there is no page to name.
+* **An SVG has a PNG beside it.** Word keeps both and shows the SVG. Painting only the PNG
+  would leave the code in plain sight, and so it was with any text OCR found there. Now,
+  when something is removed from the PNG, the SVG is removed (`images_vector_removed`) and
+  the document shows the PNG. An SVG without a PNG is counted as not inspected; ADR 0019
+  said so, but it was not done.
+
 ## Found on the way: hidden layers were never read
 
 A test with a code in a hidden layer failed, and so did plain text there. Since Phase 2 the
@@ -78,7 +101,10 @@ on would not be enough: content can be shown only while a layer is off.
 * Very small, blurred or badly damaged codes can be missed. The pages must still be looked
   through; an area painted by hand hides what was missed.
 * A PDF or an image takes about 0.3 s more to open, and as much to export, plus 15 to 35 ms
-  for each page: 1.3 s for 70 pages.
+  for each page: 1.3 s for 70 pages. A DOCX or XLSX with pictures takes 0.3 s more, and
+  about 0.2 s for each large picture.
+* Word can keep the original of a picture it has applied an effect to, as an HD Photo. That
+  is not read, only reported as not inspected.
 * A code over the page's own colour gradient cannot be painted clean, and the export is
   refused, as for any area.
 * A placeholder for text in a hidden layer is not in that layer: it shows on the page.

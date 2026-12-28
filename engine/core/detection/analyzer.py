@@ -433,11 +433,13 @@ def _unreadable_codes(document: DocumentIR) -> list[ProcessingWarning]:
     unread = [b for b in document.blocks if b.kind is BlockKind.UNREAD_CODE]
     if not unread:
         return []
+    # Pictures inside a document have no page.
+    pages = {b.origin.page or 1 for b in unread if b.origin.part is None}
     return [
         ProcessingWarning(
             code="codes_unreadable",
             count=len(unread),
-            pages=tuple(sorted({b.origin.page or 1 for b in unread})),
+            pages=tuple(sorted(pages)) or None,
             message=f"{len(unread)} place(s) look like a QR code that cannot be read: what it "
             "says is not checked, and it stays. Look at it yourself.",
         )

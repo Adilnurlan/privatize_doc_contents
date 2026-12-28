@@ -216,7 +216,7 @@ def build_report(
         pending_redacted=plan.pending_redacted,
         suggestions_kept=plan.suggestions_kept,
         rejected=len(plan.rejected),
-        areas=len(plan.areas) - len(plan.codes),
+        areas=plan.by_hand,
         warnings=list(warnings),
         verification=verification,
     )

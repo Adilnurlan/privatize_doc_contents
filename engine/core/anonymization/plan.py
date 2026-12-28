@@ -7,6 +7,7 @@ review imports them (:mod:`engine.render_worker`) and must start quickly.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from engine.core.anonymization.models import AnonymizationMode, PendingPolicy
@@ -47,10 +48,17 @@ class ReplacementPlan:
     # mark: what the date-of-birth scan reads again (see verify_output).
     rescans: tuple[str, ...] = field(default=(), repr=False)
     # Areas of pages painted over: everything under them is removed. Those of a person come
-    # first, then one for each code of ``codes``.
+    # first, then those of QR codes.
     areas: tuple[PageArea, ...] = ()
+    # The same in the pictures of a DOCX or XLSX, by image part; a picture is one page.
+    pictures: Mapping[str, tuple[PageArea, ...]] = field(default_factory=dict)
     # The blocks of QR codes that are painted over (engine.core.pipeline.codes).
     codes: tuple[str, ...] = ()
+
+    @property
+    def by_hand(self) -> int:
+        """How many areas a person painted."""
+        return len(self.areas) + sum(map(len, self.pictures.values())) - len(self.codes)
 
     def by_block(self) -> dict[str, list[Replacement]]:
         grouped: dict[str, list[Replacement]] = {}

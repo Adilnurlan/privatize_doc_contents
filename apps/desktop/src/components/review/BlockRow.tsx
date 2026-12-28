@@ -3,7 +3,7 @@ import { type CSSProperties, memo, useMemo } from "react";
 
 import type { Block, BlockFormat, DetectedEntity } from "../../api/types";
 import { type ShownBlock, styled } from "../../review/look";
-import { afterPieces, flowing, isHidden, primary, segments, utf16Index } from "../../review/model";
+import { afterPieces, flowing, isCode, isHidden, primary, segments, utf16Index } from "../../review/model";
 import type { Mode } from "../../settings";
 import { entityName, t } from "../../strings";
 import { TextPicture } from "./TextPicture";
@@ -41,7 +41,7 @@ export interface Drawing {
 export function blockProps(block: Block, { flow, formats, mode, byBlock, selected, onPick }: Drawing): TextProps {
   return {
     text: block.text,
-    whole: block.kind === "code" || block.kind === "unread_code",
+    whole: isCode(block.kind),
     spans: formats[block.id]?.spans,
     flow,
     mode,

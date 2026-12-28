@@ -7,9 +7,11 @@ back with values removed and without metadata.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from engine.core.detection.models import ProcessingWarning
+from engine.core.document_ir.layout import PageArea
 from engine.ocr.base import OcrEngine, OcrError
 from engine.ocr.images import (
     Cut,
@@ -23,11 +25,12 @@ from engine.ocr.images import (
     too_small,
     without_metadata,
 )
-from engine.ocr.layout import OcrBlock, ocr_blocks, value_lines
+from engine.ocr.layout import Box, OcrBlock, ocr_blocks, value_lines
 
 __all__ = [
     "ImageCounts",
     "ImageEdit",
+    "area_box",
     "metadata_warning",
     "read_image",
     "read_picture",
@@ -104,7 +107,8 @@ class ImageCounts:
                     count=self.not_read,
                     message=f"{self.not_read} image(s) were not inspected (no OCR engine "
                     "is installed, or an image OCR does not read: EMF, WMF, SVG, GIF, TIFF, "
-                    "masks, very large images): text in them is not detected. Check them "
+                    "masks, very large images): text in them is not detected. In DOCX and "
+                    "XLSX, QR codes are looked for in PNG and JPEG images only. Check them "
                     "yourself.",
                 )
             )
@@ -149,20 +153,37 @@ def read_image(data: bytes, ocr: OcrEngine | None, counts: ImageCounts) -> list[
     return read_picture(picture, ocr, counts)
 
 
-def rewrite_picture(picture: Picture, edits: list[ImageEdit], blackout: bool) -> tuple[int, int]:
-    """Remove the edited values from the pixels in place; (drawn small, not drawn)."""
+def rewrite_picture(
+    picture: Picture, edits: Sequence[ImageEdit], blackout: bool, areas: Sequence[PageArea] = ()
+) -> tuple[int, int]:
+    """Remove the edited values from the pixels in place, and paint the areas over in
+    black; (drawn small, not drawn)."""
     cuts = [
         Cut(tuple(value_lines(e.block, e.start, e.end)), "" if blackout else e.text) for e in edits
     ]
-    return redact(picture, cuts, blackout)
+    drawn = redact(picture, cuts, blackout)
+    redact(picture, [Cut((area_box(area, picture),)) for area in areas], blackout=True)
+    return drawn
+
+
+def area_box(area: PageArea, picture: Picture) -> Box:
+    """The area in the picture's pixels."""
+    width, height = picture.width, picture.height
+    return (
+        area.x * width,
+        area.y * height,
+        (area.x + area.width) * width,
+        (area.y + area.height) * height,
+    )
 
 
 def rewrite_image(
-    data: bytes, edits: list[ImageEdit], blackout: bool
+    data: bytes, edits: Sequence[ImageEdit], blackout: bool, areas: Sequence[PageArea] = ()
 ) -> tuple[bytes, tuple[int, int]]:
-    """The image file with the values removed, without metadata, and (small, undrawable)."""
-    if not edits:
+    """The image file with the values removed and the areas painted over, without metadata,
+    and (small, undrawable)."""
+    if not edits and not areas:
         return without_metadata(data), (0, 0)
     picture = decode(data)
-    drawn = rewrite_picture(picture, edits, blackout)
+    drawn = rewrite_picture(picture, edits, blackout, areas)
     return encode(picture), drawn

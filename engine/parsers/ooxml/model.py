@@ -20,7 +20,7 @@ import datetime as dt
 import math
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 
 from lxml import etree
@@ -57,6 +57,7 @@ __all__ = [
     "Slot",
     "SlotSlice",
     "Syntax",
+    "VectorCopy",
     "add_authors",
     "add_timestamps",
     "all_xml_text",
@@ -68,6 +69,7 @@ __all__ = [
     "is_media",
     "iso_to_text",
     "media_warnings",
+    "raster_parts",
     "read_app",
     "read_core",
     "read_custom",
@@ -78,6 +80,7 @@ __all__ = [
     "serial_to_text",
     "thumbnail_warning",
     "to_document",
+    "vector_copies",
 ]
 
 W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
@@ -91,6 +94,9 @@ APP_NS = "http://schemas.openxmlformats.org/officeDocument/2006/extended-propert
 CUSTOM_NS = "http://schemas.openxmlformats.org/officeDocument/2006/custom-properties"
 VT_NS = "http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"
 CX_NS = "http://schemas.microsoft.com/office/drawing/2014/chartex"
+SVG_TYPE = "image/svg+xml"
+_SVG_BLIP = "{http://schemas.microsoft.com/office/drawing/2016/SVG/main}svgBlip"
+_EMBED = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}embed"
 THUMBNAIL_REL = "http://schemas.openxmlformats.org/package/2006/relationships/metadata/thumbnail"
 
 CORE_TYPE = "application/vnd.openxmlformats-package.core-properties+xml"
@@ -609,12 +615,59 @@ def read_media(model: OoxmlModel, name: str, ocr: OcrSource | None) -> None:
             model.image_blocks[block_id] = ImageBlock(block_id, name, block)
 
 
+def raster_parts(package: OoxmlPackage) -> list[str]:
+    """The PNG and JPEG parts, by their content: those an export writes anew. The preview
+    of the document is not among them, as it is removed."""
+    thumbnails = find_thumbnails(package)
+    return [
+        name
+        for name in package.names
+        if name not in thumbnails
+        and is_media(package, name)
+        and image_format(package.read(name)) is not None
+    ]
+
+
 def image_block_id(part: str, number: int | str) -> str:
     return f"{part}#ocr{number}"
 
 
+@dataclass(frozen=True, slots=True)
+class VectorCopy:
+    """A picture kept twice: as SVG, which Word and Excel show, and as a PNG for programs
+    that cannot. ``element`` in ``part`` refers to the SVG."""
+
+    element: etree._Element
+    part: str
+    vector: str
+    raster: str | None
+
+
+def vector_copies(package: OoxmlPackage) -> list[VectorCopy]:
+    if not any(package.content_type(name) == SVG_TYPE for name in package.names):
+        return []
+    copies = []
+    for name in package.names:
+        if not package.is_xml(name):
+            continue
+        targets = {r.id: r.target for r in package.relationships(name) if not r.external}
+        for element in package.xml(name).getroot().iter(_SVG_BLIP) if targets else ():
+            blip = next(element.iterancestors(f"{{{A_NS}}}blip"), None)
+            vector = targets.get(element.get(_EMBED, ""))
+            if blip is not None and vector is not None and package.has(vector):
+                raster = targets.get(blip.get(_EMBED, ""))
+                copies.append(VectorCopy(element, name, vector, raster))
+    return copies
+
+
 def media_warnings(model: OoxmlModel) -> list[ProcessingWarning]:
-    warnings = model.image_counts.warnings()
+    package = model.package
+    # Of an SVG only the text in it is read, as in any XML; what it draws is looked at in
+    # its PNG copy, if there is one.
+    vectors = {name for name in package.names if package.content_type(name) == SVG_TYPE}
+    vectors -= {copy.vector for copy in vector_copies(package) if copy.raster in model.rasters}
+    counts = replace(model.image_counts, not_read=model.image_counts.not_read + len(vectors))
+    warnings = counts.warnings()
     if model.rasters:
         warnings.append(metadata_warning(len(model.rasters)))
     return warnings

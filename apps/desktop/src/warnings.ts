@@ -19,22 +19,25 @@ function onPages(w: WarningLike): string {
   return `${w.pages.length === 1 ? "странице" : "страницах"} ${shown}${w.pages.length > 10 ? ", …" : ""}`;
 }
 
+/** Where the QR codes are: pages, or pictures inside a DOCX or XLSX, which have none. */
+const codesAt = (w: WarningLike) => (w.pages?.length ? onPages(w) : `изображениях в документе${n(w)}`);
+
 const ALLOW = "Экспорт возможен, только если явно разрешить оставить это как есть.";
 const AUTHORS = "их авторы заменены на «Author».";
 
 export const WARNINGS: Record<string, (w: WarningLike) => string> = {
   // not inspected
   codes_not_read: (w) =>
-    `QR-коды на ${onPages(w)} не искались: чтение превысило ограничение или прервалось. ` +
-    `Код на такой странице останется. ${ALLOW}`,
+    `QR-коды на ${codesAt(w)} не искались: чтение не удалось, превысило ограничение или ` +
+    `прервалось. Если код там есть, он останется. ${ALLOW}`,
   embedded_content: (w) => `Встроенные файлы или объекты${n(w)} проверить нельзя. ${ALLOW}`,
   image_file_not_read: () =>
     "Файл — изображение, а OCR не установлен: текст на нём нельзя найти и удалить. " +
     `${ALLOW} Изображение тогда сохраняется как есть, без метаданных.`,
   images_not_inspected: (w) =>
     `Изображения${n(w)} не проверены (OCR не установлен или формат он не читает: EMF, WMF, ` +
-    "SVG, GIF, TIFF, маски, очень большие картинки): текст на них не ищется. Проверьте их " +
-    "сами.",
+    "SVG, GIF, TIFF, маски, очень большие картинки): текст на них не ищется. QR-коды внутри " +
+    "Word и Excel ищутся только в PNG и JPEG. Проверьте их сами.",
   images_ocr_failed: (w) =>
     `Распознавание текста (OCR) не сработало на изображениях${n(w)}: их текст нельзя найти ` +
     `и удалить. ${ALLOW}`,
@@ -59,7 +62,7 @@ export const WARNINGS: Record<string, (w: WarningLike) => string> = {
     `отслеживание изменений или общий доступ в Excel и сохраните файл заново. ${ALLOW}`,
   // limited
   codes_unreadable: (w) =>
-    `На ${onPages(w)} есть похожее на QR-код место${n(w)}, прочитать его не удалось. ` +
+    `На ${codesAt(w)} есть похожее на QR-код место${w.pages?.length ? n(w) : ""}, прочитать его не удалось. ` +
     "Категория «QR-коды» выключена, поэтому оно останется. Посмотрите его сами.",
   csv_unterminated_quote: () => "Поле в кавычках не закрыто; оно прочитано до конца файла.",
   dates_without_birth_label: (w) =>
@@ -138,6 +141,9 @@ export const WARNINGS: Record<string, (w: WarningLike) => string> = {
   images_metadata_removed: (w) =>
     `Метаданные изображений${n(w)} (EXIF с местом съёмки и камерой, XMP, комментарии) ` +
     "удаляются при экспорте.",
+  images_vector_removed: (w) =>
+    `Картинки${n(w)}, в которых что-то скрыто, хранились в файле дважды: как SVG и как PNG. SVG ` +
+    "удалён, документ показывает PNG.",
   pdf_identity_removed: () =>
     "Автор, авторы примечаний, метаданные XMP и миниатюры страниц удаляются; файл " +
     "перезаписывается без истории правок.",

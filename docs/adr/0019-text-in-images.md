@@ -22,7 +22,8 @@ survived the export.
    - Images on scanned pages are already read with the whole page (ADR 0018) and are not
      read again.
    - Other image formats are counted and reported as not inspected: EMF, WMF, SVG, GIF,
-     TIFF, PDF image masks, and images too large to decode.
+     TIFF, PDF image masks, and images too large to decode. (SVG was not counted before
+     engine 0.1.9, and with a PNG copy beside it is not: ADR 0033.)
    - Without an OCR engine, an image file is a blocking warning (`image_file_not_read`).
      Images inside documents are then reported as not inspected, as before.
 2. **Blocks.** Each OCR paragraph of an image is a block of kind `image_text`. Ids:

@@ -38,4 +38,4 @@ not by editing it. Phase write-ups (`docs/architecture/`) describe what was buil
 | [0030](0030-tables-in-the-review.md) | Tables in the review, put together from cells; only what is near the view is drawn | Accepted |
 | [0031](0031-approximate-pages-of-docx.md) | Approximate pages of DOCX, from the marks Word leaves | Accepted |
 | [0032](0032-how-the-text-looks.md) | How the text looks in the review: headings, lists, bold text, pictures | Accepted |
-| [0033](0033-qr-codes.md) | QR codes on pages and in image files: read in a child process, painted over whole; hidden layers of a PDF | Accepted |
+| [0033](0033-qr-codes.md) | QR codes on pages, in image files and in pictures inside DOCX and XLSX: read in a child process, painted over whole; hidden layers of a PDF | Accepted |

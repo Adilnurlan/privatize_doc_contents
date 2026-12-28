@@ -123,7 +123,7 @@ class XlsxExporter:
                     "references and functions are unchanged.",
                 )
             )
-        media, drawn = rewrite_media(model, plan)
+        media, drawn = rewrite_media(model, plan, changed)
         return ExportResult(model.package.rebuild(changed, removed, media), warnings + drawn)
 
 
