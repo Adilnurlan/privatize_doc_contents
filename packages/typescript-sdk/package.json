@@ -3,6 +3,8 @@
   "version": "0.1.0",
   "description": "TypeScript client of the privacy engine's local API (127.0.0.1), with no dependencies",
   "private": true,
+  "license": "AGPL-3.0-only",
+  "author": "Adil Nurlan",
   "type": "module",
   "engines": { "node": ">=20" },
   "exports": {

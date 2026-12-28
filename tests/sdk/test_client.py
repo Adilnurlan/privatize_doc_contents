@@ -66,6 +66,7 @@ def test_health_and_the_engine_proves_itself(server: Server) -> None:
     assert "token" not in repr(client).lower()
 
 
+@pytest.mark.usefixtures("names_model")
 def test_analyze_review_and_redact_with_a_mapping(server: Server) -> None:
     client = _client(server)
     source = _document(server, "review.txt")
@@ -116,6 +117,7 @@ def test_analyze_review_and_redact_with_a_mapping(server: Server) -> None:
     assert error.value.code == "document_not_found"
 
 
+@pytest.mark.usefixtures("names_model")
 def test_process_in_one_step_in_both_modes(server: Server) -> None:
     client = _client(server)
     source = _document(server, "process.txt")
@@ -138,6 +140,7 @@ def test_process_in_one_step_in_both_modes(server: Server) -> None:
     assert "[KZ_IIN" not in text
 
 
+@pytest.mark.usefixtures("names_model")
 def test_painting_over_an_area_of_a_page(server: Server) -> None:
     path = server.documents / "signed.pdf"
     with pymupdf.open() as pdf:
@@ -164,6 +167,7 @@ def test_painting_over_an_area_of_a_page(server: Server) -> None:
     document.remove()
 
 
+@pytest.mark.usefixtures("names_model")
 def test_how_a_word_file_looks(server: Server) -> None:
     word = docx.Document()
     word.add_heading("Contract", 1)
@@ -181,6 +185,7 @@ def test_how_a_word_file_looks(server: Server) -> None:
     document.remove()
 
 
+@pytest.mark.usefixtures("names_model")
 def test_errors_carry_the_engines_codes(server: Server) -> None:
     client = _client(server)
     with pytest.raises(NotFound) as missing:

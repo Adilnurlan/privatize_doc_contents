@@ -14,6 +14,7 @@ item names its command; for 0.1.0, the result of that run.
 | Rust | `cd apps/desktop/src-tauri && cargo fmt --check && cargo clippy --offline --all-targets && cargo test --offline` | 13 passed (1 needs a running engine); clippy clean |
 | Models pinned | `uv run --no-sync python scripts/pin_models.py` after a model changed; `engine/models/release_models.json` committed | unchanged since step 7 |
 | Detection quality | `scripts/benchmark.py`, `--generated held-out`, `benchmark_documents.py`, `benchmark_ocr.py --split held-out`, `eval_russian_ner.py` | `docs/security/mvp-security-report.md` |
+| Licences of others | `uv run --no-sync python scripts/list_third_party.py --check` | not yet |
 | Hostile documents | `uv run --no-sync python scripts/fuzz_documents.py --cases 60` | 1 080 cases over 18 seeds, 0 failed |
 
 ## Building
@@ -39,10 +40,12 @@ item names its command; for 0.1.0, the result of that run.
 
 Building is not blocked by these. Giving the application to anyone else is.
 
-- [ ] **The PyMuPDF licence.** PyMuPDF is AGPL-3.0 or commercial from Artifex
-  ([ADR 0007](adr/0007-pymupdf-redaction.md)). Giving the application to others means
-  either publishing its full source under the AGPL or buying Artifex's licence. The
-  project owner decides.
+- [x] **The PyMuPDF licence.** The project is under the AGPL-3.0 since 2026-12-28
+  ([ADR 0036](adr/0036-licence.md)). An application given to others comes with a link to its
+  source at that version.
+- [ ] **Licence texts in the application.** The packaged engine holds those of its Python
+  packages. Those of the npm packages in the window and of the Rust crates are not in the
+  `.app` yet (`THIRD_PARTY.md` names them).
 - [ ] **Notarization.** It needs an Apple Developer account and a Developer ID
   signature. Until then, Gatekeeper refuses the first start on another Mac: System
   Settings → Privacy & Security → "Open Anyway", once.
@@ -327,4 +330,4 @@ its place; corrected in the test, then 30 of 30 under load.
 ## Afterwards
 
 * Tag the release commit: `git tag -a v0.1.0 -m "MVP 0.1.0"`, then `git push origin v0.1.0`.
-* No GitHub release with the `.dmg` while the licence is open.
+* No GitHub release with the `.dmg` before "Blocking distribution" is settled.

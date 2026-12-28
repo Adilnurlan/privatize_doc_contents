@@ -134,8 +134,8 @@ then refuse the export, as before.
 - **Licences.** `THIRD_PARTY.md` lists every package in the application.
   - PyMuPDF is **AGPL-3.0** or commercial ([ADR 0007](0007-pymupdf-redaction.md)).
     Giving the application to others means either publishing its source under the
-    AGPL or buying Artifex's licence. **This is open, and it blocks distribution, not
-    the build.**
+    AGPL or buying Artifex's licence. Settled by [ADR 0036](0036-licence.md): the
+    project is under the AGPL-3.0.
   - The Kazakh model's licence (CC-BY-4.0) needs its attribution: `MODEL_CARD.md` and
     the manifest travel in the pack.
 - **When the models change.** `scripts/pin_models.py` writes the new list, and the

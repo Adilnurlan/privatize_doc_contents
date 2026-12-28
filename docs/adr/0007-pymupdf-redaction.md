@@ -1,6 +1,7 @@
 # 0007. PDF: PyMuPDF with real redaction, pinned below 2
 
-Status: accepted, 2026-12-22 (Phase 2). The licence question is open.
+Status: accepted, 2026-12-22 (Phase 2). The licence question was open until
+[ADR 0036](0036-licence.md).
 
 ## Context
 

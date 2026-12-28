@@ -2,7 +2,8 @@
 name = "privacy-engine-desktop"
 version = "0.10.1"
 description = "Desktop application of the local-first privacy engine"
-authors = []
+authors = ["Adil Nurlan"]
+license = "AGPL-3.0-only"
 edition = "2024"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html

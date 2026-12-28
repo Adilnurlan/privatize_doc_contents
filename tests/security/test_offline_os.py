@@ -129,6 +129,7 @@ def _get(port: int, token: str, path: str, body: dict[str, object] | None = None
 @macos
 @pytest.mark.models
 @pytest.mark.enable_socket
+@pytest.mark.usefixtures("names_model")
 def test_the_engine_serves_from_its_sandbox_as_the_application_starts_it(
     tmp_path: Path,
 ) -> None:

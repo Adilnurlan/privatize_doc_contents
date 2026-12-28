@@ -1,31 +1,102 @@
-# privacy-engine
+# Privacy Engine
 
-Local-first engine that detects and removes personal and confidential information
-from documents before they are shared with external AI services.
+Hides personal and confidential information in your documents before you send them to an AI
+service or to anyone else. **Everything happens on your own computer**: no document, no
+name found in it and no table of replacements is sent anywhere.
 
-All processing runs on the local machine. No document content, detection result
-or mapping is sent over the network: the CLI blocks network access for its whole
-process before doing anything else, and on macOS the desktop application runs the
-engine in the operating system's sandbox, where the kernel refuses every connection
-but answers on loopback.
+![The review: the page as it is on the left, as it will be in the file on the right](docs/images/review.png)
 
-Status: MVP 0.1.0, Phases 1 to 5 built:
+*An invented contract. On the left the page as it is, on the right as it will be in the file.*
 
-* the text engine;
-* documents (TXT, CSV, DOCX, XLSX, PDF; PNG and JPEG images) and the categories below;
-* the desktop application and the local API;
-* multilingual support: Russian and Kazakh names, Kazakh in Latin letters, identifiers of
-  Kazakhstan and Russia, OCR of scans and images, languages mixed inside a sentence;
-* security: mappings encrypted on the device, defences against hostile documents, the
-  offline behaviour checked by the operating system;
-* the Python and TypeScript SDKs;
-* the packaged application for macOS on Apple silicon (`.app`, `.dmg`), with the models
-  as a separate, checked file.
+* **Documents:** PDF, Word (DOCX), Excel (XLSX), CSV, plain text, PNG and JPEG images; scans
+  are read with OCR.
+* **Languages:** English, Russian and Kazakh, also mixed in one document.
+* **What it finds:** names, phones, e-mails, addresses, dates of birth, IIN, BIN and other
+  identifiers of Kazakhstan and Russia, bank accounts and cards, IP addresses, companies, QR
+  codes. [The full list](#what-it-detects).
+* **You decide:** every value found is shown, and can be kept, changed or added to. Signatures
+  and stamps are painted over with the mouse.
+* **Removed, not covered:** the text is cut out of the file, and the result is searched again
+  before it is written.
+* **There and back:** the names can be put back into the AI's answer.
 
-Measured security and quality, and their limits: `docs/security/mvp-security-report.md`.
-How a release is built and checked, and what still blocks giving it to others (the
-PyMuPDF licence, notarization): `docs/release-checklist.md`. See `CLAUDE.md` for
-requirements.
+**No program finds everything.** Look through the result before you share it. What was
+measured, and where it is weak: [quality and security report](docs/security/mvp-security-report.md).
+
+## Try it
+
+There is no ready installer yet: the program is built from its source, with a terminal.
+
+You need:
+
+* a **Mac with Apple silicon** and macOS 11 or later. The program was made and tested there
+  only; Linux and Windows were not tried;
+* [uv](https://docs.astral.sh/uv/getting-started/installation/) (it brings the right Python);
+* for the window: [Node.js](https://nodejs.org) 22, [Rust](https://rustup.rs) and Apple's
+  command line tools (`xcode-select --install`);
+* about 8 GB of free disk while the model is prepared.
+
+**1. The engine**
+
+```bash
+git clone https://github.com/Adilnurlan/privatize_doc_contents.git
+cd privatize_doc_contents
+uv sync
+```
+
+**2. The model for names**, once. It downloads 2.3 GB and makes a file of 0.6 GB from it:
+
+```bash
+uv sync --group export
+uv run --no-sync python scripts/export_kazakh_ner.py
+uv sync                      # removes what only this step needed
+```
+
+The original stays in `~/.cache/huggingface` and is not needed any more.
+
+**3. Reading scans and pictures** (optional, needs [Homebrew](https://brew.sh)). Without it,
+scans and image files are refused:
+
+```bash
+brew install tesseract
+uv run --no-sync python scripts/install_ocr_models.py      # 38 MB
+```
+
+**4. Check, and try it on an invented contract:**
+
+```bash
+uv run privacy-engine doctor                               # ends with "ok"
+uv run privacy-engine process docs/manual-testing/contract.txt -o contract.hidden.txt
+cat contract.hidden.txt
+```
+
+**5. The window** (in Russian):
+
+```bash
+cd apps/desktop
+npm install
+npm run tauri dev            # the first start takes a few minutes
+```
+
+![The first screen: drop files here, and what was found in them](docs/images/dashboard.png)
+
+After step 3 the internet is not needed any more. To make a `.app` you can start without a
+terminal, see [Building the application](#building-the-application-macos-apple-silicon).
+
+**On another computer** the models can be taken along as one file, without the download:
+
+```bash
+uv run privacy-engine models pack privacy-engine-models.tar      # where they are installed
+uv run privacy-engine models install privacy-engine-models.tar   # every file checked
+```
+
+## How far it is
+
+Version 0.10.1. It works from end to end: the engine, the window, a local API and SDKs for
+Python and TypeScript. The engine blocks the network for itself, and on macOS the window
+starts it in the system's sandbox, where the kernel refuses every connection but answers on
+this computer. Plans and what was built: `docs/architecture`; why it is built so:
+[`docs/adr`](docs/adr/README.md); releases: `docs/release-checklist.md`.
 
 ## What it detects
 
@@ -63,28 +134,6 @@ Languages: English, Russian, Kazakh, also mixed inside one document and inside o
 sentence (a Russian name in an English line is read by the Russian model). Kazakh in the Latin
 alphabet (the 2021 and the 2018 versions) is recognised as Kazakh and read through its
 Cyrillic transliteration; the found values are shown and replaced in the original text.
-
-## Install
-
-```bash
-uv sync                                   # dependencies and spaCy pipelines
-# Kazakh NER model, once (needs network, ~2.3 GB download):
-uv sync --group export
-uv run --no-sync python scripts/export_kazakh_ner.py
-uv sync                                   # drop the export-only packages again
-# OCR of scanned pages and images (optional; without it scans and image files refuse
-# the export, and images in documents are reported as not inspected):
-brew install tesseract
-uv run --no-sync python scripts/install_ocr_models.py   # kaz/rus/eng models, ~38 MB
-uv run privacy-engine doctor              # everything present and verified?
-```
-
-On another computer, the models come as one file (no download, ADR 0027):
-
-```bash
-uv run privacy-engine models pack privacy-engine-models.tar      # where they are installed
-uv run privacy-engine models install privacy-engine-models.tar   # every file checked
-```
 
 ## Use
 
@@ -249,8 +298,8 @@ The packaged engine is the project's Python with the locked packages, and needs 
 installer: install a model pack in "Настройки → Модели". OCR also needs
 `brew install tesseract`. The application is ad-hoc signed, not notarized: on another
 Mac, open it once through System Settings → Privacy & Security → "Open Anyway".
-Before giving it to anyone, settle PyMuPDF's licence (AGPL-3.0 or commercial,
-`docs/adr/0007-pymupdf-redaction.md`).
+Before giving a built application to others, see "Blocking distribution" in
+`docs/release-checklist.md`.
 
 ## Development
 
@@ -296,3 +345,16 @@ The benchmarks use synthetic data only (`tests/fixtures/corpus` and documents ge
 by `engine/evaluation/generator.py`); their scores describe that data, not real
 documents. Public datasets (KazNERD, FactRuEval-2016) are evaluated by
 `scripts/eval_kazakh_ner.py` and `scripts/eval_russian_ner.py` and are not stored here.
+
+## Contributing, security, licence
+
+* How to report a bug or change something: [CONTRIBUTING.md](CONTRIBUTING.md). **Never put
+  real documents or data in an issue.**
+* A value left in an exported file, or anything that leaves the computer:
+  [SECURITY.md](SECURITY.md), privately.
+* Copyright (C) 2026 Adil Nurlan. The program is free software under the
+  [GNU Affero General Public License, version 3](LICENSE): anyone may use, change and share it;
+  who shares a changed version, or offers one over a network, shares its source too. It comes
+  without any warranty. Why this licence: [ADR 0036](docs/adr/0036-licence.md).
+* Software and models of others, with their licences and authors:
+  [THIRD_PARTY.md](THIRD_PARTY.md).

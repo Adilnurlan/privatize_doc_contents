@@ -12,7 +12,7 @@ not by editing it. Phase write-ups (`docs/architecture/`) describe what was buil
 | [0004](0004-verify-before-writing.md) | Every output is verified before it is written | Accepted |
 | [0005](0005-parser-exporter-surfaces.md) | Per format: parser, exporter and verification surfaces around one IR | Accepted |
 | [0006](0006-ooxml-patched-in-place.md) | DOCX and XLSX are patched in place, not saved by python-docx or openpyxl | Accepted |
-| [0007](0007-pymupdf-redaction.md) | PDF: PyMuPDF with real redaction, pinned below 2 | Accepted (licence open) |
+| [0007](0007-pymupdf-redaction.md) | PDF: PyMuPDF with real redaction, pinned below 2 | Accepted; licence: 0036 |
 | [0008](0008-uninspectable-content-blocks-export.md) | Content that cannot be inspected blocks the export | Accepted |
 | [0009](0009-identity-metadata.md) | Identity metadata is removed; author names are candidates | Accepted |
 | [0010](0010-reports-without-values.md) | Reports carry counts and warnings, never values | Accepted |
@@ -41,3 +41,4 @@ not by editing it. Phase write-ups (`docs/architecture/`) describe what was buil
 | [0033](0033-qr-codes.md) | QR codes on pages, in image files and in pictures inside DOCX and XLSX: read in a child process, painted over whole; hidden layers of a PDF | Accepted |
 | [0034](0034-tables-of-a-pdf.md) | Tables of a PDF, put together from the lines on the page and read cell by cell | Accepted |
 | [0035](0035-reading-ahead.md) | The names' model reads several texts at once | Accepted |
+| [0036](0036-licence.md) | The project is under the AGPL-3.0; licences of others listed | Accepted |

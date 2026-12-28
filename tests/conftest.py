@@ -12,7 +12,13 @@ from presidio_analyzer import LocalRecognizer, RecognizerResult
 from engine.config import EngineSettings
 from engine.core.detection.analyzer import Analyzer
 from engine.core.detection.models import DetectionMethod
-from engine.models.registry import MODELS_DIR_ENV, models_dir
+from engine.models.registry import (
+    KAZAKH_NER,
+    MODELS_DIR_ENV,
+    ModelNotInstalledError,
+    models_dir,
+    verify_model_dir,
+)
 from engine.ocr import OCR_DISABLED_ENV
 from engine.paths import HOME_ENV
 from engine.recognizers.base import DETECTION_METHOD_KEY
@@ -90,3 +96,13 @@ def _private_data_of_the_test(
 def analyzer() -> Analyzer:
     """Analyzer with the real spaCy pipelines and a fake Kazakh NER."""
     return Analyzer(EngineSettings(), kazakh_ner_factory=FakeKazakhNer)
+
+
+@pytest.fixture(scope="session")
+def names_model() -> None:
+    """Skips a test that starts the whole engine where the XLM-R model is not installed: on
+    a new computer, and in the automatic tests. A damaged model is still a failure."""
+    try:
+        verify_model_dir(_MODELS / KAZAKH_NER.directory)
+    except ModelNotInstalledError:
+        pytest.skip("XLM-R NER model not installed (scripts/export_kazakh_ner.py)")

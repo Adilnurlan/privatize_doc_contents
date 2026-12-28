@@ -1,0 +1,72 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+# While the repository is private, macOS minutes are paid for tenfold: only on request
+# (Actions → tests → Run workflow). Once it is public, on every push and pull request.
+#
+# The models are not downloaded here. The tests that need them are skipped, and are run
+# before a release on a computer that has them (docs/release-checklist.md).
+
+jobs:
+  engine:
+    if: ${{ !github.event.repository.private || github.event_name == 'workflow_dispatch' }}
+    runs-on: macos-15
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: documents
+            tests: tests/documents
+          - part: everything else
+            tests: tests --ignore=tests/documents
+    name: engine, ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: uv sync --locked
+      - run: uv run --no-sync pytest ${{ matrix.tests }}
+
+  application:
+    if: ${{ !github.event.repository.private || github.event_name == 'workflow_dispatch' }}
+    runs-on: macos-15
+    timeout-minutes: 45
+    name: lint, types, window, SDK, Rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: uv sync --locked
+      - run: uv run --no-sync ruff check .
+      - run: uv run --no-sync ruff format --check engine tests scripts packages
+      - run: uv run --no-sync mypy
+      - name: TypeScript SDK
+        working-directory: packages/typescript-sdk
+        run: npm ci && npm run typecheck && npm test
+      - name: Window
+        working-directory: apps/desktop
+        run: npm ci && npm run typecheck && npm test && npm run build
+      - name: Rust
+        working-directory: apps/desktop/src-tauri
+        run: cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked

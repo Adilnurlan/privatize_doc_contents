@@ -29,6 +29,10 @@ sys.path.insert(0, str(ROOT))
 
 from engine.models.registry import KAZAKH_NER, MANIFEST, models_dir  # noqa: E402
 
+# The commit this release was measured with. With the locked packages the export gives the
+# files of engine/models/release_models.json, byte for byte.
+REVISION = "11a9cc854f82546f5f03850178b015e344f08dc1"
+
 SAMPLES = [
     "Қазақстан Республикасының Президенті Қасым-Жомарт Тоқаев Астанада сөз сөйледі.",
     "Нұрлан Әбдіқадыров пен Айгүл Серікқызы 2020 жылы Алматыда кездесті.",
@@ -55,18 +59,18 @@ def sha256(path: Path) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--revision", help="Hugging Face commit to pin (default: current main)")
+    parser.add_argument("--revision", default=REVISION, help="Hugging Face commit")
     parser.add_argument("--output", type=Path, default=models_dir() / KAZAKH_NER.directory)
     args = parser.parse_args()
 
     import numpy as np
     import onnxruntime as ort
     import torch
-    from huggingface_hub import HfApi, snapshot_download
+    from huggingface_hub import snapshot_download
     from onnxruntime.quantization import QuantType, quantize_dynamic
     from transformers import AutoModelForTokenClassification, AutoTokenizer
 
-    revision = args.revision or HfApi().model_info(KAZAKH_NER.source_repo).sha
+    revision = args.revision
     print(f"source: {KAZAKH_NER.source_repo}@{revision}")
     source = Path(
         snapshot_download(KAZAKH_NER.source_repo, revision=revision, allow_patterns=DOWNLOAD)

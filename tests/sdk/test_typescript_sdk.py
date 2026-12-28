@@ -59,6 +59,7 @@ def test_the_sdk_on_its_own() -> None:
 @needs_node
 @pytest.mark.models
 @pytest.mark.enable_socket
+@pytest.mark.usefixtures("names_model")
 def test_the_sdk_against_a_real_engine(server: Server) -> None:
     done = _node_test(
         ["test/engine.test.ts"],
