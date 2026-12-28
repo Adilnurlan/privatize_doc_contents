@@ -273,6 +273,29 @@ damaged files with codes, none failed. The built application was started by hand
 a browser, not in the application. Not run again: the benchmarks (no recognizer or model
 changed). Not tried: a photo or a scan of a printed code, only drawn ones.
 
+## 0.10.0 (2026-12-28)
+
+QR codes in the PNG and JPEG pictures inside a DOCX or XLSX are found, shown and painted over
+in the picture itself (ADR 0033). **A picture that Word keeps both as SVG and as PNG had only
+its PNG changed, while Word shows the SVG: what was hidden in it could still be seen.** Now
+the SVG is removed then. A DOCX or XLSX with such pictures, exported before, should be
+exported again. The engine is 0.1.9; no new packages. The model pack is that of 0.1.0.
+
+| File | Size | SHA-256 |
+| --- | --- | --- |
+| `Privacy Engine_0.10.0_aarch64.dmg` | 225 029 877 bytes | `61c530523ec880b88d4bbb016cb8d68758bfddeade99f225e590b274b52a6dc2` |
+| the packaged engine (`bundle.json`, `bundle_digest`) | 13 937 files | `766f65439d9ec2f7d015daa2b52a6569cc961123c646bc31bc1fd2aa413950da` |
+
+Run for it: pytest, 2264 passed; lint and types clean; the window's types, 69 unit and 56
+end-to-end tests; Rust, 13 passed, clippy clean; the bundle, 9 of 9; the SDKs against the
+packaged engine, 78 of 78; the offline check of the packaged application (quick), passed;
+the signature; the packaged engine paints over codes in a PDF, a PNG, a DOCX and an XLSX,
+also inside the application's sandbox; 240 damaged DOCX and XLSX files with codes, none
+failed. The built application was started by hand on 2026-12-28: `/health` ok, engine 0.1.9,
+offline and sandboxed. Its window was tried only in a browser, not in the application. Not
+run again: the benchmarks (no recognizer or model changed). Not tried: a file saved by Word
+or Excel itself, with an SVG or without, and a photo of a printed code.
+
 ## Afterwards
 
 * Tag the release commit: `git tag -a v0.1.0 -m "MVP 0.1.0"`, then `git push origin v0.1.0`.
