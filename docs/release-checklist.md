@@ -296,6 +296,34 @@ offline and sandboxed. Its window was tried only in a browser, not in the applic
 run again: the benchmarks (no recognizer or model changed). Not tried: a file saved by Word
 or Excel itself, with an SVG or without, and a photo of a printed code.
 
+## 0.10.1 (2026-12-28)
+
+The six bugs of the first manual test (`docs/manual-testing/bugs.md`). **The export check
+said "passed" while a hidden phone number was still in the file, when it was broken over two
+lines with another number under it; the same held for an e-mail address or a company's name
+broken over a line.** A PDF with a narrow table, exported before, should be exported again.
+Tables of a PDF are read cell by cell (ADR 0034), column titles like "ИИН" stay, a first
+name alone gets its person's placeholder in every case, a password is named as the reason of
+a refusal, and 70 pages take 24 s instead of 35 s (ADR 0035). The engine is 0.1.10; no new
+packages. The SDKs know the code `password_protected`. The model pack is that of 0.1.0.
+
+| File | Size | SHA-256 |
+| --- | --- | --- |
+| `Privacy Engine_0.10.1_aarch64.dmg` | 225 041 726 bytes | `18ccb127f34f38d590a94bd0c3430e8f62aec9350f7c1bfd40ad6d2302224123` |
+| the packaged engine (`bundle.json`, `bundle_digest`) | 13 939 files | `808772d6d3f89cf5530393e04d6f040a517b225ec7924fbaf7bf70db25035383` |
+
+Run for it: pytest, 2329 passed; lint and types clean; the window's types, 69 unit and 57
+end-to-end tests; Rust, 13 passed, clippy clean; the bundle, 9 of 9; the SDKs against the
+packaged engine, 78 of 78; the offline check of the packaged application (quick), passed;
+the signature; damaged PDF and DOCX files, none failed. The benchmarks against 0.10.0: the
+corpus, the held-out split and OCR the same; the documents the same, without the 6 false
+replacements of the title "ИИН". The packaged engine replaced everything it should in the
+files of the manual test. The built application was started on 2026-12-28: `/health` ok,
+engine 0.1.10, offline and sandboxed. Its window was tried only in a browser, not in the
+application. Not run again: FactRuEval, whose texts are no longer on this computer. One
+end-to-end test failed once under load: it scrolled by script while the window still held
+its place; corrected in the test, then 30 of 30 under load.
+
 ## Afterwards
 
 * Tag the release commit: `git tag -a v0.1.0 -m "MVP 0.1.0"`, then `git push origin v0.1.0`.
