@@ -1,3 +1,4 @@
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { DOCUMENTS } from "./environment";
@@ -10,6 +11,37 @@ test("a category turned off is not looked for", async ({ app }) => {
   const card = await app.analyzed(join(DOCUMENTS, "contract.txt"), "contract.txt");
   await expect(card).toContainText("ИИН: 1");
   await expect(card).not.toContainText("IP-адреса");
+});
+
+test("categories that came with an update are on, those turned off before stay off", async ({ app }) => {
+  // What 0.10.2 kept after IP addresses were turned off.
+  const older = ["PERSON", "KZ_IIN", "KZ_BIN", "PHONE_NUMBER", "EMAIL_ADDRESS", "ORGANIZATION"];
+  await app.page.evaluate(
+    (entities) => localStorage.setItem("privacy-engine.settings.v1", JSON.stringify({ entities })),
+    older,
+  );
+  await app.page.reload();
+  await expect(app.page.getByText("Движок работает")).toBeVisible();
+  writeFileSync(join(DOCUMENTS, "car.txt"), "Госномер 482 KBN 02, сервер 10.20.30.40.\n");
+  const card = await app.analyzed(join(DOCUMENTS, "car.txt"), "car.txt");
+  await expect(card).toContainText("Госномера: 1");
+  await expect(card).not.toContainText("IP-адреса");
+
+  await app.go("Настройки");
+  await expect(app.page.getByLabel("Госномера")).toBeChecked();
+  await expect(app.page.getByLabel("Техпаспорта")).toBeChecked();
+  await expect(app.page.getByLabel("IP-адреса")).not.toBeChecked();
+  // Turned off by the person now, it stays off.
+  await app.page.getByLabel("Госномера").uncheck();
+  const kept = await app.page.evaluate(() => localStorage.getItem("privacy-engine.settings.v1"));
+  // What there was to choose from: the next update's categories are told by it.
+  expect(JSON.parse(kept ?? "").known).toEqual(expect.arrayContaining(["BIC", "IP_ADDRESS", "VEHICLE_PLATE"]));
+  await app.page.reload();
+  await expect(app.page.getByText("Движок работает")).toBeVisible();
+  await app.go("Настройки");
+  await expect(app.page.getByLabel("Госномера")).not.toBeChecked();
+  await expect(app.page.getByLabel("Техпаспорта")).toBeChecked();
+  await expect(app.page.getByLabel("IP-адреса")).not.toBeChecked();
 });
 
 test("the settings say where any other text is hidden", async ({ app }) => {

@@ -351,7 +351,9 @@ on a PDF of twelve pages), `e2e/tables.spec.ts` (4), `e2e/word-pages.spec.ts` (3
 | `src/paths.ts` | file names; the suggested output next to the source |
 
 * **Settings** are preferences only: the categories to look for (the engine's defaults
-  until changed; at least one), the replacement mode (placeholders or blackout) and what
+  until changed; at least one; since 2026-12-29 the list also says what there was to choose
+  from, so a category that comes with an update is on, and one turned off stays off), the
+  replacement mode (placeholders or blackout) and what
   to do with unreviewed detections (replace them, or refuse the export). They are kept in
   the window's local storage, so they survive a restart; no document, value or file
   name is. Categories apply to documents added afterwards. The screen also says what is

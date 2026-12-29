@@ -20,7 +20,7 @@ import { deleteAllMappings, useRefreshMappings } from "../../api/mappings";
 import type { Health } from "../../api/types";
 import { modelLines } from "../../models";
 import { OTHER } from "../../review/model";
-import { mappingDays, type Mode, type PendingPolicy, type Settings } from "../../settings";
+import { categories, mappingDays, type Mode, type PendingPolicy, type Settings } from "../../settings";
 import { entityName, errorText, t } from "../../strings";
 
 interface Props {
@@ -33,12 +33,13 @@ interface Props {
 
 export function SettingsScreen({ settings, onChange, health, types, onEngineRestarted }: Props) {
   const [empty, setEmpty] = useState(false);
-  const chosen = new Set(settings.entities ?? health?.default_entity_types ?? []);
+  const defaults = health?.default_entity_types ?? [];
+  const chosen = new Set(categories(settings, defaults) ?? defaults);
 
   const toggle = (type: string, on: boolean) => {
     const next = types.filter((x) => (x === type ? on : chosen.has(x)));
     setEmpty(next.length === 0);
-    if (next.length > 0) onChange({ entities: next });
+    if (next.length > 0) onChange({ entities: next, known: types });
   };
 
   return (
@@ -73,7 +74,7 @@ export function SettingsScreen({ settings, onChange, health, types, onEngineRest
             disabled={settings.entities === null}
             onClick={() => {
               setEmpty(false);
-              onChange({ entities: null });
+              onChange({ entities: null, known: null });
             }}
           >
             {t.settings.defaults}

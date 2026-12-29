@@ -18,7 +18,7 @@ import { ReviewScreen } from "./components/review/ReviewScreen";
 import { SettingsScreen } from "./components/settings/SettingsScreen";
 import { ThemeToggle } from "./components/ThemeToggle";
 import { fileName } from "./paths";
-import { useSettings } from "./settings";
+import { categories, useSettings } from "./settings";
 import { t } from "./strings";
 
 const SCREENS = [
@@ -54,19 +54,22 @@ export default function App() {
 
   const addFiles = useCallback(
     (paths: string[]) => {
+      // Files are taken only while the engine is ready.
+      const defaults = engine.kind === "ready" ? engine.health.default_entity_types : [];
+      const entities = categories(settings, defaults);
       for (const path of paths) {
         const key = crypto.randomUUID();
         setUploads((list) => [
           { key, path, name: fileName(path), jobId: null, documentId: null, error: null },
           ...list,
         ]);
-        analyze(path, settings.entities).then(
+        analyze(path, entities).then(
           (accepted) => update(key, { jobId: accepted.job_id, documentId: accepted.document_id }),
           (error: unknown) => update(key, { error: errorBody(error) }),
         );
       }
     },
-    [update, settings.entities],
+    [update, settings, engine],
   );
 
   const remove = useCallback((upload: Upload) => {
