@@ -17,7 +17,7 @@ import {
 
 import { errorBody } from "../../api/client";
 import { type After, usePagePicture, useSettled } from "../../api/review";
-import type { DetectedEntity, Layout, PageArea, PageSize } from "../../api/types";
+import type { DetectedEntity, Layout, PageArea, PageSize, Place } from "../../api/types";
 import {
   between,
   bigEnough,
@@ -35,9 +35,11 @@ import {
   resized,
 } from "../../review/areas";
 import { isHidden, type ValueGroup } from "../../review/model";
+import type { Hit, HitState } from "../../review/search";
 import type { Mode } from "../../settings";
 import { entityName, errorText, t } from "../../strings";
 import { place } from "./place";
+import type { Now } from "./Search";
 import { Thumbnails } from "./Thumbnails";
 import { currentOf, Occurrences, PageNumber, type Target, usePages, useSmallPages } from "./toolbar";
 import { useNear } from "./useNear";
@@ -51,6 +53,14 @@ const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5];
 /** A pointer that moved less than this (in pixels) clicked. */
 const CLICK = 4;
 const NO_MARKS: Mark[] = [];
+const NO_HITS: HitMark[] = [];
+
+/** A line of a place of the search on a page. */
+interface HitMark {
+  index: number;
+  state: HitState;
+  place: Place;
+}
 
 /** The area chosen, and the page it is shown chosen on (one may be on every page). */
 export interface AreaTarget {
@@ -74,6 +84,12 @@ interface Props {
   busy: boolean;
   areas: PageArea[];
   area: AreaTarget | null;
+  /** The places of the search: what becomes of each, where it is (once known), and the
+   * one to show. */
+  hits: readonly Hit[];
+  states: readonly HitState[];
+  places: readonly Place[][] | null;
+  now: Now | null;
   mode: Mode;
   onMode: (mode: Mode) => void;
   onArea: (area: AreaTarget | null) => void;
@@ -90,7 +106,7 @@ interface Props {
  * are painted over. */
 export function PageView(props: Props) {
   const { documentId, layout, entities, group, target, busy, areas, area, onArea, onPaint, onRemoveArea } = props;
-  const { mode, onMode, onPick, onStep, onHideHere, onSeen, children } = props;
+  const { hits, states, places, now, mode, onMode, onPick, onStep, onHideHere, onSeen, children } = props;
   const scroller = useRef<HTMLDivElement>(null);
   const [painting, setPainting] = useState(true);
   const [zoom, setZoom] = useState(1);
@@ -106,7 +122,20 @@ export function PageView(props: Props) {
   const { page, seen, look, onScroll, toPage, turn } = usePages(scroller, documentId, numbers, HEADS, onSeen, 0.4);
   const marks = useMemo(() => marksByPage(entities, layout.places), [entities, layout.places]);
   const current = currentOf(group, target);
-  const nowhere = current !== null && (layout.places[current.id] ?? []).length === 0;
+  const hitMarks = useMemo(() => {
+    const result = new Map<number, HitMark[]>();
+    places?.forEach((lines, index) => {
+      for (const at of lines) {
+        const list = result.get(at.page) ?? [];
+        result.set(at.page, list);
+        list.push({ index, state: states[index], place: at });
+      }
+    });
+    return result;
+  }, [places, states]);
+  const nowhere =
+    (current !== null && (layout.places[current.id] ?? []).length === 0) ||
+    (now !== null && places !== null && places[now.index]?.length === 0);
 
   // --- how wide a page is on screen: its picture is asked for that sharp
   const [room, setRoom] = useState(0);
@@ -142,6 +171,15 @@ export function PageView(props: Props) {
     });
     return () => cancelAnimationFrame(frame);
   }, [target]);
+  // The place of the search, once it is known where that is.
+  const known = places !== null && places.length === hits.length;
+  useEffect(() => {
+    if (now === null || !known) return;
+    const frame = requestAnimationFrame(() => {
+      scroller.current?.querySelector(".found.now")?.scrollIntoView({ block: "center" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [now, known]);
   const chosen = areas.find((a) => a.id === area?.id) ?? null;
   useEffect(() => {
     if (area?.from !== "list" || chosen === null) return;
@@ -151,26 +189,26 @@ export function PageView(props: Props) {
   }, [area, chosen, page, onArea, toPage]);
 
   // --- the handlers the pages get stay the same, so that only a changed page is redrawn
-  const now = useRef({ areas, onPaint, onArea, onPick, onRemoveArea });
-  now.current = { areas, onPaint, onArea, onPick, onRemoveArea };
+  const latest = useRef({ areas, onPaint, onArea, onPick, onRemoveArea });
+  latest.current = { areas, onPaint, onArea, onPick, onRemoveArea };
   const pages = layout.pages.length;
   const { small, button: smallButton } = useSmallPages(pages);
   const handlers = useMemo<SheetHandlers>(
     () => ({
-      select: (id, on) => now.current.onArea(id === null ? null : { id, page: on, from: "page" }),
-      pick: (id) => now.current.onPick(id),
+      select: (id, on) => latest.current.onArea(id === null ? null : { id, page: on, from: "page" }),
+      pick: (id) => latest.current.onPick(id),
       add: (box, on) => {
         const next: PageArea = { id: crypto.randomUUID(), page: on, ...box };
-        now.current.onPaint([...now.current.areas, next], t.review.painted(on));
-        now.current.onArea({ id: next.id, page: on, from: "page" });
+        latest.current.onPaint([...latest.current.areas, next], t.review.painted(on));
+        latest.current.onArea({ id: next.id, page: on, from: "page" });
       },
-      change: (next, message) => now.current.onPaint(replaced(now.current.areas, next), message),
+      change: (next, message) => latest.current.onPaint(replaced(latest.current.areas, next), message),
       spread: (chosen, on) =>
-        now.current.onPaint(
-          replaced(now.current.areas, { ...chosen, page: chosen.page === null ? on : null }),
+        latest.current.onPaint(
+          replaced(latest.current.areas, { ...chosen, page: chosen.page === null ? on : null }),
           chosen.page === null ? t.review.paintedHere(on) : t.review.paintedEverywhere(pages),
         ),
-      remove: (removed) => now.current.onRemoveArea(removed),
+      remove: (removed) => latest.current.onRemoveArea(removed),
     }),
     [pages],
   );
@@ -278,6 +316,8 @@ export function PageView(props: Props) {
                 size={size}
                 width={width}
                 marks={marks.get(i + 1) ?? NO_MARKS}
+                hits={hitMarks.get(i + 1) ?? NO_HITS}
+                now={hitMarks.get(i + 1)?.some((h) => h.index === now?.index) ? now!.index : null}
                 currentId={current?.id ?? null}
                 areas={byPage[i]}
                 selected={chosen !== null && area?.page === i + 1 ? chosen.id : null}
@@ -349,6 +389,8 @@ interface SheetProps {
   size: PageSize;
   width: number;
   marks: Mark[];
+  hits: HitMark[];
+  now: number | null;
   currentId: string | null;
   areas: PageArea[];
   selected: string | null;
@@ -369,7 +411,7 @@ interface Gesture {
 
 function PageSheet(props: SheetProps) {
   const { side, acting, near, after, settled } = props;
-  const { documentId, number, pages, size, width, marks, currentId, areas, selected, painting, on } = props;
+  const { documentId, number, pages, size, width, marks, hits, now, currentId, areas, selected, painting, on } = props;
   const sheet = useRef<HTMLDivElement>(null);
   const done = side === "after";
   const picture = usePagePicture(
@@ -484,6 +526,14 @@ function PageSheet(props: SheetProps) {
           data-entity={entity.id}
           data-hidden={isHidden(entity)}
           title={`${entityName(entity.entity_type)}: ${t.review.state[isHidden(entity) ? "all" : "none"]}`}
+        />
+      ))}
+      {hits.map(({ index, state, place: at }, i) => (
+        <span
+          key={`hit ${i}`}
+          className={index === now ? "found now" : "found"}
+          style={place(at)}
+          data-state={state}
         />
       ))}
       {areas.map((area) => (
@@ -641,6 +691,12 @@ const PAPER = {
   "& .mark[data-hidden=false]": { borderBottom: "1.5px dotted #555e68" },
   "& .mark.on": { mixBlendMode: "normal", backgroundColor: "transparent", boxShadow: "0 0 0 2px var(--joy-palette-primary-solidBg)" },
   "& .mark.on[data-hidden=true]": { backgroundColor: "#ffc56b66" },
+  "& .found": { position: "absolute", pointerEvents: "none", borderRadius: "2px", mixBlendMode: "multiply", backgroundColor: "#b9d8f8" },
+  // Over a value the colour goes on saying that it will be hidden.
+  "& .found[data-state=hidden]": { backgroundColor: "transparent", boxShadow: "inset 0 -2px 0 #0b6bcb" },
+  "& .found.now": { outline: "2px solid #0b6bcb", outlineOffset: "2px" },
+  // There is nothing of it there.
+  "& .after .found[data-state=hidden]": { boxShadow: "none", outline: "none" },
   "& .area": {
     position: "absolute",
     // Dark, but what is under it still shows: the export makes it solid.

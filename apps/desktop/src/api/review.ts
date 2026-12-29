@@ -2,7 +2,7 @@
 import { keepPreviousData, useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { client } from "./client";
-import type { Decision, Mode, PageArea } from "./types";
+import type { BlockSpan, Decision, Mode, PageArea } from "./types";
 
 export function useEntities(documentId: string | null) {
   return useQuery({
@@ -71,6 +71,19 @@ export function useLayout(documentId: string | null) {
     enabled: documentId !== null,
     staleTime: Infinity, // changed only by marking a value by hand, which asks again
     placeholderData: keepPreviousData,
+    retry: false,
+  });
+}
+
+/** Where the places of a search are on the pages. The engine is asked by position; what is
+ * looked for, `query`, stays in the window. */
+export function useHitPlaces(documentId: string, query: string, spans: BlockSpan[], enabled: boolean) {
+  return useQuery({
+    queryKey: ["hit places", documentId, query],
+    queryFn: () => client.document(documentId).placesOf(spans),
+    enabled: enabled && spans.length > 0,
+    staleTime: Infinity, // the text of an analysed document does not change
+    gcTime: 20_000,
     retry: false,
   });
 }

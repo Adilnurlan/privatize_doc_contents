@@ -19,6 +19,7 @@ import {
 import { newNonce, sameText, serverProof } from "./proof.ts";
 import type {
   Block,
+  BlockSpan,
   Decision,
   DecisionsResult,
   DeletedResult,
@@ -36,6 +37,7 @@ import type {
   PageArea,
   PagePicture,
   PendingPolicy,
+  Place,
   Restored,
 } from "./types.ts";
 
@@ -472,6 +474,12 @@ export class Document {
   /** The sizes of the pages (PDF, image files), and where each detection is on them. */
   layout(): Promise<Layout> {
     return this.#client.call<Layout>("GET", this.#path("/layout"));
+  }
+
+  /** Where pieces of the text are on the pages, for each of `spans` (at most 2000), in
+   * the same order. An empty list for text outside the pages. */
+  async placesOf(spans: BlockSpan[]): Promise<Place[][]> {
+    return (await this.#client.call<{ places: Place[][] }>("POST", this.#path("/places"), { spans })).places;
   }
 
   /** A picture of page `number` (from 1), `width` pixels wide (100 to 3000). With

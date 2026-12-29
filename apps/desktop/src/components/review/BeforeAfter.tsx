@@ -22,10 +22,12 @@ import {
   wholeWords,
   type ValueGroup,
 } from "../../review/model";
+import { type Hit, hitsByBlock } from "../../review/search";
 import type { Mode } from "../../settings";
 import { t } from "../../strings";
 import { BlockRow, Caption, type Drawing } from "./BlockRow";
 import { Lazy } from "./Lazy";
+import type { Now } from "./Search";
 import { TABLE, TableRows } from "./TableRows";
 import { settle } from "./settle";
 import { Sketches } from "./Thumbnails";
@@ -51,6 +53,8 @@ interface Props {
   types: string[];
   group: ValueGroup | null; // the selected value
   target: Target | null;
+  hits: readonly Hit[]; // of the search
+  now: Now | null; // the one to show
   busy: boolean;
   mode: Mode;
   onMode: (mode: Mode) => void;
@@ -72,7 +76,7 @@ interface Picked {
 
 /** The document before and after: paragraph against paragraph, row against row. */
 export function BeforeAfter(props: Props) {
-  const { documentId, blocks, formatting, flow, entities, types, group, target, busy, mode } = props;
+  const { documentId, blocks, formatting, flow, entities, types, group, target, hits, now, busy, mode } = props;
   const { onMode, onPick, onStep, onHideHere, onAdd, onSeen, children } = props;
   const scroller = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<View>(() => (window.innerWidth < WIDE ? "after" : "both"));
@@ -83,15 +87,16 @@ export function BeforeAfter(props: Props) {
   const byBlock = useStableByBlock(entities);
   const many = blocks.length > MANY_BLOCKS;
   const [onlyFound, setOnlyFound] = useState(false);
+  const hitBlocks = useMemo(() => hitsByBlock(hits), [hits]);
   const parts = useMemo(
     () =>
       layout(withPictures(blocks, formatting), {
-        found: onlyFound ? (id) => byBlock.has(id) : null,
+        found: onlyFound ? (id) => byBlock.has(id) || hitBlocks.has(id) : null,
         // Room for the replacements too. They hardly change, so no new layout for that.
         longest: (id) => Math.max(0, ...(byBlock.get(id) ?? []).map((e) => replacementOf(e).length)),
       }),
     // With every block shown, a decision changes nothing here.
-    [blocks, formatting, onlyFound, onlyFound ? byBlock : null],
+    [blocks, formatting, onlyFound, onlyFound ? byBlock : null, onlyFound ? hitBlocks : null],
   );
   const chunkOf = useMemo(() => chunkOfBlocks(parts), [parts]);
   const lastPage = useMemo(() => Math.max(0, ...parts.map((p) => p.page ?? 0)), [parts]);
@@ -105,7 +110,7 @@ export function BeforeAfter(props: Props) {
   const { page, seen, onScroll, toPage, turn } = usePages(scroller, documentId, pages, HEADS, onSeen);
   const current = currentOf(group, target);
   // Drawn wherever it is, so that it can be scrolled to.
-  const wanted = current === null ? null : (chunkOf.get(current.block_id) ?? null);
+  const wanted = [current?.block_id, now?.hit[0].block].map((id) => (id === undefined ? null : chunkOf.get(id)));
   const settled = useSettled(documentId);
   const changed = useMemo(() => {
     const result = new Map<string, string>();
@@ -118,9 +123,10 @@ export function BeforeAfter(props: Props) {
   }, [blocks, byBlock]);
   const drawing = useMemo<Drawing>(
     () => ({
-      documentId, formats: formatting.blocks ?? {}, changed, settled, flow, mode, byBlock, selected: current, onPick,
+      documentId, formats: formatting.blocks ?? {}, changed, settled, flow, mode, byBlock, selected: current,
+      hits: hitBlocks, now: now?.index ?? null, onPick,
     }),
-    [documentId, formatting, changed, settled, flow, mode, byBlock, current, onPick],
+    [documentId, formatting, changed, settled, flow, mode, byBlock, current, hitBlocks, now, onPick],
   );
 
   // --- the chosen occurrence into view
@@ -144,6 +150,31 @@ export function BeforeAfter(props: Props) {
       stop();
     };
   }, [target]);
+
+  // --- the place of the search into view
+  useEffect(() => {
+    const box = scroller.current;
+    if (now === null || box === null) return;
+    const [{ block, start }] = now.hit;
+    const show = () => {
+      const shown = (elements: Iterable<HTMLElement>) => [...elements].find((e) => e.offsetParent !== null);
+      const rows = [...box.querySelectorAll<HTMLElement>(`[data-block="${CSS.escape(block)}"]`)];
+      // In the text after, a replacement may stand there instead.
+      const place =
+        shown(box.querySelectorAll<HTMLElement>(".hit.now")) ??
+        shown(rows.flatMap((row) => [...row.querySelectorAll<HTMLElement>("[data-to]")]).filter(
+          (e) => Number(e.dataset.at) <= start && start < Number(e.dataset.to),
+        )) ??
+        shown(rows);
+      place?.scrollIntoView({ block: "center" });
+    };
+    let stop = () => {};
+    const frame = requestAnimationFrame(() => (stop = settle(box, show)));
+    return () => {
+      cancelAnimationFrame(frame);
+      stop();
+    };
+  }, [now]);
 
   // --- the pieces of a wide table, before and after, scroll sideways together
   const sideways = useRef(new Map<string, number>());
@@ -264,7 +295,7 @@ export function BeforeAfter(props: Props) {
               <section key={part.key} data-page={part.page ?? undefined}>
                 <Caption text={titleOf(part)} edge />
                 {part.pieces.map((piece, i) => {
-                  const drawn = (key: string) => key === wanted || (n === 0 && i === 0 && key.endsWith(".0"));
+                  const drawn = (key: string) => wanted.includes(key) || (n === 0 && i === 0 && key.endsWith(".0"));
                   return piece.kind === "text" ? (
                     piece.chunks.map((chunk) => (
                       <Lazy key={chunk.key} scroller={scroller} height={chunk.height} drawn={drawn(chunk.key)}>
@@ -489,4 +520,11 @@ const PAPER = {
   "& .a mark": { backgroundColor: "primary.softBg", color: "primary.softColor", fontWeight: 600, fontSize: "0.92em" },
   "&[data-mode=blackout] .a mark": { background: "none", color: "text.primary", fontSize: "1em" },
   "& mark.on": { boxShadow: "0 0 0 2px var(--joy-palette-primary-solidBg)" },
+  "& .hit": { backgroundColor: "primary.softActiveBg", borderRadius: "2px" },
+  // Over a value the colour goes on saying that it will be hidden.
+  "& mark[data-hidden=true] .hit": {
+    background: "none",
+    boxShadow: "inset 0 -3px 0 var(--joy-palette-primary-solidBg)",
+  },
+  "& .hit.now": { outline: "2px solid", outlineColor: "var(--joy-palette-primary-solidBg)", outlineOffset: "1px" },
 } as const;

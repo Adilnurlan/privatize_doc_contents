@@ -152,6 +152,9 @@ def test_painting_over_an_area_of_a_page(server: Server) -> None:
     assert [round(p.width) for p in document.pages()] == [595]
     [places] = document.places().values()
     assert places[0].page == 1
+    [detected] = document.entities()
+    span = (detected.block_id, detected.start, detected.end)
+    assert document.places_of([span, (detected.block_id, 9000, 9001)]) == [places, []]
     assert document.page_picture(1, width=200).startswith(b"\xff\xd8\xff")
     area = PageArea(page=1, x=0.1, y=0.8, width=0.3, height=0.05)
     assert document.set_areas([area]) == [area] == document.areas()

@@ -4,6 +4,7 @@ import { type CSSProperties, memo, useMemo } from "react";
 import type { Block, BlockFormat, DetectedEntity } from "../../api/types";
 import { type ShownBlock, styled } from "../../review/look";
 import { afterPieces, flowing, isCode, isHidden, primary, segments, utf16Index } from "../../review/model";
+import { type BlockHit, cutAtHits } from "../../review/search";
 import type { Mode } from "../../settings";
 import { entityName, t } from "../../strings";
 import { TextPicture } from "./TextPicture";
@@ -34,11 +35,16 @@ export interface Drawing {
   mode: Mode;
   byBlock: ReadonlyMap<string, DetectedEntity[]>;
   selected: DetectedEntity | null;
+  /** The places of the search, and the number of the one being looked at. */
+  hits: ReadonlyMap<string, BlockHit[]>;
+  now: number | null;
   onPick: (id: string) => void;
 }
 
 /** What drawing this block needs of it: a decision redraws only the blocks it changed. */
-export function blockProps(block: Block, { flow, formats, mode, byBlock, selected, onPick }: Drawing): TextProps {
+export function blockProps(block: Block, drawing: Drawing): TextProps {
+  const { flow, formats, mode, byBlock, selected, now, onPick } = drawing;
+  const hits = drawing.hits.get(block.id);
   return {
     text: block.text,
     whole: isCode(block.kind),
@@ -47,6 +53,8 @@ export function blockProps(block: Block, { flow, formats, mode, byBlock, selecte
     mode,
     entities: byBlock.get(block.id) ?? NONE,
     selectedId: selected?.block_id === block.id ? selected.id : null,
+    hits,
+    now: hits?.some((h) => h.index === now) ? now : null,
     onPick,
   };
 }
@@ -59,13 +67,30 @@ interface TextProps {
   mode: Mode;
   entities: DetectedEntity[];
   selectedId: string | null;
+  hits: BlockHit[] | undefined;
+  now: number | null;
   onPick: (id: string) => void;
 }
 
 const NONE: DetectedEntity[] = [];
 
-/** `start` to `end` of the block's text, bold and the like as in the file. */
-function Words({ text, start, end, spans }: { text: string; start: number; end: number; spans: BlockFormat["spans"] }) {
+interface WordsProps extends Pick<TextProps, "text" | "spans" | "hits" | "now"> {
+  start: number;
+  end: number;
+}
+
+/** `start` to `end` of the block's text, with what the search found in it. */
+function Words({ hits, now, start, end, ...rest }: WordsProps) {
+  if (hits === undefined) return <Look {...rest} start={start} end={end} />;
+  return cutAtHits(start, end, hits).map((piece) => {
+    const look = <Look key={piece.start} {...rest} start={piece.start} end={piece.end} />;
+    if (piece.hit === null) return look;
+    return <span key={piece.start} className={piece.hit === now ? "hit now" : "hit"}>{look}</span>;
+  });
+}
+
+/** Bold and the like, as in the file. */
+function Look({ text, start, end, spans }: Omit<WordsProps, "hits" | "now">) {
   if (spans === undefined) return text.slice(start, end);
   return styled(text, start, end, spans).map((piece, i) =>
     piece.style === "" ? piece.text : <span key={i} className={piece.style}>{piece.text}</span>,
@@ -85,7 +110,7 @@ export function lookOf(format: BlockFormat | undefined, room: number) {
 /** Same length as the block's text, so that offsets hold. */
 const useShown = (text: string, flow: boolean) => useMemo(() => (flow ? flowing(text) : text), [text, flow]);
 
-export const Before = memo(function Before({ text: own, spans, flow, entities, selectedId, onPick }: TextProps) {
+export const Before = memo(function Before({ text: own, spans, flow, entities, selectedId, hits, now, onPick }: TextProps) {
   const text = useShown(own, flow);
   const before = useMemo(() => {
     let at = 0;
@@ -103,7 +128,7 @@ export const Before = memo(function Before({ text: own, spans, flow, entities, s
           const end = piece.start + piece.text.length;
           return (
             <span key={piece.start} data-at={piece.start}>
-              <Words text={text} start={piece.start} end={end} spans={spans} />
+              <Words text={text} start={piece.start} end={end} spans={spans} hits={hits} now={now} />
             </span>
           );
         }
@@ -121,7 +146,7 @@ export const Before = memo(function Before({ text: own, spans, flow, entities, s
             title={`${entityName(shown.entity_type)}: ${t.review.state[hidden ? "all" : "none"]}`}
             onClick={() => onPick(anchor)}
           >
-            <Words text={text} start={piece.start} end={piece.start + piece.text.length} spans={spans} />
+            <Words text={text} start={piece.start} end={piece.start + piece.text.length} spans={spans} hits={hits} now={now} />
           </mark>
         );
       })}
@@ -129,7 +154,8 @@ export const Before = memo(function Before({ text: own, spans, flow, entities, s
   );
 });
 
-export const After = memo(function After({ text: own, whole, spans, flow, mode, entities, selectedId, onPick }: TextProps) {
+export const After = memo(function After(props: TextProps) {
+  const { text: own, whole, spans, flow, mode, entities, selectedId, hits, now, onPick } = props;
   const text = useShown(own, flow);
   const after = useMemo(() => afterPieces(text, entities, mode, whole), [text, entities, mode, whole]);
   const places = useMemo(() => {
@@ -142,7 +168,7 @@ export const After = memo(function After({ text: own, whole, spans, flow, mode, 
         if (piece.entity === null) {
           return (
             <span key={piece.start} data-at={piece.start}>
-              <Words text={text} start={piece.start} end={piece.end} spans={spans} />
+              <Words text={text} start={piece.start} end={piece.end} spans={spans} hits={hits} now={now} />
             </span>
           );
         }

@@ -275,9 +275,10 @@ In development the application starts `privacy-engine serve` from the project's
 engine on exit. On macOS it starts it in the kernel's sandbox (`sandbox-exec` with
 `ENGINE_PROFILE` from `engine/sandbox.py`): the engine may only listen and answer on
 loopback. The header's offline status says when the sandbox is on, and turns into a
-warning if the engine's guard ever refused a network attempt. Drop documents on the window (or choose them) to analyse them, then review the
-detections: confirm, reject, change replacements, mark what was missed; then export a
-verified copy and read its report. At export, a mapping can be saved (placeholders
+warning if the engine's guard ever refused a network attempt. Drop documents on the window
+(or choose them) to analyse them, then review the detections: confirm, reject, change
+replacements, search the text (Cmd+F) and mark what was missed; then export a verified
+copy and read its report. At export, a mapping can be saved (placeholders
 only): the "Восстановление" screen then puts the originals back into an AI's answer.
 Settings choose the categories, the replacement mode, what happens to unreviewed
 detections, and how long mappings are kept, and delete every mapping. Files are read

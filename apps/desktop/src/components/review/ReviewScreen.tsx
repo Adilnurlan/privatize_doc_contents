@@ -6,12 +6,12 @@ import Snackbar from "@mui/joy/Snackbar";
 import Stack from "@mui/joy/Stack";
 import ToggleButtonGroup from "@mui/joy/ToggleButtonGroup";
 import Typography from "@mui/joy/Typography";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useDeferredValue, useMemo, useState } from "react";
 
 import { errorBody } from "../../api/client";
 import { useDocument } from "../../api/documents";
-import { useAddManual, useAreas, useBlocks, useDecide, useEntities, useFormatting, useLayout, useSetAreas } from "../../api/review";
-import type { Decision, DetectedEntity, Formatting, PageArea, ReviewStatus } from "../../api/types";
+import { useAddManual, useAreas, useBlocks, useDecide, useEntities, useFormatting, useHitPlaces, useLayout, useSetAreas } from "../../api/review";
+import type { Decision, DetectedEntity, Formatting, PageArea, Place, ReviewStatus } from "../../api/types";
 import {
   groupKey,
   inDocumentOrder,
@@ -22,12 +22,14 @@ import {
   valueGroups,
   type ValueGroup,
 } from "../../review/model";
+import { hitStates, search, searchText, spansOf } from "../../review/search";
 import type { Mode } from "../../settings";
 import { ENTITY_ORDER, errorText, t } from "../../strings";
 import type { Upload } from "../DocumentCard";
 import { DocumentPicker } from "../DocumentPicker";
 import { BeforeAfter } from "./BeforeAfter";
 import { PageView, type AreaTarget } from "./PageView";
+import type { Now, Search } from "./Search";
 import type { Target } from "./toolbar";
 import { ValueList } from "./ValueList";
 
@@ -70,6 +72,7 @@ type Kind = "pages" | "text";
 
 const FORMATTED = new Set(["docx", "xlsx"]);
 const PLAIN: Formatting = {};
+const NO_AREAS: PageArea[] = [];
 
 // Kept while the window is open, so that every document opens in the view chosen last.
 let lastKind: Kind = "pages";
@@ -81,12 +84,12 @@ interface ReviewProps {
   onMode: (mode: Mode) => void;
 }
 
-function Review({ documentId, types: found, mode, onMode }: ReviewProps) {
+function Review({ documentId, types: sought, mode, onMode }: ReviewProps) {
   // What can be marked by hand: any text at all comes first, then as in the list.
   const types = useMemo(
-    () => [OTHER, ...ENTITY_ORDER.filter((x) => x !== OTHER && x !== QR_CODE && found.includes(x)),
-      ...found.filter((x) => !ENTITY_ORDER.includes(x))],
-    [found],
+    () => [OTHER, ...ENTITY_ORDER.filter((x) => x !== OTHER && x !== QR_CODE && sought.includes(x)),
+      ...sought.filter((x) => !ENTITY_ORDER.includes(x))],
+    [sought],
   );
   const document = useDocument(documentId, true);
   const ready = document.data?.status === "ready";
@@ -182,7 +185,7 @@ function Review({ documentId, types: found, mode, onMode }: ReviewProps) {
       },
     );
 
-  const painted = areas.data ?? [];
+  const painted = areas.data ?? NO_AREAS;
   const paint = (next: PageArea[], text: string) => {
     const undo = () => {
       setArea(null);
@@ -200,10 +203,61 @@ function Review({ documentId, types: found, mode, onMode }: ReviewProps) {
     setKind(next);
   };
 
-  const pickInText = useCallback((id: string) => {
+  // One thing is looked at a time: a value, an area, or a place of the search.
+  const goToValue = useCallback((id: string, from: Target["from"]) => {
     setArea(null);
-    setTarget({ id, from: "text" });
+    setWalk((last) => ({ ...last, on: false }));
+    setTarget({ id, from });
   }, []);
+  const pickInText = useCallback((id: string) => goToValue(id, "text"), [goToValue]);
+  const goToArea = useCallback((next: AreaTarget | null) => {
+    setArea(next);
+    if (next !== null) setWalk((last) => ({ ...last, on: false }));
+  }, []);
+
+  // --- the search in the document
+  const [typed, setTyped] = useState("");
+  const asked = useDeferredValue(typed.trim()); // a long document must not hold up typing
+  const [walk, setWalk] = useState({ asked: "", at: 0, on: false, turn: 0 });
+  const text = useMemo(() => searchText(blocks.data ?? []), [blocks.data]);
+  const { hits, more } = useMemo(() => search(text, asked), [text, asked]);
+  const at = Math.max(0, Math.min(walk.at, hits.length - 1));
+  // What is typed may not have been looked for yet.
+  const [on, turn] = [walk.on && walk.asked === asked, walk.turn];
+  const now = useMemo<Now | null>(
+    () => (on && hits.length > 0 ? { index: at, hit: hits[at], turn } : null),
+    [on, hits, at, turn],
+  );
+  const spans = useMemo(() => spansOf(hits, text.blocks), [hits, text]);
+  const paged = (layout.data?.pages.length ?? 0) > 0;
+  const found = useHitPlaces(documentId, asked, useMemo(() => spans.map((s) => s.span), [spans]), paged);
+  const hitPlaces = useMemo<Place[][] | null>(() => {
+    if (found.data === undefined) return null;
+    const result: Place[][] = hits.map(() => []);
+    spans.forEach(({ hit }, i) => result[hit].push(...(found.data[i] ?? [])));
+    return result;
+  }, [hits, spans, found.data]);
+  const states = useMemo(
+    () => hitStates(hits, text.blocks, ordered, painted, hitPlaces ?? []),
+    [hits, text, ordered, painted, hitPlaces],
+  );
+  const looking: Search = {
+    typed, asked, text, hits, more, states, at, now,
+    onType: (next) => {
+      setTyped(next);
+      setTarget(null);
+      setArea(null);
+      // Another search starts at its first place.
+      setWalk((last) =>
+        last.asked === next.trim() ? last : { asked: next.trim(), at: 0, on: true, turn: last.turn + 1 },
+      );
+    },
+    onGo: useCallback((index: number) => {
+      setTarget(null);
+      setArea(null);
+      setWalk((last) => ({ ...last, at: index, on: true, turn: last.turn + 1 }));
+    }, []),
+  };
   const onSeen = useCallback((pages: number, of: number) => setSeen({ pages, of }), []);
 
   const failure = document.error ?? blocks.error ?? entities.error ?? layout.error ?? areas.error;
@@ -253,6 +307,7 @@ function Review({ documentId, types: found, mode, onMode }: ReviewProps) {
         groups={groups}
         blocks={blocks.data}
         types={types}
+        search={looking}
         selected={group}
         current={current}
         busy={busy}
@@ -264,13 +319,10 @@ function Review({ documentId, types: found, mode, onMode }: ReviewProps) {
         onArea={(a) => {
           choose("pages");
           setTarget(null);
-          setArea({ id: a.id, page: a.page, from: "list" });
+          goToArea({ id: a.id, page: a.page, from: "list" });
         }}
         onRemoveArea={removeArea}
-        onSelect={(g) => {
-          setArea(null);
-          setTarget({ id: g.entities[0].id, from: "list" });
-        }}
+        onSelect={(g) => goToValue(g.entities[0].id, "list")}
         onHide={hide}
         onConfirm={confirm}
         onReplace={replace}
@@ -288,11 +340,15 @@ function Review({ documentId, types: found, mode, onMode }: ReviewProps) {
           area={area}
           mode={mode}
           onMode={onMode}
-          onArea={setArea}
+          hits={hits}
+          states={states}
+          places={hitPlaces}
+          now={now}
+          onArea={goToArea}
           onPaint={paint}
           onRemoveArea={removeArea}
           onPick={pickInText}
-          onStep={(id) => setTarget({ id, from: "list" })}
+          onStep={(id) => goToValue(id, "list")}
           onHideHere={hideHere}
           onSeen={onSeen}
         >
@@ -308,11 +364,13 @@ function Review({ documentId, types: found, mode, onMode }: ReviewProps) {
           types={types}
           group={group}
           target={target}
+          hits={hits}
+          now={now}
           busy={busy}
           mode={mode}
           onMode={onMode}
           onPick={pickInText}
-          onStep={(id) => setTarget({ id, from: "list" })}
+          onStep={(id) => goToValue(id, "list")}
           onHideHere={hideHere}
           onAdd={addValue}
           onSeen={onSeen}

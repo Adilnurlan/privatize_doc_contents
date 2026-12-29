@@ -135,7 +135,7 @@ test("a selection over several paragraphs is explained", async ({ app }) => {
 
 test("a missed value can be typed instead", async ({ app }) => {
   await review(app);
-  const search = app.page.getByLabel("Найти или добавить");
+  const search = app.page.getByLabel("Найти в документе");
   await search.fill("нет такого текста");
   await expect(app.page.getByText("В документе такого текста нет.")).toBeVisible();
   await search.fill("каб. 12");
@@ -185,7 +185,7 @@ test("a long PDF: pages, and a name broken over a line", async ({ app }) => {
   await expect(app.page.getByTestId("pages-seen")).toHaveText("Просмотрено страниц: 2 из 12");
 
   // The invented name no recognizer knows stands once in a line and once over two.
-  await app.page.getByLabel("Найти или добавить").fill("Жъэюъ Ыщэжъ");
+  await app.page.getByLabel("Найти в документе").fill("Жъэюъ Ыщэжъ");
   await expect(app.page.getByTestId("add-value")).toContainText("2 места");
   await app.page.getByTestId("add-value").getByRole("button", { name: "Скрыть везде" }).click();
   await expect(message(app)).toContainText("(2 места)");

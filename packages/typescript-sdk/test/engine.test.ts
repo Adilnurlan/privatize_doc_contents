@@ -106,6 +106,8 @@ test("process in one step, in both modes", { skip }, async () => {
 test("a document without pages has no areas to paint", { skip }, async () => {
   const document = await client().analyze(documentAt("pages.txt"), { entities: DETERMINISTIC });
   assert.deepEqual(await document.layout(), { pages: [], places: {} });
+  const [block] = await document.blocks();
+  assert.deepEqual(await document.placesOf([{ block_id: block.id, start: 0, end: 3 }]), [[]]);
   assert.deepEqual(await document.formatting(), {});
   await assert.rejects(document.picture(1), NotFound);
   assert.deepEqual(await document.setAreas([]), []);

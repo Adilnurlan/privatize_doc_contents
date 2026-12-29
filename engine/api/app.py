@@ -11,6 +11,7 @@
     POST   /api/v1/documents/{id}/decisions     approve / reject / change replacements
     POST   /api/v1/documents/{id}/manual        add a value the detection missed
     GET    /api/v1/documents/{id}/layout        page sizes, and where detections are on them
+    POST   /api/v1/documents/{id}/places        where pieces of the text are on the pages
     GET    /api/v1/documents/{id}/pages/{n}     a picture of a page, before or after the export
     GET    /api/v1/documents/{id}/formatting    headings, lists, bold ... and the pictures
     GET    /api/v1/documents/{id}/pictures/{n}  a picture in the text, before or after
@@ -68,6 +69,8 @@ from engine.api.schemas import (
     ModelsView,
     PagePictureView,
     PageSizeView,
+    PlacesRequest,
+    PlacesView,
     PlaceView,
     ProcessRequest,
     RedactRequest,
@@ -333,6 +336,26 @@ def create_app(
                     for e in analysis.entities
                 },
             )
+
+    @app.post(f"{PREFIX}/documents/{{document_id}}/places")
+    def places(document_id: UUID, body: PlacesRequest, response: Response) -> PlacesView:
+        """Asked about by position: what somebody searches for is not sent."""
+        response.headers.update(_NO_STORE)
+        state = engine.document(document_id)
+        with state.lock:
+            loaded, _ = _analyzed(state)
+        layout = loaded.layout  # the same for as long as the document is held
+        return PlacesView(
+            places=[
+                []
+                if layout is None
+                else [
+                    PlaceView(**place._asdict())
+                    for place in layout.places(span.block_id, span.start, span.end)
+                ]
+                for span in body.spans
+            ]
+        )
 
     @app.get(f"{PREFIX}/documents/{{document_id}}/pages/{{number}}")
     def page(

@@ -49,6 +49,7 @@ page images of PDFs later.
 | `GET /documents/{id}/formatting` | how the text of a DOCX or XLSX looks, and the pictures in it (ADR 0032, `no-store`) |
 | `GET /documents/{id}/pictures/{n}?width=&after=` | a picture in the text, before or after, as for pages (ADR 0032, `no-store`) |
 | `GET /documents/{id}/pages/{n}?width=&after=` | a picture of a page, as it is or, with `after=placeholder` or `blackout`, as the export would leave it (ADR 0029, `no-store`) |
+| `POST /documents/{id}/places` | where pieces of the text are on the pages, asked by block and offsets (ADR 0039, `no-store`) |
 | `GET`, `POST /documents/{id}/areas` | areas of pages painted over by hand; POST replaces the whole list |
 | `POST /redact` `{document_id, output_path, mode, pending, allow_unsupported, overwrite}` | 202, export with verification |
 | `POST /process` `{path, output_path, …}` | 202, analyze and export without review |
@@ -235,6 +236,7 @@ decides on values and reads the document before and after.
 | `src/components/review/settle.ts` | keeps a place in view while what is around it is drawn |
 | `src/components/review/Thumbnails.tsx` | every page, small, beside the pages: pictures of a PDF, sketches of a DOCX |
 | `src/components/review/toolbar.tsx` | what both views share: occurrences, the page number, pages seen |
+| `src/review/search.ts` | the search in the document (ADR 0039), tested the same way |
 | `src/review/layout.ts` | blocks into pages, sheets, tables and chunks, tested the same way |
 | `src/review/look.ts` | how the text looks: pictures between blocks, bold and the like, tested the same way |
 | `src/review/sketch.ts` | a page of a DOCX drawn very small, tested the same way |

@@ -270,6 +270,13 @@ export interface Place {
   height: number;
 }
 
+/** Characters `start` to `end` of a block (code points, as in `DetectedEntity`). */
+export interface BlockSpan {
+  block_id: string;
+  start: number;
+  end: number;
+}
+
 /** `pages` is empty for a format without pages. `places` is by detection id; a value
  * outside the page text (a comment, the title) has none. */
 export interface Layout {

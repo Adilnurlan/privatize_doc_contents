@@ -65,6 +65,44 @@ def test_the_layout_says_where_detections_are(api: Api) -> None:
     assert place["y"] < 100 / 842 < place["y"] + place["height"]
 
 
+def test_where_pieces_of_the_text_are(api: Api) -> None:
+    document_id = _open(api)
+    blocks = api.get(f"/documents/{document_id}/blocks").json()["blocks"]
+    [second] = [b for b in blocks if "on page 2" in b["text"]]
+    start = second["text"].index("page 2")
+    spans = [
+        {"block_id": second["id"], "start": start, "end": start + 6},
+        {"block_id": second["id"], "start": 0, "end": 3},
+        {"block_id": second["id"], "start": 5000, "end": 6000},
+        {"block_id": "no such block", "start": 0, "end": 3},
+    ]
+    response = api.post(f"/documents/{document_id}/places", {"spans": spans})
+    assert response.status_code == 200, response.text
+    assert response.headers["cache-control"] == "no-store"
+    [[page], [label], beyond, unknown] = response.json()["places"]
+    assert (page["page"], label["page"]) == (2, 2)
+    assert label["x"] == pytest.approx(72 / 595, abs=0.01)
+    assert page["x"] > label["x"] + label["width"]
+    assert (beyond, unknown) == ([], [])
+
+    for wrong in (
+        [{"block_id": second["id"], "start": -1, "end": 3}],
+        [{"block_id": second["id"], "start": 0, "end": 3, "text": "IIN"}],
+        [spans[0]] * 2001,
+    ):
+        response = api.post(f"/documents/{document_id}/places", {"spans": wrong})
+        assert (response.status_code, response.json()["error"]["code"]) == (422, "invalid_request")
+    assert api.post(f"/documents/{uuid4()}/places", {"spans": []}).status_code == 404
+
+
+def test_text_without_pages_is_nowhere_on_them(api: Api) -> None:
+    document_id = _open(api, "a.txt", f"ИИН {IIN}".encode())
+    [block] = api.get(f"/documents/{document_id}/blocks").json()["blocks"]
+    spans = [{"block_id": block["id"], "start": 0, "end": 3}]
+    response = api.post(f"/documents/{document_id}/places", {"spans": spans})
+    assert response.json() == {"places": [[]]}
+
+
 def test_a_picture_of_a_page(api: Api) -> None:
     document_id = _open(api)
     picture = _picture(api, document_id, 2, 300)

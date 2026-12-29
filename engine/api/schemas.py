@@ -38,6 +38,8 @@ __all__ = [
     "PagePictureView",
     "PageSizeView",
     "PlaceView",
+    "PlacesRequest",
+    "PlacesView",
     "ProcessRequest",
     "RedactRequest",
     "RestoreRequest",
@@ -46,6 +48,8 @@ __all__ = [
 
 # Each area is checked against its page after an export: more would never be drawn by hand.
 MAX_AREAS = 2000
+# The window shows no more places of a search than this.
+MAX_SPANS = 2000
 
 Path = Annotated[str, Field(min_length=1, max_length=4096, description="An absolute path")]
 EntityType = Annotated[str, Field(pattern=r"^[A-Z][A-Z0-9_]{1,40}$")]
@@ -136,6 +140,24 @@ class LayoutView(BaseModel):
     pages: list[PageSizeView]  # empty for a format without pages
     # By detection id. A value outside the page text (a comment, the title) has none.
     places: dict[UUID, list[PlaceView]]
+
+
+class TextSpan(_Request):
+    """Characters ``start`` to ``end`` of a block's text, as in ``DetectedEntity``."""
+
+    block_id: str = Field(min_length=1, max_length=200)
+    start: int = Field(ge=0)
+    end: int = Field(ge=0)
+
+
+class PlacesRequest(_Request):
+    spans: list[TextSpan] = Field(max_length=MAX_SPANS)
+
+
+class PlacesView(BaseModel):
+    """For each span asked about, in the same order. Text outside the pages has none."""
+
+    places: list[list[PlaceView]]
 
 
 class PagePictureView(BaseModel):

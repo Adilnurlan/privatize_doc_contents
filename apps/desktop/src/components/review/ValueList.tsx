@@ -1,7 +1,6 @@
 import Box from "@mui/joy/Box";
 import Button from "@mui/joy/Button";
 import Card from "@mui/joy/Card";
-import Input from "@mui/joy/Input";
 import LinearProgress from "@mui/joy/LinearProgress";
 import Option from "@mui/joy/Option";
 import Select from "@mui/joy/Select";
@@ -9,11 +8,13 @@ import Sheet from "@mui/joy/Sheet";
 import Stack from "@mui/joy/Stack";
 import Switch from "@mui/joy/Switch";
 import Typography from "@mui/joy/Typography";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { Block, DetectedEntity, PageArea } from "../../api/types";
-import { isHidden, MAX_VALUE, occurrences, short, type ValueGroup } from "../../review/model";
+import { isHidden, occurrences, OTHER, short, type ValueGroup } from "../../review/model";
+import { LEAST_SEARCH } from "../../review/search";
 import { ENTITY_ORDER, entityName, t } from "../../strings";
+import { HitRows, type Search, SearchField } from "./Search";
 import { ValueDetails } from "./ValueDetails";
 
 /** Rows shown at first in each part of the list. */
@@ -23,6 +24,7 @@ interface Props {
   groups: ValueGroup[];
   blocks: Block[];
   types: string[];
+  search: Search;
   selected: ValueGroup | null;
   current: DetectedEntity | null;
   busy: boolean;
@@ -43,17 +45,24 @@ interface Props {
 
 /** What is hidden and what is not: one row for each value, however often it occurs. */
 export function ValueList(props: Props) {
-  const { groups, blocks, types, selected, busy, seen, onHide, onConfirm, areas } = props;
-  const [search, setSearch] = useState("");
-  const wanted = search.trim().toLocaleLowerCase();
+  const { groups, blocks, types, search, selected, busy, seen, onHide, onConfirm, areas } = props;
+  const wanted = search.asked.toLocaleLowerCase();
+  const [type, setType] = useState(OTHER); // of what is added: the one chosen last
 
+  const key = selected?.key ?? null;
   const shown = useMemo(
     () =>
       wanted === ""
         ? groups
-        : groups.filter((g) =>
-            [g.label, ...g.variants].some((v) => v.toLocaleLowerCase().includes(wanted)),
+        : groups.filter(
+            (g) =>
+              g.key === key || // chosen in the document
+              [g.label, ...g.variants].some((v) => v.toLocaleLowerCase().includes(wanted)),
           ),
+    [groups, wanted, key],
+  );
+  const listed = useMemo(
+    () => groups.some((g) => [g.label, ...g.variants].some((v) => v.toLocaleLowerCase() === wanted)),
     [groups, wanted],
   );
   // What will be hidden comes first: leaving it wrong costs less than missing it.
@@ -74,8 +83,13 @@ export function ValueList(props: Props) {
     (g) => g.doubt === null && g.entities.some((e) => e.status === "pending" && !e.suggestion),
   );
 
+  // Another search is read from its start.
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (list.current !== null) list.current.scrollTop = 0;
+  }, [wanted]);
+
   // The selected value into view, when it was chosen in the text.
-  const key = selected?.key ?? null;
   useEffect(() => {
     if (key === null) return;
     const frame = requestAnimationFrame(() => {
@@ -99,17 +113,21 @@ export function ValueList(props: Props) {
           </Typography>
           <Typography level="body-xs">{t.review.willHideHint(t.review.places(places))}</Typography>
         </div>
-        <Input
-          size="sm"
-          type="search"
-          value={search}
-          placeholder={t.review.search}
-          slotProps={{ input: { maxLength: MAX_VALUE, "aria-label": t.review.search } }}
-          onChange={(event) => setSearch(event.target.value)}
-        />
+        <SearchField search={search} />
       </Stack>
 
-      <Box sx={{ overflow: "auto", flex: 1, minHeight: 0, pb: 1 }} data-testid="value-list">
+      <Box ref={list} sx={{ overflow: "auto", flex: 1, minHeight: 0, pb: 1 }} data-testid="value-list">
+        {wanted.length >= LEAST_SEARCH && !listed && search.states.some((state) => state !== "hidden") && (
+          <AddFound
+            value={search.asked}
+            blocks={blocks}
+            types={types}
+            type={type}
+            onType={setType}
+            busy={busy}
+            onAdd={props.onAdd}
+          />
+        )}
         {doubtful.length > 0 && (
           <Box sx={{ backgroundColor: "primary.softBg", pb: 1 }} data-testid="doubtful">
             <Heading title={t.review.doubtful} count={doubtful.length}>
@@ -143,18 +161,11 @@ export function ValueList(props: Props) {
             </Box>
           );
         })}
-        {wanted !== "" && !shown.some((g) => [g.label, ...g.variants].some((v) => v.toLocaleLowerCase() === wanted)) && (
-          <AddFound
-            value={search.trim()}
-            blocks={blocks}
-            types={types}
-            busy={busy}
-            nothingElse={shown.length === 0}
-            onAdd={(value, type) => {
-              props.onAdd(value, type);
-              setSearch("");
-            }}
-          />
+        {search.hits.length > 0 && (
+          <>
+            <Heading title={t.review.inTheText} count={`${search.hits.length}${search.more ? "+" : ""}`} />
+            <HitRows search={search} />
+          </>
         )}
         {groups.length === 0 && wanted === "" && (
           <Typography level="body-sm" sx={{ p: 1.5 }}>{t.review.empty}</Typography>
@@ -222,7 +233,7 @@ function Areas({ areas, areaId, pages, onArea, onRemoveArea }: Props) {
   );
 }
 
-function Heading({ title, count, children }: { title: string; count: number; children?: React.ReactNode }) {
+function Heading({ title, count, children }: { title: string; count: number | string; children?: React.ReactNode }) {
   return (
     <Stack direction="row" alignItems="center" sx={{ pl: 1.5, pr: 0.5, pt: 1, minHeight: 40 }}>
       <Typography level="title-sm" sx={{ flex: 1 }}>
@@ -372,31 +383,28 @@ function AddFound({
   value,
   blocks,
   types,
+  type,
+  onType,
   busy,
-  nothingElse,
   onAdd,
 }: {
   value: string;
   blocks: Block[];
   types: string[];
+  type: string;
+  onType: (type: string) => void;
   busy: boolean;
-  nothingElse: boolean;
   onAdd: (value: string, type: string) => void;
 }) {
-  const [type, setType] = useState(types.includes("PERSON") ? "PERSON" : (types[0] ?? ""));
-  const found = useMemo(() => (value.length < 2 ? 0 : occurrences(blocks, value, type)), [blocks, value, type]);
-  if (found === 0) {
-    return nothingElse ? (
-      <Typography level="body-sm" sx={{ p: 1.5 }}>{t.review.notInText}</Typography>
-    ) : null;
-  }
+  const found = useMemo(() => occurrences(blocks, value, type), [blocks, value, type]);
+  if (found === 0) return null; // a part of a word: only whole words are hidden
   return (
     <Card size="sm" variant="outlined" sx={{ m: 1.5 }} data-testid="add-value">
       <Typography level="body-sm" sx={{ overflowWrap: "anywhere" }}>
         {t.review.inText(short(value), t.review.places(found))}
       </Typography>
-      <TypeSelect types={types} value={type} onChange={setType} />
-      <Button size="sm" disabled={busy || type === ""} onClick={() => onAdd(value, type)}>
+      <TypeSelect types={types} value={type} onChange={onType} />
+      <Button size="sm" disabled={busy} onClick={() => onAdd(value, type)}>
         {t.review.hideEverywhere}
       </Button>
     </Card>

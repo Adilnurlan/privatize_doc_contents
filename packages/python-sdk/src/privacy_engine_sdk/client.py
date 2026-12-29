@@ -298,6 +298,14 @@ class Document:
             for entity, places in self._layout()["places"].items()
         }
 
+    def places_of(self, spans: Iterable[tuple[str, int, int]]) -> list[list[Place]]:
+        """Where pieces of the text are on the pages: for each ``(block id, start, end)``,
+        with offsets as in a detection. At most 2000 at a time. An empty list for text
+        outside the pages."""
+        body = {"spans": [{"block_id": b, "start": s, "end": e} for b, s, e in spans]}
+        found = self._client._call("POST", f"/documents/{self.id}/places", body)
+        return [[Place.from_json(p) for p in places] for places in found["places"]]
+
     def _layout(self) -> dict[str, Any]:
         layout: dict[str, Any] = self._client._call("GET", f"/documents/{self.id}/layout")
         return layout
