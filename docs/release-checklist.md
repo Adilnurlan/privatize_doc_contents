@@ -355,6 +355,36 @@ window was tried only in a browser, not in the application. Not tried: the real 
 BUG-007, which stays with its owner. Not run again: FactRuEval, whose texts are not on this
 computer.
 
+## 0.10.3 (2026-12-29)
+
+A search in the review (Cmd+F or the field over the list, ADR 0039), and three new
+categories: plates, VINs with body and chassis numbers, and registration certificates of
+vehicles (ADR 0038). They are on by default. **A name cut by a hyphen at the end of a line
+was not found again there: up to 0.10.2 its second piece stayed in the exported file, and
+the check said nothing.** A document with words cut that way, exported before, should be
+exported again (ADR 0037, addition). The engine is 0.1.12; no new packages. The API and the
+SDKs have a new call, `POST /documents/{id}/places`. The model pack is that of 0.1.0.
+
+| File | Size | SHA-256 |
+| --- | --- | --- |
+| `Privacy Engine_0.10.3_aarch64.dmg` | 225 129 977 bytes | `b41ffb9dd6aa10843fc24b6f66297eb7a030f1216ddd22f37657eb85478530e3` |
+| the packaged engine (`bundle.json`, `bundle_digest`) | 13 944 files | `e16285c9716d7b751ad80fe908a1cf6a1437c743558c800e761f45d72afde1c6` |
+
+Run for it: pytest, 2578 passed; lint and types clean; the licences of others; the window's
+types, 84 unit and 62 end-to-end tests; the TypeScript SDK; Rust, 13 passed, clippy clean;
+the bundle, 9 of 9; the SDKs against the packaged engine, 78 of 78; the offline check of the
+packaged application (quick), passed; the signature; damaged documents of every format, none
+failed. The benchmarks (the corpus, the held-out split, OCR, the documents), on the texts of
+0.10.2: every figure is the same. With
+the new texts about vehicles: the corpus 252 of 252, the held-out split 99.5% precision and
+recall, and on scans vehicles' numbers are found less often (183 of 236, ADR 0038). The
+search was driven with the keyboard in a macOS web view, in both keyboard layouts, against
+the project's engine.
+
+Not done: **the built application was not started**, since 0.10.2 was in use on this
+computer and both take the same port; its engine answered `/health` in the offline check,
+sandboxed. Not run again: FactRuEval, whose texts are not on this computer.
+
 ## Afterwards
 
 * Tag the release commit: `git tag -a v0.1.0 -m "MVP 0.1.0"`, then `git push origin v0.1.0`.

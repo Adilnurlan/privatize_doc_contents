@@ -90,3 +90,7 @@ False finds: one in 51 million characters of texts on a developer's computer
 * A make of a car may be taken for a name by the English model ("Hyundai Accent"). That was
   so before; nothing leaks.
 * In a photograph of a car the plate is not found, unless OCR reads it.
+* **Scans are worse.** Of 236 numbers in generated scans of five languages 183 are found:
+  plates 70 of 80, VINs 60 of 76, certificates 53 of 80. One letter or digit read wrongly
+  ("O" for "0", "ЕЗ95" for "Е395") breaks the shape or the label. Such a page has to be
+  read by a person.
