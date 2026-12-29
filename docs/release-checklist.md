@@ -408,9 +408,9 @@ cases, none failed. The benchmarks: the corpus 259 of 259; the held-out split 99
 and recall; the documents, 1057 of 1057 values removed; values found on held-out scans, 85.3%
 on clean pages (0.10.3: 85.1%) and 82.3% on poor ones (82.1%).
 
-The packaged engine answered `/health` in the sandbox during the offline check. The built
-application itself was not started when this was written. Not run again: FactRuEval, whose
-texts are not on this computer.
+The built application was started on 2026-12-29: `/health` ok, engine 0.1.13, offline and
+sandboxed. Its window was tried only in a browser, not in the application. Not run again:
+FactRuEval, whose texts are not on this computer.
 
 ## Afterwards
 
