@@ -174,3 +174,13 @@
     - {type: VEHICLE_PLATE, text: "482 KB 02"}
     - {type: VIN, text: "XTA7K3MD5F0482913"}
     - {type: VEHICLE_CERTIFICATE, text: "TK04827165"}
+
+- id: en-id-card-01
+  lang: en
+  kind: form
+  text: |
+    Visitor: Emily Carter
+    Identity document No. 034567812, issued 02.03.2019
+  entities:
+    - {type: PERSON, text: "Emily Carter"}
+    - {type: KZ_ID_CARD, text: "034567812"}

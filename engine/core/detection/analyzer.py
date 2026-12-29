@@ -61,7 +61,12 @@ from engine.core.detection.name_filter import is_plausible_person
 from engine.core.detection.nlp_engine import LocalSpacyNlpEngine
 from engine.core.detection.presidio_adapter import to_entity
 from engine.core.detection.propagation import propagate
-from engine.core.detection.table_hints import author_hints, column_hints, vehicle_hints
+from engine.core.detection.table_hints import (
+    author_hints,
+    column_hints,
+    id_card_hints,
+    vehicle_hints,
+)
 from engine.core.document_ir.models import (
     BlockKind,
     DocumentIR,
@@ -364,6 +369,9 @@ class Analyzer:
             )
             entities.extend(
                 vehicle_hints(document, entity_types, lambda block: language_at(block.id, 0))
+            )
+            entities.extend(
+                id_card_hints(document, entity_types, lambda block: language_at(block.id, 0))
             )
 
         with sensitive_values(e.original_text for e in entities):

@@ -45,3 +45,4 @@ not by editing it. Phase write-ups (`docs/architecture/`) describe what was buil
 | [0037](0037-values-over-lines-and-blocks.md) | The lines of a paragraph of a PDF are one block at any spacing; a value may run over two blocks | Accepted |
 | [0038](0038-vehicles.md) | Numbers of vehicles: the plate, the VIN or body number, the registration certificate | Accepted |
 | [0039](0039-search-in-the-review.md) | A search in the document, in the review: the window looks for the text, the engine says where it is on the pages | Accepted |
+| [0040](0040-id-card-numbers.md) | Numbers of ID cards: more labels, groups of digits, and far from the label | Accepted |

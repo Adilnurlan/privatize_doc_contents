@@ -399,7 +399,9 @@ def _build_xlsx(group: str, samples: Sequence[Sample]) -> DocumentCase:
     )
     cached: dict[str, str] = {}
     for index, row in enumerate(rows, start=2):
-        iin: str | int = int(row.iin) if row.iin and not row.iin.startswith("0") else row.iin
+        # "900101 300126" is a text.
+        number = row.iin.isdecimal() and not row.iin.startswith("0")
+        iin: str | int = int(row.iin) if number else row.iin
         birth: str | date = _calendar_date(row.birth) or row.birth
         if isinstance(birth, date):
             gold.append(Gold(birth.isoformat(), DATE_OF_BIRTH, "date-cell"))

@@ -148,7 +148,7 @@ def default_scanners(
         # within one line, is an address there.
         AddressRecognizer("ru", structured_only=True, within_lines=True),
         OrganizationRecognizer("ru", quoted_only=True),
-        KzIdCardRecognizer("ru"),
+        KzIdCardRecognizer("ru", structured_only=True),
         KzPassportRecognizer("ru"),
         RuPassportRecognizer("ru"),
         RuInnRecognizer("ru"),

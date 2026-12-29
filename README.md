@@ -113,7 +113,7 @@ this computer. Plans and what was built: `docs/architecture`; why it is built so
 | `DATE_OF_BIRTH` | a date (ru/kk/en forms), a month and a year, or a year with a birth label ("Дата рождения", "г.р.", "туған күні", "DOB"), in a birth column or form row; the same date elsewhere; a date an IIN of the document encodes |
 | `ADDRESS` | street level (ru/kk/en): a street with its house, a microdistrict or residential complex with a house or flat, a village plot, a PO box, Kazpost's building code; the whole chain with its postcode and city is one value. After an address label or under an address column also a street alone or "Абая 10", under a "Улица" column the street's name. A city or country alone is left |
 | `ORGANIZATION` | a legal form with a name (ru/kk/en): `ТОО «…»`, `«…» ЖШС`, `АО …`, `ИП «…»`, the full forms, `… LLC` / `Ltd` / `GmbH`; the name alone elsewhere in the document. `ТОО`, `ЖШС` and `LLP` of one name share a placeholder. Organizations only a model finds are *suggestions*, kept unless approved in review |
-| `KZ_ID_CARD` | number of a Kazakh ID card (удостоверение личности, жеке куәлік): 9 digits after an ID card label |
+| `KZ_ID_CARD` | number of a Kazakh ID card (удостоверение личности, жеке куәлік): 9 digits after an ID card label, or with a zero first anywhere in a document that names such a card |
 | `KZ_PASSPORT` | Kazakh passport: `N` and 8 digits; not after the name of another document ("Договор N…") |
 | `RU_PASSPORT` | Russian passport: series and number (`45 06 № 123456`), or a travel passport, after a passport or series label |
 | `RU_INN` | Russian taxpayer number: 10 digits after an "ИНН" label, 12 digits with both check digits (unlabelled only if not a valid IIN or BIN) |

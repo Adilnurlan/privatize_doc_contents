@@ -95,9 +95,7 @@ __all__ = [
 ]
 
 # Identifiers whose key is their digits.
-_DIGIT_KEYED = frozenset(
-    {KZ_ID_CARD, KZ_PASSPORT, RU_PASSPORT, RU_INN, RU_SNILS, RU_OGRN, RU_BANK_ACCOUNT}
-)
+_DIGIT_KEYED = frozenset({KZ_PASSPORT, RU_PASSPORT, RU_INN, RU_SNILS, RU_OGRN, RU_BANK_ACCOUNT})
 
 # Between a phone number and its extension in a phone's key.
 EXTENSION = ";ext="
@@ -127,6 +125,9 @@ def normalization_key(entity_type: str, text: str) -> str:
         return f"{key}{EXTENSION}{parsed.extension}" if parsed.extension else key
     if entity_type == PAYMENT_CARD:
         return card_digits(value)
+    if entity_type == KZ_ID_CARD:
+        # A spreadsheet number that lost its leading zero is the same card.
+        return re.sub(r"\D", "", value).zfill(9)
     if entity_type in _DIGIT_KEYED:
         # "4506 123456" and "45 06 № 123456", "N12345678" and "N 12345678": one document.
         return re.sub(r"\D", "", value)

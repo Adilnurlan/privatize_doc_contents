@@ -179,3 +179,13 @@
     - {type: VEHICLE_PLATE, text: "482 KB 13"}
     - {type: VIN, text: "XTA7K3MD5F0482913"}
     - {type: VEHICLE_CERTIFICATE, text: "TK04827165"}
+
+- id: kk-id-card-01
+  lang: kk
+  kind: form
+  text: |
+    Өтініш беруші: Әбдірахманов Нұрлан Серікұлы
+    Жеке басын куәландыратын құжат: № 041278653, 11.09.2018, ҚР ІІМ
+  entities:
+    - {type: PERSON, text: "Әбдірахманов Нұрлан Серікұлы"}
+    - {type: KZ_ID_CARD, text: "041278653"}

@@ -187,6 +187,68 @@ def test_identity_document_and_russian_columns() -> None:
     ]
 
 
+ID_COLUMNS = ("KZ_ID_CARD", "ADDRESS", "PERSON", "KZ_IIN")
+
+
+@pytest.mark.parametrize(
+    ("title", "cell", "expected"),
+    [
+        ("Уд. личности (№, дата, кем выдано)", "034567812 от 12.03.2019, МВД РК", "034567812"),
+        ("№ удостоверения, кем и когда выдано", "МВД РК, 12.03.2019, № 034567812", "034567812"),
+        ("Удостоверение личности", "034 567 812", "034 567 812"),
+        ("Удостоверение личности", "134567812", "134567812"),
+        ("Жеке куәлік №", "034567812", "034567812"),
+        # A spreadsheet number that lost its leading zero.
+        ("Удостоверение личности", "34567812", "34567812"),
+        ("УЛ", "34567812", "34567812"),  # no street
+        ("Номер документа", "034567812", "034567812"),
+        # A bill's, of 1C; nothing; a date only.
+        ("Номер документа", "000000812", None),
+        ("Номер документа", "34567812", None),
+        ("Удостоверение личности", "нет", None),
+        ("Удостоверение личности", "12.03.2019", None),
+    ],
+)
+def test_id_card_columns(title: str, cell: str, expected: str | None) -> None:
+    found = hints(f"Город\t{title}\nАлматы\t{cell}\n", types=ID_COLUMNS)
+    values = [(h.entity_type, h.original_text) for h in found if h.block_id == "r2c2"]
+    assert values == ([("KZ_ID_CARD", expected)] if expected else [])
+
+
+def test_a_lost_zero_under_the_number_of_a_document() -> None:
+    rows = "ФИО;Номер документа\nОмаров Тимур;34567812\n"
+    assert [h.original_text for h in hints(rows, types=("KZ_ID_CARD",))] == []
+    found = hints(rows + "Копия уд. личности;000000812\n", types=("KZ_ID_CARD",))
+    assert [h.original_text for h in found] == ["34567812"]
+
+
+def test_a_street_column_is_still_one() -> None:
+    found = hints("Ул.;Дом\nАбая;10\n", types=ID_COLUMNS)
+    assert [(h.entity_type, h.original_text) for h in found] == [("ADDRESS", "Абая")]
+
+
+def test_id_cards_of_a_form() -> None:
+    found = hints(
+        "ФИО;Омаров Тимур\nУд. личности;034567812, МВД РК\nИИН;900101300123\n", types=ID_COLUMNS
+    )
+    assert ("KZ_ID_CARD", "034567812") in [(h.entity_type, h.original_text) for h in found]
+
+
+def test_id_cards_anywhere_in_a_document_that_names_one() -> None:
+    analyzer = Analyzer(EngineSettings(ner_languages=frozenset()), kazakh_ner_factory=None)
+
+    def cards(text: str) -> list[str]:
+        entities = analyzer.analyze(csv(text)).entities
+        return [e.original_text for e in entities if e.entity_type == "KZ_ID_CARD"]
+
+    rows = "Приложение;Код;Счет;Запись\n1;012345678;023456789;034567812\nБИК;044525225;;\n"
+    assert cards(rows) == []
+    # Not under or after the titles of other numbers.
+    assert cards(rows + "Копия удостоверения личности;;;\n") == ["034567812"]
+    form = "Выдано МВД РК;\nБИК;044525225\nЗапись;034567812\n"
+    assert cards(form) == ["034567812"]
+
+
 VEHICLE_COLUMNS = ("VEHICLE_PLATE", "VIN", "VEHICLE_CERTIFICATE", "KZ_IIN")
 
 

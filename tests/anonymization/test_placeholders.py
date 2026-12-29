@@ -25,6 +25,7 @@ from engine.core.document_ir.text_builder import build_text_document
         ("KZ_IIN", "900101 300126", "900101300126"),
         ("KZ_PASSPORT", "N 12345678", "N12345678"),
         ("KZ_ID_CARD", "012 345 678", "012345678"),
+        ("KZ_ID_CARD", "12345678", "012345678"),  # a spreadsheet number
         ("RU_PASSPORT", "45 06 № 123456", "4506 123456"),
         ("RU_SNILS", "123-456-789 64", "12345678964"),
         ("RU_INN", " 1234567894", "1234567894"),

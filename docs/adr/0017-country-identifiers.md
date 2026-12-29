@@ -23,7 +23,7 @@ IIN and BIN:
 
 | Type | Shape | Evidence |
 | --- | --- | --- |
-| `KZ_ID_CARD` | 9 digits | an ID card label directly before it (no check digit) |
+| `KZ_ID_CARD` | 9 digits | an ID card label directly before it (no check digit); more since 0040 |
 | `KZ_PASSPORT` | `N` + 8 digits | the shape; a label raises the score |
 | `RU_PASSPORT` | series 4 + number 6, travel passport 2 + 7 | a passport or series label (no check digit) |
 | `RU_INN` | 10 or 12 digits | check digits; 10 digits only with the label |

@@ -85,12 +85,22 @@ from engine.recognizers.common.vehicle import (
 )
 from engine.recognizers.kazakh.bin import is_bin_shaped
 from engine.recognizers.kazakh.iban import compact_iban
+from engine.recognizers.kazakh.id_documents import (
+    find_far_id_numbers,
+    find_id_numbers,
+    has_id_card_shape,
+    is_document_title,
+    is_id_card_title,
+    names_id_card,
+    names_other_number,
+)
 
 __all__ = [
     "HEADER_KEYWORDS",
     "HINT_SCORE",
     "author_hints",
     "column_hints",
+    "id_card_hints",
     "normalize_header",
     "vehicle_hints",
 ]
@@ -459,6 +469,10 @@ STREET_HEADERS = frozenset(
     {"улица", "ул", "көше", "көше атауы", "название улицы", "street", "street name"}
 )
 
+# "Номер документа": an ID card's in a list of people, a bill's in one of payments. Only a
+# number of an ID card's shape is one.
+DOCUMENT_COLUMN = "KZ_ID_CARD|document"
+
 _SEPARATORS = regex.compile(r"[\s._:;,()\[\]/\\*№#]+")
 
 
@@ -495,6 +509,11 @@ _OWNER = regex.compile(
 
 
 def _keyword_type(header: str, wanted: frozenset[str]) -> str | None:
+    if KZ_ID_CARD in wanted:
+        if is_id_card_title(header):
+            return KZ_ID_CARD
+        if is_document_title(header):
+            return DOCUMENT_COLUMN
     for variant in _header_variants(header):
         found = _match_keyword(normalize_header(variant), wanted)
         if found is not None:
@@ -519,7 +538,7 @@ def _match_keyword(normalized: str, wanted: frozenset[str]) -> str | None:
         return IIN_OR_BIN
     if normalized in _NORMALIZED_ACCOUNT and wanted & {KZ_IBAN, RU_BANK_ACCOUNT}:
         return ACCOUNT_COLUMN
-    if normalized in _NORMALIZED_STREET and ADDRESS in wanted:
+    if normalized in _NORMALIZED_STREET and wanted & {ADDRESS, KZ_ID_CARD}:
         return STREET_COLUMN
     for entity_type, keywords in _NORMALIZED_KEYWORDS.items():
         if entity_type in wanted and normalized in keywords:
@@ -531,6 +550,10 @@ def _cell_type(column_type: str, text: str, wanted: frozenset[str]) -> str | Non
     if column_type == ACCOUNT_COLUMN:
         chosen = KZ_IBAN if _IBAN_LIKE.fullmatch(compact_iban(text)) else RU_BANK_ACCOUNT
         return chosen if chosen in wanted else None
+    if column_type == STREET_COLUMN:
+        # "УЛ" is also short for an ID card: no street is nine digits.
+        chosen = KZ_ID_CARD if _id_card_spans(text) else column_type
+        return chosen if _EMITTED.get(chosen, chosen) in wanted else None
     if column_type != IIN_OR_BIN:
         return column_type
     digits = "".join(_DIGITS.findall(text))
@@ -551,6 +574,16 @@ def _digit_count(text: str) -> int:
     return len(_DIGITS.findall(text))
 
 
+_LOST_ZERO = regex.compile(r"\s*([1-9]\d{7})\s*")
+
+
+def _id_card_spans(text: str) -> list[tuple[int, int]]:
+    """The numbers in a cell of ID cards: "012345678 от 12.03.2019, МВД РК". A spreadsheet
+    number has lost its leading zero."""
+    lost_zero = _LOST_ZERO.fullmatch(text)
+    return [lost_zero.span(1)] if lost_zero else find_id_numbers(text)
+
+
 # A birth year as lists write it: "1998", "1998 г.", "1997г.", "1985 года", "1990 ж.".
 _YEAR = regex.compile(r"((?:19|20)\d\d)\s*(?:(?:г|гг|ж)\.?|года?|год|жыл\p{L}*)?\.?", regex.I)
 
@@ -565,7 +598,8 @@ _PLAUSIBLE: dict[str, Callable[[str], bool]] = {
     KZ_IBAN: lambda t: _IBAN_LIKE.fullmatch(compact_iban(t)) is not None,
     PAYMENT_CARD: lambda t: len(_DIGITS.findall(t)) >= 4 and len(_CARD_CHARS.findall(t)) >= 12,
     BIC: lambda t: any(p.fullmatch(t.strip()) is not None for p in (_BIC_LIKE, _RU_BIK)),
-    KZ_ID_CARD: lambda t: _digit_count(t) == 9,
+    KZ_ID_CARD: lambda t: bool(_id_card_spans(t)),
+    DOCUMENT_COLUMN: has_id_card_shape,
     KZ_PASSPORT: lambda t: _digit_count(t) in (8, 9),
     RU_PASSPORT: lambda t: _digit_count(t) in (9, 10),
     RU_INN: lambda t: _digit_count(t) in (10, 12),
@@ -597,7 +631,7 @@ def _plausible(entity_type: str, text: str) -> bool:
 
 
 # What a hint of a pseudo-type is detected as.
-_EMITTED = {STREET_COLUMN: ADDRESS}
+_EMITTED = {STREET_COLUMN: ADDRESS, DOCUMENT_COLUMN: KZ_ID_CARD}
 _NO_LETTERS = regex.compile(r"[^\p{L}]*")
 
 
@@ -606,6 +640,8 @@ def _hint_spans(entity_type: str, text: str) -> list[tuple[int, int]]:
     addresses the addresses."""
     start = len(text) - len(text.lstrip())
     end = len(text.rstrip())
+    if entity_type in (KZ_ID_CARD, DOCUMENT_COLUMN):
+        return _id_card_spans(text)
     if entity_type == ADDRESS:
         # The address, not a phone or a note in the same cell.
         return [(a.start, a.end) for a in find_addresses(text, labelled=True)] or [(start, end)]
@@ -759,10 +795,13 @@ def column_hints(
 
     hints: list[DetectedEntity] = []
     hinted: set[tuple[str, int, int]] = set()
+    names_card = any(names_id_card(block.text) for block in document.blocks)
 
     def add(cell: _Cell, label_type: str) -> None:
         for block in cell.blocks:
             entity_type = _cell_type(label_type, block.text, wanted)
+            if entity_type == DOCUMENT_COLUMN and names_card and _LOST_ZERO.fullmatch(block.text):
+                entity_type = KZ_ID_CARD
             if entity_type is None or not _plausible(entity_type, block.text):
                 continue
             for start, end in _hint_spans(entity_type, block.text):
@@ -868,18 +907,77 @@ def vehicle_hints(
     paragraph, with the titles far from the values."""
     texts = [block.text for block in document.blocks]
     return [
-        DetectedEntity(
-            entity_type=entity_type,
-            original_text=texts[number][start:end],
-            block_id=document.blocks[number].id,
-            start=start,
-            end=end,
-            score=HINT_SCORE,
-            language=language_of(document.blocks[number]),
-            location=document.location(document.blocks[number].id, start),
-            detection_method=DetectionMethod.CONTEXT,
-            recognizer="vehicle-hint",
-        )
+        _far_hint(document, entity_type, place, language_of, "vehicle-hint")
         for entity_type in sorted(VEHICLE_TYPES & frozenset(entity_types))
-        for number, start, end in find_far_from_labels(texts, entity_type)
+        for place in find_far_from_labels(texts, entity_type)
     ]
+
+
+def id_card_hints(
+    document: DocumentIR,
+    entity_types: Iterable[str],
+    language_of: Callable[[TextBlock], Language],
+) -> list[DetectedEntity]:
+    """A candidate for every number of the shape of an ID card's in a document that names
+    one, or the ministry that issues them, somewhere; but not under or after the title of
+    another number ("БИК", "№ заказа")."""
+    if KZ_ID_CARD not in frozenset(entity_types):
+        return []
+    places = find_far_id_numbers([block.text for block in document.blocks])
+    if not places:
+        return []
+    others = _titles_of_others(document)
+    return [
+        _far_hint(document, KZ_ID_CARD, place, language_of, "id-card-hint")
+        for place in places
+        if names_id_card(document.blocks[place[0]].text)
+        or not others & _title_places(document.blocks[place[0]])
+    ]
+
+
+_Place = tuple[str | None, str | None, int, int]
+
+
+def _titles_of_others(document: DocumentIR) -> set[_Place]:
+    """The cells of tables that are the titles of numbers other than ID cards'."""
+    return {
+        (block.origin.sheet, block.origin.table, block.origin.row, block.origin.column)
+        for block in document.blocks
+        if block.kind is BlockKind.TABLE_CELL
+        and block.origin.row
+        and block.origin.column
+        and names_other_number(block.text)
+    }
+
+
+def _title_places(block: TextBlock) -> set[_Place]:
+    """Where the title of a cell may be: over it, in the first rows, or left of it."""
+    row, column = block.origin.row, block.origin.column
+    if block.kind is not BlockKind.TABLE_CELL or not row or not column:
+        return set()
+    sheet, table = block.origin.sheet, block.origin.table
+    above = {(sheet, table, r, column) for r in range(1, min(row, HEADER_SEARCH_ROWS + 1))}
+    return above | {(sheet, table, row, column - 1)}
+
+
+def _far_hint(
+    document: DocumentIR,
+    entity_type: str,
+    place: tuple[int, int, int],
+    language_of: Callable[[TextBlock], Language],
+    recognizer: str,
+) -> DetectedEntity:
+    number, start, end = place
+    block = document.blocks[number]
+    return DetectedEntity(
+        entity_type=entity_type,
+        original_text=block.text[start:end],
+        block_id=block.id,
+        start=start,
+        end=end,
+        score=HINT_SCORE,
+        language=language_of(block),
+        location=document.location(block.id, start),
+        detection_method=DetectionMethod.CONTEXT,
+        recognizer=recognizer,
+    )
