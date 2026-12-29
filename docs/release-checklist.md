@@ -381,9 +381,9 @@ recall, and on scans vehicles' numbers are found less often (183 of 236, ADR 003
 search was driven with the keyboard in a macOS web view, in both keyboard layouts, against
 the project's engine.
 
-Not done: **the built application was not started**, since 0.10.2 was in use on this
-computer and both take the same port; its engine answered `/health` in the offline check,
-sandboxed. Not run again: FactRuEval, whose texts are not on this computer.
+The built application was started on 2026-12-29: `/health` ok, engine 0.1.12, offline and
+sandboxed. The search was not tried in its window, only as said above. Not run again:
+FactRuEval, whose texts are not on this computer.
 
 ## Afterwards
 
