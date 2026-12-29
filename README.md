@@ -92,7 +92,7 @@ uv run privacy-engine models install privacy-engine-models.tar   # every file ch
 
 ## How far it is
 
-Version 0.10.2. It works from end to end: the engine, the window, a local API and SDKs for
+Version 0.10.3. It works from end to end: the engine, the window, a local API and SDKs for
 Python and TypeScript. The engine blocks the network for itself, and on macOS the window
 starts it in the system's sandbox, where the kernel refuses every connection but answers on
 this computer. Plans and what was built: `docs/architecture`; why it is built so:
