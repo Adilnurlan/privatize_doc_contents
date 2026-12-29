@@ -31,6 +31,7 @@ from engine.recognizers.base import (
     context_pattern,
     has_label_before,
 )
+from engine.recognizers.common.vehicle import CERTIFICATE_LABEL_RE
 from engine.recognizers.kazakh.id_documents import ID_CARD_LABELS
 from engine.recognizers.kazakh.identifiers import BIN_LABELS, IIN_LABELS
 from engine.recognizers.russian.identifiers import (
@@ -140,6 +141,10 @@ class PhoneRecognizer(DeterministicRecognizer):
                         continue
                     if not match.raw_string.startswith("+") and has_label_before(
                         text, match.start, _OTHER_LABELS
+                    ):
+                        continue
+                    if not match.raw_string.startswith("+") and has_label_before(
+                        text, match.start, CERTIFICATE_LABEL_RE
                     ):
                         continue
                     insort(taken, (match.start, match.end))

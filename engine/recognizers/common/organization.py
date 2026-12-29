@@ -247,9 +247,10 @@ _PATTERNS = tuple(
         rf"{_NAME_START}{_BARE_BEFORE_FORM},?{_SP}+(?P<form>{_AFTER_EN_PATTERN})"
         r"(?:(?<=\.)|(?![\p{L}\d]))",
         # a line that is a name, a comma and a form, as job sites and registries write
-        # it ("Центр цифровых решений, ТОО"): the name may have lower-case words
-        rf"(?:^|(?<=\n)){_SP}*(?!{_NOT_START})(?!{_NOT_NAME})"
-        rf"(?P<bare>\p{{Lu}}[^\r\n,«»\"“”„\[\]█]{{1,80}}?),{_SP}*"
+        # it ("Центр цифровых решений, ТОО"): the name may have lower-case words. After a
+        # label the name begins behind its colon ("Работодатель: Ромашка, ТОО").
+        rf"(?:(?:^|(?<=\n)){_SP}*|(?<=:{_SP}+))(?!{_NOT_START})(?!{_NOT_NAME})"
+        rf"(?P<bare>\p{{Lu}}[^\r\n,:«»\"“”„\[\]█]{{1,80}}?),{_SP}*"
         rf"(?P<form>{_alternatives(_STRONG_BEFORE)}){_SP}*(?=\r?\n|$)",
     )
 )

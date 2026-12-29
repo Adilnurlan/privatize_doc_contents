@@ -66,6 +66,9 @@ from engine.core.detection.entity_types import (
     RU_OGRN,
     RU_PASSPORT,
     RU_SNILS,
+    VEHICLE_CERTIFICATE,
+    VEHICLE_PLATE,
+    VIN,
 )
 from engine.core.detection.models import DetectedEntity, DetectionMethod
 from engine.core.document_ir.models import BlockKind, DocumentIR, Language, TextBlock
@@ -73,10 +76,24 @@ from engine.recognizers.common.address import find_addresses
 from engine.recognizers.common.date_of_birth import NOUN_LABELS, PLURAL_LABELS
 from engine.recognizers.common.dates import find_dates, find_month_years
 from engine.recognizers.common.organization import find_organizations
+from engine.recognizers.common.vehicle import (
+    VEHICLE_TYPES,
+    find_far_from_labels,
+    is_certificate_like,
+    is_plate_like,
+    is_vin_like,
+)
 from engine.recognizers.kazakh.bin import is_bin_shaped
 from engine.recognizers.kazakh.iban import compact_iban
 
-__all__ = ["HEADER_KEYWORDS", "HINT_SCORE", "author_hints", "column_hints", "normalize_header"]
+__all__ = [
+    "HEADER_KEYWORDS",
+    "HINT_SCORE",
+    "author_hints",
+    "column_hints",
+    "normalize_header",
+    "vehicle_hints",
+]
 
 HINT_SCORE = 0.6
 RECOGNIZER = "column-hint"
@@ -156,6 +173,110 @@ HEADER_KEYWORDS: dict[str, frozenset[str]] = {
     RU_SNILS: frozenset({"снилс", "snils", "страховой номер"}),
     RU_OGRN: frozenset({"огрн", "огрнип", "огрн/огрнип", "ogrn"}),
     RU_BANK_ACCOUNT: frozenset({"лицевой счет", "текущий счет"}),
+    VEHICLE_PLATE: frozenset(
+        {
+            "госномер",
+            "гос номер",
+            "гос номер авто",
+            "гос номер автомобиля",
+            "гос номер тс",
+            "госномер автомобиля",
+            "госномер авто",
+            "госномер тс",
+            "госзнак",
+            "гос знак",
+            "гос рег номер",
+            "гос рег знак",
+            "государственный номер",
+            "государственный регистрационный номер",
+            "государственный регистрационный знак",
+            "государственный регистрационный номерной знак",
+            "регистрационный номер тс",
+            "регистрационный номер автомобиля",
+            "регистрационный знак",
+            "номерной знак",
+            "номер автомобиля",
+            "номер машины",
+            "номер авто",
+            "номер тс",
+            "номер а/м",
+            "номер транспортного средства",
+            "грнз",
+            "грз",
+            "г/н",
+            "мемлекеттік нөмірі",
+            "мемлекеттік нөмір",
+            "мемлекеттік тіркеу нөмірі",
+            "мемлекеттік нөмірлік белгісі",
+            "көлік нөмірі",
+            "көліктің нөмірі",
+            "автокөлік нөмірі",
+            "plate",
+            "plate number",
+            "license plate",
+            "licence plate",
+            "number plate",
+            "registration plate",
+            "vehicle number",
+            "car number",
+            "vehicle registration number",
+        }
+    ),
+    VIN: frozenset(
+        {
+            "vin",
+            "vin код",
+            "vin-код",
+            "vin номер",
+            "vin code",
+            "vin number",
+            "вин",
+            "вин код",
+            "вин-код",
+            "номер кузова",
+            "номер кузова vin",
+            "vin/номер кузова",
+            "vin номер кузова",
+            "кузов",
+            "кузов №",
+            "номер шасси",
+            "шасси",
+            "номер рамы",
+            "идентификационный номер тс",
+            "идентификационный номер vin",
+            "шанақ нөмірі",
+            "көліктің сәйкестендіру нөмірі",
+            "chassis number",
+            "vehicle identification number",
+        }
+    ),
+    VEHICLE_CERTIFICATE: frozenset(
+        {
+            "техпаспорт",
+            "тех паспорт",
+            "номер техпаспорта",
+            "номер тех паспорта",
+            "серия и номер техпаспорта",
+            "технический паспорт",
+            "сртс",
+            "номер сртс",
+            "стс",
+            "номер стс",
+            "серия и номер стс",
+            "птс",
+            "номер птс",
+            "серия и номер птс",
+            "паспорт тс",
+            "паспорт транспортного средства",
+            "свидетельство о регистрации тс",
+            "свидетельство о регистрации транспортного средства",
+            "техпаспорт нөмірі",
+            "техникалық паспорт",
+            "көлік құралын тіркеу туралы куәлік",
+            "vehicle registration certificate",
+            "registration certificate number",
+        }
+    ),
     EMAIL_ADDRESS: frozenset(
         {
             "email",
@@ -451,6 +572,9 @@ _PLAUSIBLE: dict[str, Callable[[str], bool]] = {
     RU_SNILS: lambda t: _digit_count(t) == 11,
     RU_OGRN: lambda t: _digit_count(t) in (13, 15),
     RU_BANK_ACCOUNT: lambda t: _digit_count(t) == 20,
+    VEHICLE_PLATE: is_plate_like,
+    VIN: is_vin_like,
+    VEHICLE_CERTIFICATE: is_certificate_like,
     DATE_OF_BIRTH: lambda t: (
         bool(find_dates(t) or find_month_years(t)) or _YEAR.fullmatch(t.strip()) is not None
     ),
@@ -732,3 +856,30 @@ def author_hints(
             )
         )
     return hints
+
+
+def vehicle_hints(
+    document: DocumentIR,
+    entity_types: Iterable[str],
+    language_of: Callable[[TextBlock], Language],
+) -> list[DetectedEntity]:
+    """A candidate for every number of the shape of a vehicle's in a document that names
+    such numbers somewhere ("Госномер"). A table of a PDF without lines is read as one
+    paragraph, with the titles far from the values."""
+    texts = [block.text for block in document.blocks]
+    return [
+        DetectedEntity(
+            entity_type=entity_type,
+            original_text=texts[number][start:end],
+            block_id=document.blocks[number].id,
+            start=start,
+            end=end,
+            score=HINT_SCORE,
+            language=language_of(document.blocks[number]),
+            location=document.location(document.blocks[number].id, start),
+            detection_method=DetectionMethod.CONTEXT,
+            recognizer="vehicle-hint",
+        )
+        for entity_type in sorted(VEHICLE_TYPES & frozenset(entity_types))
+        for number, start, end in find_far_from_labels(texts, entity_type)
+    ]

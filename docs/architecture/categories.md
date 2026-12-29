@@ -808,3 +808,9 @@ models.
 a DOCX or XLSX, hidden whole whatever it says. It is found in the picture, not in the text,
 so no recognizer is behind it and it is not spread to other places. How, and what is
 missed: ADR 0033.
+
+## Vehicles (2026-12-29)
+
+`VEHICLE_PLATE`, `VIN` (also body and chassis numbers) and `VEHICLE_CERTIFICATE`, all on by
+default, in `engine/recognizers/common/vehicle.py`. A copy in another spelling (Latin or
+Cyrillic letters, spaces, dashes) is the same value. Shapes, labels, what is missed: ADR 0038.

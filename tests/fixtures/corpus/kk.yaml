@@ -165,3 +165,17 @@
     - {type: KZ_IIN, text: "8507 1540 0004"}
     - {type: KZ_ID_CARD, text: "041278653"}
     - {type: KZ_PASSPORT, text: "N 07345612"}
+
+- id: kk-vehicle-01
+  lang: kk
+  kind: contract
+  text: |
+    Сатушы: Әбдірахманов Нұрлан Серікұлы
+    Көліктің мемлекеттік нөмірі: 482 KB 13
+    VIN коды: XTA7K3MD5F0482913
+    Көлік құралын тіркеу туралы куәлік: TK04827165
+  entities:
+    - {type: PERSON, text: "Әбдірахманов Нұрлан Серікұлы"}
+    - {type: VEHICLE_PLATE, text: "482 KB 13"}
+    - {type: VIN, text: "XTA7K3MD5F0482913"}
+    - {type: VEHICLE_CERTIFICATE, text: "TK04827165"}

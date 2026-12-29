@@ -120,6 +120,9 @@ this computer. Plans and what was built: `docs/architecture`; why it is built so
 | `RU_SNILS` | Russian pension number: check number; `XXX-XXX-XXX YY` needs no label, 11 bare digits do |
 | `RU_OGRN` | ОГРН (13 digits) and ОГРНИП (15): record kind, year, check digit |
 | `RU_BANK_ACCOUNT` | Russian 20-digit account: its key agrees with a БИК in the text, or after an account label |
+| `VEHICLE_PLATE` | plates of Kazakhstan (`123 ABC 02`) and Russia (`А123ВС 77`) by shape; an organization's (`123 AB 02`), older and other plates after a label ("госномер", "ГРНЗ") or next to a vehicle; Latin or Cyrillic letters |
+| `VIN` | 17 characters: the check digit, a label or the usual shape; body and chassis numbers after a label |
+| `VEHICLE_CERTIFICATE` | number of a registration certificate (техпаспорт, СРТС, СТС, ПТС) after its label |
 | `QR_CODE` | a QR code on a PDF page, in a PNG or JPEG file or in a PNG or JPEG picture inside a DOCX or XLSX, whatever it says: painted over whole. One that is there and cannot be read is shown for review |
 | `BIC` | БИК / SWIFT of Kazakh banks, Russian БИК after a label, a Russian bank's correspondent account. Off by default: it names a bank, not a person |
 

@@ -20,11 +20,12 @@ then length.
 Before these rules, a suggestion (an organization only a model found) that overlaps any
 detection that is not one is dropped: a rule or a person already decided that text.
 
-Then a person's name that the address recognizer took as the start of a
-street's name is given back: "Нұрланова Айгүл Сәтбаев көшесі 22-үйде" with the person
-"Нұрланова Айгүл" is the person and the address "Сәтбаев көшесі 22-үйде", when the rest
-is an address of its own. "Мұхтар Әуезов көшесі 22" stays one address: "көшесі 22" is
-none.
+Then an organization whose legal form is the letters of a vehicle's plate ("Госномер
+123 AB" of "Госномер 123 AB 02") is dropped, and a person's name that the address
+recognizer took as the start of a street's name is given back: "Нұрланова Айгүл Сәтбаев
+көшесі 22-үйде" with the person "Нұрланова Айгүл" is the person and the address
+"Сәтбаев көшесі 22-үйде", when the rest is an address of its own. "Мұхтар Әуезов көшесі
+22" stays one address: "көшесі 22" is none.
 """
 
 from __future__ import annotations
@@ -33,7 +34,13 @@ from collections.abc import Iterable, Iterator, Sequence
 
 import regex
 
-from engine.core.detection.entity_types import ADDRESS, PERSON
+from engine.core.detection.entity_types import (
+    ADDRESS,
+    ORGANIZATION,
+    PERSON,
+    VEHICLE_CERTIFICATE,
+    VEHICLE_PLATE,
+)
 from engine.core.detection.models import DetectedEntity, DetectionMethod
 from engine.core.document_ir.models import DocumentIR
 from engine.recognizers.common.address import find_addresses
@@ -97,6 +104,7 @@ def resolve_conflicts(
     resolved: list[DetectedEntity] = []
     for block_entities in by_block.values():
         block_entities = _without_overlapped_suggestions(block_entities)
+        block_entities = _without_forms_of_plates(block_entities)
         block_entities = _names_off_addresses(block_entities, document)
         merged = _merge_same_type(block_entities, document)
 
@@ -148,6 +156,26 @@ def _without_overlapped_suggestions(entities: list[DetectedEntity]) -> list[Dete
             dropped.add(i)
         elif b.suggestion and not a.suggestion:
             dropped.add(j)
+    return [e for index, e in enumerate(entities) if index not in dropped]
+
+
+def _without_forms_of_plates(entities: list[DetectedEntity]) -> list[DetectedEntity]:
+    """Entities without the organizations whose legal form is the letters of a vehicle's
+    number: "Госномер 123 AB" of "Госномер 123 AB 02" is no Swedish company."""
+    numbers = (VEHICLE_PLATE, VEHICLE_CERTIFICATE)
+    if not any(e.entity_type in numbers for e in entities):
+        return entities
+    dropped: set[int] = set()
+    for i, j in _overlapping_pairs(entities):
+        for o, n in ((i, j), (j, i)):
+            organization, number = entities[o], entities[n]
+            if (
+                organization.entity_type == ORGANIZATION
+                and organization.detection_method is not DetectionMethod.MANUAL
+                and number.entity_type in numbers
+                and number.start < organization.end < number.end
+            ):
+                dropped.add(o)
     return [e for index, e in enumerate(entities) if index not in dropped]
 
 

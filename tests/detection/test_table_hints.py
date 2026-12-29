@@ -5,6 +5,7 @@ from engine.core.detection.analyzer import Analyzer
 from engine.core.detection.models import DetectedEntity, DetectionMethod
 from engine.core.detection.table_hints import column_hints, normalize_header
 from engine.core.document_ir.models import DocumentIR, Language
+from engine.core.document_ir.text_builder import build_text_document
 from engine.parsers.base import SourceFile
 from engine.parsers.delimited import CsvParser
 
@@ -184,6 +185,59 @@ def test_identity_document_and_russian_columns() -> None:
         ("RU_PASSPORT", "r2c4"),
         ("RU_SNILS", "r2c2"),
     ]
+
+
+VEHICLE_COLUMNS = ("VEHICLE_PLATE", "VIN", "VEHICLE_CERTIFICATE", "KZ_IIN")
+
+
+def test_vehicle_columns() -> None:
+    found = hints(
+        "Марка;Гос. номер;VIN-код;Техпаспорт\n"
+        "Toyota Camry;12 ABC 02;JZX100-0012345;AB 12345678\n"
+        "Lada;01KG123ABC;XTA210990Y2765499;99 12 345678\n"
+        "Kia;-;нет данных;получен\n"
+        "Audi;Toyota Camry 2015;седан;2015\n",
+        types=VEHICLE_COLUMNS,
+    )
+    # Also plates of other countries and body numbers; a word or a year is none.
+    assert sorted((h.entity_type, h.block_id) for h in found) == [
+        ("VEHICLE_CERTIFICATE", "r2c4"),
+        ("VEHICLE_CERTIFICATE", "r3c4"),
+        ("VEHICLE_PLATE", "r2c2"),
+        ("VEHICLE_PLATE", "r3c2"),
+        ("VIN", "r2c3"),
+        ("VIN", "r3c3"),
+    ]
+
+
+def test_vehicles_in_a_table_without_lines() -> None:
+    """Read as one paragraph: the titles are far from the values."""
+    cells = [
+        *("№", "Марка", "Госномер", "Кузов №", "Техпаспорт", "Вес"),
+        *("1", "Lada Granta", "064NX09", "ACV30-1234567", "CC28179657", "весит 150 KG 10"),
+        *("2", "Kia Rio", "402 KM 12", "JZX100-0012345", "78 УВ 345678", "весит 160 KG 10"),
+        *("Накладная TK04827165", "партия 482 TH 02"),
+    ]
+    table = "\n".join(cells)
+    analyzer = Analyzer(EngineSettings(ner_languages=frozenset()), kazakh_ner_factory=None)
+
+    def values(text: str) -> list[tuple[str, str]]:
+        entities = analyzer.analyze(build_text_document(text)).entities
+        return [(e.entity_type, e.original_text) for e in entities]
+
+    found = [
+        ("VEHICLE_PLATE", "064NX09"),
+        ("VIN", "ACV30-1234567"),
+        ("VEHICLE_CERTIFICATE", "CC28179657"),
+        ("VEHICLE_PLATE", "402 KM 12"),
+        ("VIN", "JZX100-0012345"),
+        ("VEHICLE_CERTIFICATE", "78 УВ 345678"),
+    ]
+    assert values(table) == found
+    # The title may be in another paragraph; without one the same codes are nothing.
+    title, rows = table.split("\n1\n")
+    assert values(f"{title}\n\n1\n{rows}") == found
+    assert values(rows) == []
 
 
 @pytest.mark.parametrize("header", ["Счёт", "Р/с", "Номер счета", "Account number"])

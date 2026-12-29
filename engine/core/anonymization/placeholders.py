@@ -84,6 +84,7 @@ from engine.recognizers.common.bic import normalize_bic
 from engine.recognizers.common.dates import date_key, date_keys, month_year_key
 from engine.recognizers.common.organization import organization_key
 from engine.recognizers.common.payment_card import card_digits
+from engine.recognizers.common.vehicle import VEHICLE_TYPES, vehicle_key
 from engine.recognizers.kazakh.iban import compact_iban
 
 __all__ = [
@@ -126,6 +127,9 @@ def normalization_key(entity_type: str, text: str) -> str:
     if entity_type in _DIGIT_KEYED:
         # "4506 123456" and "45 06 № 123456", "N12345678" and "N 12345678": one document.
         return re.sub(r"\D", "", value)
+    if entity_type in VEHICLE_TYPES:
+        # "123 ABC 02" in Latin letters and "123авс02" in Cyrillic ones: one plate.
+        return vehicle_key(text) or value.casefold()
     if entity_type in (KZ_IIN, KZ_BIN):
         digits = re.sub(r"\D", "", value)
         # A spreadsheet number that lost its leading zero is the same identifier.

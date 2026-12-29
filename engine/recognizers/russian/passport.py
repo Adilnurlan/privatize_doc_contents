@@ -16,6 +16,7 @@ import regex
 
 from engine.core.detection.entity_types import RU_PASSPORT
 from engine.recognizers.base import Candidate, DeterministicRecognizer, has_label_before
+from engine.recognizers.common.vehicle import CERTIFICATE_LABEL_RE
 from engine.recognizers.russian.identifiers import PASSPORT_LABEL_RE, PASSPORT_LABELS
 
 __all__ = ["RuPassportRecognizer"]
@@ -44,5 +45,7 @@ class RuPassportRecognizer(DeterministicRecognizer):
     def find(self, text: str) -> Iterable[Candidate]:
         for match in _PASSPORT.finditer(text):
             start, end = match.span()
+            if has_label_before(text, start, CERTIFICATE_LABEL_RE, _LABEL_DISTANCE):
+                continue  # "Паспорт транспортного средства", "СТС серия …"
             if has_label_before(text, start, PASSPORT_LABEL_RE, _LABEL_DISTANCE):
                 yield Candidate(start, end, self.SCORE, False, "passport: label and shape", False)

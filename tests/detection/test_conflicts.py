@@ -1,3 +1,7 @@
+import pytest
+
+from engine.config import EngineSettings
+from engine.core.detection.analyzer import Analyzer
 from engine.core.detection.conflicts import resolve_conflicts
 from engine.core.detection.models import DetectedEntity, DetectionMethod
 from engine.core.document_ir.models import Language
@@ -220,3 +224,28 @@ def test_a_chain_of_overlaps_merges_into_one() -> None:
     assert spans(resolve_conflicts([c, a, b], DOC)) == [
         ("PERSON", "Иванов Иван Иванович, ivan", False)
     ]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # "AB" and "АО" are legal forms of organizations, and letters of plates.
+        ("Госномер 123 AB 02", [("VEHICLE_PLATE", "123 AB 02")]),
+        ("Госномер 123 АО 02", [("VEHICLE_PLATE", "123 АО 02")]),
+        (
+            "Перевозчик: Volvo Cars AB, госномер 123 AB 02",
+            [("ORGANIZATION", "Volvo Cars AB"), ("VEHICLE_PLATE", "123 AB 02")],
+        ),
+        (
+            "ТОО «Ромашка» 123 ABC 02",
+            [("ORGANIZATION", "ТОО «Ромашка»"), ("VEHICLE_PLATE", "123 ABC 02")],
+        ),
+    ],
+)
+def test_the_letters_of_a_plate_are_no_legal_form(
+    text: str, expected: list[tuple[str, str]]
+) -> None:
+    analyzer = Analyzer(EngineSettings(ner_languages=frozenset()), kazakh_ner_factory=None)
+    entities = analyzer.analyze(build_text_document(text)).entities
+    assert [(e.entity_type, e.original_text) for e in entities] == expected
+    assert not any(e.conflict for e in entities)

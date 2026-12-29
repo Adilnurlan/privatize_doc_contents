@@ -52,6 +52,9 @@ from engine.core.detection.entity_types import (
     RU_OGRN,
     RU_PASSPORT,
     RU_SNILS,
+    VEHICLE_CERTIFICATE,
+    VEHICLE_PLATE,
+    VIN,
 )
 from engine.core.kazakh_latin import to_latin
 from engine.evaluation.corpus import Sample, Span
@@ -70,7 +73,7 @@ LANGS = ("ru", "kk", "en", "mixed", "kk-latn", "switch")
 LATIN = "kk-latn"
 # "ids": a personnel form with identity documents and, for Russia, tax and pension
 # numbers and bank details (Phase 4, step 5).
-KINDS = ("contract", "form", "cv", "letter", "ids")
+KINDS = ("contract", "form", "cv", "letter", "ids", "vehicle")
 
 Case = Literal["nom", "gen", "dat", "acc", "ins"]
 
@@ -696,6 +699,35 @@ class _Gen:
 
     def ru_correspondent(self, bik: str) -> str:
         return self._keyed("30101810", "00000000" + bik[6:], bik)
+
+    def kz_plate(self, organization: bool = False) -> Value:
+        """Of 2012: "123 ABC 02", an organization's with two letters."""
+        letters = "".join(self.rng.choices("ABCDEFHKLMNOPRSTUVXYZ", k=2 if organization else 3))
+        sep = self.rng.choice((" ", " ", ""))
+        region = self.rng.randint(1, 20)
+        return Value(f"{self.digits(3)}{sep}{letters}{sep}{region:02d}", VEHICLE_PLATE)
+
+    def ru_plate(self) -> Value:
+        letters = self.rng.choices("АВЕКМНОРСТУХ", k=3)
+        region = self.rng.choice(("77", "54", "102", "174"))
+        sep = self.rng.choice((" ", ""))
+        text = f"{letters[0]}{self.digits(3)}{letters[1]}{letters[2]}{sep}{region}"
+        return Value(text, VEHICLE_PLATE)
+
+    def vin(self) -> Value:
+        """No check digit: only North America and China have one."""
+        maker = self.rng.choice(("XTA", "JT0", "KM0", "WB0", "Z90"))
+        middle = "".join(self.rng.choices("ABCDEFGHJKLMNPRSTUVWXYZ123456789", k=8))
+        return Value(f"{maker}{middle}{self.digits(6)}", VIN)
+
+    def vehicle_certificate(self) -> Value:
+        series = "".join(self.rng.choices("ABCDEFHKLMNPRSTUVXYZ", k=2))
+        sep = self.rng.choice(("", "", " ", " № "))
+        return Value(f"{series}{sep}{self.digits(8)}", VEHICLE_CERTIFICATE)
+
+    def car(self) -> str:
+        make = self.rng.choice(("Toyota Camry", "Hyundai Accent", "Lada Granta", "Kia Sportage"))
+        return f"{make}, {self.rng.randint(2005, 2024)}"
 
     def ru_phone(self) -> Value:
         code = self.rng.choice(("903", "905", "910", "915", "916", "925", "926", "985"))
@@ -1402,6 +1434,77 @@ def _mixed_ids(w: _Writer, g: _Gen) -> None:
         w.line("Счёт / Account: ", g.ru_account(bik), ", БИК / BIC: ", bik)
 
 
+# --- Vehicles (ADR 0038) -------------------------------------------------------------------
+
+
+def _ru_vehicle(w: _Writer, g: _Gen) -> None:
+    """The sale of a car, or a power of attorney for one of an organization."""
+    rng = g.rng
+    seller, buyer = g.person(), g.person()
+    if rng.random() < 0.35:
+        w.line("ДОВЕРЕННОСТЬ")
+        w.line(
+            g.ru_org(), " доверяет ", P(seller.ru("dat"), seller), ", ИИН ", g.iin(seller),
+            f", управлять автомобилем {g.car()} года выпуска, белого цвета, ",
+            rng.choice(("госномер ", "гос. номер ", "")), g.kz_plate(organization=True), ".",
+        )  # fmt: skip
+        w.line("СРТС: ", g.vehicle_certificate(), ", выдано 12.05.2021.")
+        return
+    russian = rng.random() < 0.25
+    w.line("ДОГОВОР КУПЛИ-ПРОДАЖИ АВТОМОБИЛЯ")
+    w.line("Продавец: ", P(seller.ru(), seller), ", ИИН ", g.iin(seller))
+    w.line("Покупатель: ", P(buyer.ru(), buyer), ", тел. ", g.kz_phone())
+    plate = g.ru_plate() if russian else g.kz_plate()
+    w.line(f"Марка, модель: {g.car()} г.в.")
+    w.line(rng.choice(("Государственный номер: ", "Госномер: ", "ГРНЗ: ")), plate)
+    w.line(rng.choice(("VIN: ", "VIN-код: ", "Номер кузова (VIN): ")), g.vin())
+    if russian:
+        series = "".join(rng.choices("АВЕКМНОРСТУХ", k=2))
+        w.line("ПТС: ", Value(f"78 {series} {g.digits(6)}", VEHICLE_CERTIFICATE))
+    else:
+        w.line(
+            rng.choice(("Техпаспорт серия ", "Техпаспорт № ", "Свидетельство о регистрации ТС ")),
+            g.vehicle_certificate(), f" от {_ru_date(g.contract_date(), rng)}",
+        )  # fmt: skip
+    w.line(f"Цена автомобиля: {rng.randint(20, 90)}00000 тенге, пробег {rng.randint(20, 200)} KM.")
+
+
+def _kk_vehicle(w: _Writer, g: _Gen) -> None:
+    rng = g.rng
+    seller, buyer = g.person(kazakh=True), g.person(kazakh=True)
+    w.line("КӨЛІК ҚҰРАЛЫН САТЫП АЛУ-САТУ ШАРТЫ")
+    w.line("Сатушы: ", P(seller.kk(), seller), ", ЖСН ", g.iin(seller))
+    w.line("Сатып алушы: ", P(buyer.kk(), buyer), ", тел. ", g.kz_phone())
+    w.line(f"Көліктің маркасы: {g.car()} жылы шығарылған")
+    w.line(rng.choice(("Мемлекеттік нөмірі: ", "Көліктің нөмірі: ")), g.kz_plate())
+    w.line("VIN коды: ", g.vin())
+    w.line("Көлік құралын тіркеу туралы куәлік: ", g.vehicle_certificate())
+
+
+def _en_vehicle(w: _Writer, g: _Gen) -> None:
+    rng = g.rng
+    driver = g.en_person()
+    w.line("VEHICLE HANDOVER RECORD")
+    w.line("Driver: ", P(driver.full(), driver))
+    w.line(f"Vehicle: {g.car()}")
+    organization = rng.random() < 0.5
+    w.line(rng.choice(("License plate: ", "Plate number: ")), g.kz_plate(organization))
+    w.line(rng.choice(("VIN: ", "Vehicle identification number: ")), g.vin())
+    w.line("Vehicle registration certificate: ", g.vehicle_certificate())
+    w.line("Phone: ", g.en_phone())
+
+
+def _mixed_vehicle(w: _Writer, g: _Gen) -> None:
+    rng = g.rng
+    driver = g.person()
+    w.line("ПУТЕВОЙ ЛИСТ / TRIP SHEET")
+    w.line("Водитель / Driver: ", P(driver.ru(), driver))
+    w.line(f"Автомобиль / Vehicle: {g.car()}")
+    w.line("Госномер / Plate number: ", g.kz_plate(organization=rng.random() < 0.5))
+    w.line("VIN: ", g.vin())
+    w.line("Техпаспорт / Vehicle registration certificate: ", g.vehicle_certificate())
+
+
 # --- Languages switching inside a paragraph (Phase 4, step 8) ----------------------------
 # "switch": a sentence or a line changes language midway, names stand in the other
 # script. The dev split uses the templates below; the held-out split has templates of its
@@ -1477,6 +1580,14 @@ def _switch_letter(w: _Writer, g: _Gen) -> None:
            ".")  # fmt: skip
     w.line(f"[10:2{rng.randint(0, 4)}] ", a, ": Сделаю. Also, ", P(caller.latin(), caller),
            " просил перезвонить на ", g.kz_phone(), ".")  # fmt: skip
+
+
+def _switch_vehicle(w: _Writer, g: _Gen) -> None:
+    driver = g.person()
+    w.line(
+        "Driver ", P(driver.latin(), driver), " принял автомобиль ", g.car(), " г.в., госномер ",
+        g.kz_plate(), ", VIN ", g.vin(), ", техпаспорт ", g.vehicle_certificate(), ".",
+    )  # fmt: skip
 
 
 def _switch_ids(w: _Writer, g: _Gen) -> None:
@@ -1558,6 +1669,15 @@ def _switch_letter_held_out(w: _Writer, g: _Gen) -> None:
     w.line("Рахмет, ", P(manager.kk(), manager))
 
 
+def _switch_vehicle_held_out(w: _Writer, g: _Gen) -> None:
+    driver = g.person()
+    w.line(
+        "На парковке стоит ", g.car(), " model year, ", g.kz_plate(), ", көлік иесі ",
+        P(driver.kk(), driver), ". Body and VIN number: ", g.vin(),
+        ". Документы: СРТС ", g.vehicle_certificate(), ", страховка.",
+    )  # fmt: skip
+
+
 def _switch_ids_held_out(w: _Writer, g: _Gen) -> None:
     """A Russian employee's details with English labels inside the sentence."""
     person = g.person(kazakh=False)
@@ -1594,6 +1714,11 @@ TEMPLATES: dict[tuple[str, str], Template] = {
     ("switch", "cv"): _switch_cv,
     ("switch", "letter"): _switch_letter,
     ("switch", "ids"): _switch_ids,
+    ("ru", "vehicle"): _ru_vehicle,
+    ("kk", "vehicle"): _kk_vehicle,
+    ("en", "vehicle"): _en_vehicle,
+    ("mixed", "vehicle"): _mixed_vehicle,
+    ("switch", "vehicle"): _switch_vehicle,
 }
 # Templates the held-out split uses instead: phrasing nobody tunes rules to.
 _HELD_OUT_TEMPLATES: dict[tuple[str, str], Template] = {
@@ -1602,6 +1727,7 @@ _HELD_OUT_TEMPLATES: dict[tuple[str, str], Template] = {
     ("switch", "cv"): _switch_cv_held_out,
     ("switch", "letter"): _switch_letter_held_out,
     ("switch", "ids"): _switch_ids_held_out,
+    ("switch", "vehicle"): _switch_vehicle_held_out,
 }
 
 

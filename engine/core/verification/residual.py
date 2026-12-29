@@ -7,7 +7,8 @@
    phone numbers, IINs, BINs and card numbers, as the same digit sequence written
    differently, also over a line break and with other numbers right before or after it
    (the next cell of a table), nor, for IBANs, with
-   different spacing, nor, for dates of birth, as the same calendar date written another
+   different spacing, nor, for the numbers of a vehicle, with other spaces or in
+   look-alike letters, nor, for dates of birth, as the same calendar date written another
    way (either reading of "05/06/1979"; a spreadsheet formula's ``DATE(1979,6,5)``). A
    date of birth that is a year alone, or a month and a year, is checked by the fresh
    scan only: "1998" elsewhere in the output is not that person's birth year. Values the
@@ -64,7 +65,13 @@ from engine.core.detection.entity_types import (
     RU_SNILS,
 )
 from engine.core.detection.models import DetectedEntity
-from engine.core.text_search import NOT_AFTER_WORD, NOT_BEFORE_WORD, Respaced, WordIndex
+from engine.core.text_search import (
+    NOT_AFTER_WORD,
+    NOT_BEFORE_WORD,
+    Respaced,
+    WordIndex,
+    find_codes,
+)
 from engine.recognizers.base import DeterministicRecognizer
 from engine.recognizers.common.address import AddressRecognizer
 from engine.recognizers.common.bic import BicRecognizer
@@ -80,6 +87,14 @@ from engine.recognizers.common.ip_address import IpRecognizer
 from engine.recognizers.common.organization import OrganizationRecognizer
 from engine.recognizers.common.payment_card import PaymentCardRecognizer
 from engine.recognizers.common.phone import PhoneRecognizer
+from engine.recognizers.common.vehicle import (
+    VEHICLE_TYPES,
+    VehicleCertificateRecognizer,
+    VehiclePlateRecognizer,
+    VinRecognizer,
+    code_keys,
+    fold_code,
+)
 from engine.recognizers.kazakh.bin import KzBinRecognizer
 from engine.recognizers.kazakh.iban import KzIbanRecognizer, compact_iban
 from engine.recognizers.kazakh.id_documents import KzIdCardRecognizer, KzPassportRecognizer
@@ -140,6 +155,11 @@ def default_scanners(
         RuSnilsRecognizer("ru"),
         RuOgrnRecognizer("ru"),
         RuBankAccountRecognizer("ru"),
+        # "Автомобиль" on a line, or any code after "Госномер", says less in an output,
+        # whose lines are not those of the source.
+        VehiclePlateRecognizer("ru", structured_only=True),
+        VinRecognizer("ru", structured_only=True),
+        VehicleCertificateRecognizer("ru", structured_only=True),
     ]
     return [s for s in scanners if s.ENTITY in wanted]
 
@@ -298,14 +318,19 @@ class _Surface:
         endings: frozenset[str],
         lines: bool,
         respaced: Collection[str] | None,
+        codes: frozenset[str],
     ) -> None:
-        """``endings``: the last digits of the replaced numbers."""
+        """``endings``: the last digits of the replaced numbers; ``codes``: the keys of
+        the replaced numbers of vehicles."""
         self.text = text
         self._lines = lines
         # The next block's text goes on on the next line, at the same place in the text.
         self._respaced = Respaced(text.replace("\n\n", " \n"), lines=lines)
         self._respaced_values = respaced
         self._numbers = _numbers_ending(text, endings)
+        self._codes: dict[str, list[Span]] = {}
+        for key, start, end in find_codes(text, codes, fold_code):
+            self._codes.setdefault(key, []).append((start, end))
         self.index = WordIndex(text)
         self._kept = _kept_spans(text, rejected)
         self._kept_starts = {t: [s for s, _ in spans] for t, spans in self._kept.items()}
@@ -343,6 +368,8 @@ class _Surface:
                 for start, end in self._numbers.get(_last_digits(key), [])
                 if normalization_key(entity_type, self.text[start:end]) == key
             ]
+        if entity_type in VEHICLE_TYPES:
+            spans += self._codes.get(key, [])
         if entity_type == KZ_IBAN and len(key) >= 8:
             if self._compact is None:
                 self._compact = _compact_positions(self.text)
@@ -390,7 +417,8 @@ def verify_output(
         for e in replaced
         if e.entity_type in _DIGIT_TYPES
     )
-    surface = _Surface(output, rejected, endings, lines, respaced)
+    codes = code_keys(e.value for e in replaced if e.entity_type in VEHICLE_TYPES)
+    surface = _Surface(output, rejected, endings, lines, respaced, codes)
     seen: set[tuple[str, ...]] = set()
     for entity in replaced:
         key = (entity.entity_type, normalization_key(entity.entity_type, entity.value))

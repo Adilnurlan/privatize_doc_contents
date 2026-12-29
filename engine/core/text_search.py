@@ -20,11 +20,18 @@ finds those places. A blank line parts paragraphs and is no space.
 from __future__ import annotations
 
 from bisect import bisect_right
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
 
 import regex
 
-__all__ = ["NOT_AFTER_WORD", "NOT_BEFORE_WORD", "BlockIndex", "Respaced", "WordIndex"]
+__all__ = [
+    "NOT_AFTER_WORD",
+    "NOT_BEFORE_WORD",
+    "BlockIndex",
+    "Respaced",
+    "WordIndex",
+    "find_codes",
+]
 
 _WORD = regex.compile(r"[^\W_]+")
 _WORD_CHAR = regex.compile(r"[^\W_]")
@@ -173,6 +180,34 @@ class Respaced:
 
 _AROUND = "()[]{}<>«»\"'“”„,;:.!?"
 
+# Between two groups of one code: spaces, a dash, a bar, a number sign, one line break.
+_CODE_GAP = regex.compile(r"[^\S\r\n]{0,2}(?:[-–—|/№.]|\r\n|\n|\r)?[^\S\r\n]{0,2}")
+
+
+def find_codes(
+    text: str, keys: Collection[str], fold: Callable[[str], str]
+) -> Iterator[tuple[str, int, int]]:
+    """``(key, start, end)`` of every place where whole words next to each other are one
+    of ``keys``, once ``fold`` has made each of them comparable. Linear in the text."""
+    if not keys:
+        return
+    longest = max(map(len, keys))
+    words = [(m.start(), m.end()) for m in _WORD.finditer(text)]
+    folded = [fold(text[start:end]) if end - start <= longest else None for start, end in words]
+    for first, (start, _) in enumerate(words):
+        joined = ""
+        for index in range(first, len(words)):
+            word = folded[index]
+            if word is None or len(joined) + len(word) > longest:
+                break
+            if index > first and not _CODE_GAP.fullmatch(
+                text, words[index - 1][1], words[index][0]
+            ):
+                break
+            joined += word
+            if joined in keys:
+                yield joined, start, words[index][1]
+
 
 class BlockIndex:
     """A :class:`WordIndex` over many blocks at once."""
@@ -193,6 +228,7 @@ class BlockIndex:
         self._follows = follows
         self._respaced: Respaced | None = None
         self._respaced_starts: list[int] = []
+        self._joined_text: str | None = None
 
     def find(self, value: str, ignore_case: bool = False) -> Iterator[tuple[int, int, int]]:
         """``(block number, start, end)`` of every occurrence, block-relative."""
@@ -209,6 +245,23 @@ class BlockIndex:
         :meth:`find` gives them; one that runs over blocks as its piece in each.
         ``token``: of a value without spaces, whatever its case."""
         if self._respaced is None:
+            self._respaced = Respaced(self._joined())
+        found = self._respaced.find_token(value) if token else self._respaced.find(value)
+        for start, end in found:
+            yield tuple(self._pieces(start, end))
+
+    def find_codes(
+        self, keys: Collection[str], fold: Callable[[str], str]
+    ) -> Iterator[tuple[str, tuple[tuple[int, int, int], ...]]]:
+        """:func:`find_codes` over the blocks: the key and the pieces, as
+        :meth:`find_respaced` gives them."""
+        if keys:
+            for key, start, end in find_codes(self._joined(), keys, fold):
+                yield key, tuple(self._pieces(start, end))
+
+    def _joined(self) -> str:
+        """The blocks as one text, a line break before one that goes on from the last."""
+        if self._joined_text is None:
             parts: list[str] = []
             position = 0
             for number, text in enumerate(self._texts):
@@ -220,10 +273,8 @@ class BlockIndex:
                 self._respaced_starts.append(position)
                 parts.append(text)
                 position += len(text)
-            self._respaced = Respaced("".join(parts))
-        found = self._respaced.find_token(value) if token else self._respaced.find(value)
-        for start, end in found:
-            yield tuple(self._pieces(start, end))
+            self._joined_text = "".join(parts)
+        return self._joined_text
 
     def _pieces(self, start: int, end: int) -> Iterator[tuple[int, int, int]]:
         block = bisect_right(self._respaced_starts, start) - 1

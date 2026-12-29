@@ -22,6 +22,7 @@ from engine.core.pipeline.review import (
     set_status_everywhere,
     set_status_where,
 )
+from engine.core.verification.residual import verify_output
 
 
 @pytest.fixture(scope="module")
@@ -848,3 +849,65 @@ def test_keeping_a_value_keeps_its_pieces(deterministic: Analyzer) -> None:
     result = anonymize(document, analysis)
     assert result.text == document.text
     assert result.report.verification.passed
+
+
+VEHICLE = (
+    "Госномер 123 AB 02, ПТС 78 УВ 345678.\n\n"
+    "Автомашина стоит, 123АВ02 на бампере, 123-ab-02 в акте.\n\n"
+    "Документ 78ув345678 приложен."
+)
+
+
+def test_a_vehicles_number_is_replaced_however_it_is_written(deterministic: Analyzer) -> None:
+    document, analysis = analyze(deterministic, VEHICLE)
+    result = anonymize(document, analysis)
+    assert result.text == (
+        "Госномер [VEHICLE_PLATE_001], ПТС [VEHICLE_CERTIFICATE_001].\n\n"
+        "Автомашина стоит, [VEHICLE_PLATE_001] на бампере, [VEHICLE_PLATE_001] в акте.\n\n"
+        "Документ [VEHICLE_CERTIFICATE_001] приложен."
+    )
+    assert result.report.verification.passed
+
+
+@pytest.mark.parametrize("copy", ["123АВ02", "123-ab-02", "123\u00a0AB\n02", "123\nAB\n02"])
+def test_a_plate_left_in_another_spelling_fails_the_check(
+    deterministic: Analyzer, copy: str
+) -> None:
+    _, analysis = analyze(deterministic, "Госномер 123 AB 02")
+    report = verify_output(f"Осталось: {copy}.", analysis.entities, [], [])
+    assert not report.passed
+    assert report.residual_by_type == {"VEHICLE_PLATE": 1}
+
+
+@pytest.mark.parametrize("other", ["1123AB02", "123AB021", "123 AB 03", "123, AB, 02"])
+def test_other_numbers_are_not_the_plate(deterministic: Analyzer, other: str) -> None:
+    _, analysis = analyze(deterministic, "Госномер 123 AB 02")
+    assert verify_output(f"Осталось: {other}.", analysis.entities, [], []).passed
+
+
+def test_a_plate_added_by_hand_is_marked_in_every_spelling() -> None:
+    analyzer = Analyzer(EngineSettings(ner_languages=frozenset()), kazakh_ner_factory=None)
+    document, analysis = analyze(analyzer, "стоит 123 HB 02 и 123НВ02, рядом 124 HB 02.")
+    assert analysis.entities == []
+    assert add_manual_entity(document, analysis, "123 HB 02", "VEHICLE_PLATE") == 2
+    text = anonymize(document, analysis).text
+    assert text == "стоит [VEHICLE_PLATE_001] и [VEHICLE_PLATE_001], рядом 124 HB 02."
+
+
+def test_a_plate_kept_by_the_reviewer_stays_in_every_spelling(deterministic: Analyzer) -> None:
+    document, analysis = analyze(deterministic, VEHICLE)
+    plate = next(e for e in analysis.entities if e.entity_type == "VEHICLE_PLATE")
+    set_status_everywhere(analysis, plate.id, ReviewStatus.REJECTED)
+    result = anonymize(document, analysis)
+    assert "123 AB 02" in result.text
+    assert "123АВ02" in result.text
+    assert result.report.verification.passed
+
+
+@pytest.mark.parametrize("mode", list(AnonymizationMode))
+def test_hiding_a_name_makes_no_new_plate(deterministic: Analyzer, mode: AnonymizationMode) -> None:
+    # "Автомобиль" is too far from the second number, and comes near once the first is out.
+    text = "Автомобиль " + "и ещё длинный список, " * 4 + "123 ABC 02, 150 AT 10."
+    document, analysis = analyze(deterministic, text)
+    assert [e.original_text for e in analysis.entities] == ["123 ABC 02"]
+    assert anonymize(document, analysis, mode=mode).report.verification.passed

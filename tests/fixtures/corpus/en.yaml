@@ -159,3 +159,18 @@
     - {type: ORGANIZATION, text: "Bluefin Analytics"}
     - {type: ORGANIZATION, text: "Redwood Harbor Ltd"}
     - {type: PERSON, text: "Emily Carter"}
+
+- id: en-vehicle-01
+  lang: en
+  kind: form
+  text: |
+    Parking permit
+    Holder: Emily Carter
+    License plate: 482 KB 02
+    VIN: XTA7K3MD5F0482913
+    Vehicle registration certificate No. TK04827165
+  entities:
+    - {type: PERSON, text: "Emily Carter"}
+    - {type: VEHICLE_PLATE, text: "482 KB 02"}
+    - {type: VIN, text: "XTA7K3MD5F0482913"}
+    - {type: VEHICLE_CERTIFICATE, text: "TK04827165"}

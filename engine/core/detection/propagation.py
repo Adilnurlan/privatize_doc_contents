@@ -31,6 +31,8 @@ non-suggestion name of an organization also takes over what a model alone tagged
 it: in «Медеу Трейд» a model's person «Трейд» is a piece of the organization, and the
 whole name is replaced.
 
+A vehicle's number is also searched for written another way: "123авс02" after "123 ABC 02".
+
 Dates of birth are not spread here, by text: :mod:`engine.core.detection.birth_dates`
 spreads them by calendar date, and never a year alone. Addresses are spread only with a
 number: a street's name under a "Улица" column ("Абая") is no address elsewhere.
@@ -57,6 +59,7 @@ from engine.core.document_ir.models import DocumentIR, Language
 from engine.core.text_search import BlockIndex
 from engine.recognizers.common.address import COUNTRIES, KNOWN_CITIES
 from engine.recognizers.common.organization import organization_name
+from engine.recognizers.common.vehicle import VEHICLE_TYPES, code_keys, fold_code
 
 __all__ = ["MIN_LENGTH", "propagate"]
 
@@ -186,6 +189,18 @@ def propagate(
     # The values over two blocks, placed last: they take what nothing in a block claims.
     over_blocks: list[tuple[DetectedEntity, str, float, tuple[int, int, int], str]] = []
     for group, factor, prefix in passes:
+        if group is firm:
+            codes: dict[str, DetectedEntity] = {}
+            for (entity_type, value), source in group.items():
+                if entity_type in VEHICLE_TYPES:
+                    for key in code_keys([value]):
+                        codes.setdefault(key, source)
+            for key, pieces in index.find_codes(codes.keys(), fold_code):
+                if len(pieces) == 1:
+                    place(codes[key], prefix, factor, pieces[0])
+                else:
+                    whole = codes[key].value
+                    over_blocks += [(codes[key], prefix, factor, at, whole) for at in pieces]
         for (entity_type, value), source in _longest_first(group):
             for at in index.find(value, ignore_case=entity_type in _CASE_INSENSITIVE):
                 place(source, prefix, factor, at)

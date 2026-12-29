@@ -43,3 +43,4 @@ not by editing it. Phase write-ups (`docs/architecture/`) describe what was buil
 | [0035](0035-reading-ahead.md) | The names' model reads several texts at once | Accepted |
 | [0036](0036-licence.md) | The project is under the AGPL-3.0; licences of others listed | Accepted |
 | [0037](0037-values-over-lines-and-blocks.md) | The lines of a paragraph of a PDF are one block at any spacing; a value may run over two blocks | Accepted |
+| [0038](0038-vehicles.md) | Numbers of vehicles: the plate, the VIN or body number, the registration certificate | Accepted |

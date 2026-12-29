@@ -340,3 +340,34 @@
     - {type: KZ_IIN, text: "900101 300126"}
     - {type: KZ_ID_CARD, text: "034567812"}
     - {type: KZ_PASSPORT, text: "N05123478"}
+
+- id: ru-vehicle-01
+  lang: ru
+  kind: contract
+  text: |
+    ДОГОВОР КУПЛИ-ПРОДАЖИ ТРАНСПОРТНОГО СРЕДСТВА
+    Продавец Сапаров Ержан Болатович передаёт автомобиль Toyota Camry, 2015 года выпуска, госномер 482 KBN 02.
+    VIN: XTA7K3MD5F0482913, техпаспорт серия TK № 04827165 от 12.05.2020.
+    Стороны осмотрели автомобиль 482KBN02 на стоянке. Пробег 150 000 км, масса 1500 KG.
+  entities:
+    - {type: PERSON, text: "Сапаров Ержан Болатович"}
+    - {type: VEHICLE_PLATE, text: "482 KBN 02"}
+    - {type: VIN, text: "XTA7K3MD5F0482913"}
+    - {type: VEHICLE_CERTIFICATE, text: "TK № 04827165"}
+    - {type: VEHICLE_PLATE, text: "482KBN02"}
+
+- id: ru-vehicle-02
+  lang: ru
+  kind: hr
+  text: |
+    Служебный транспорт, закреплённый за водителями:
+    Hyundai Tucson, 2021 г., 317 AT 01, водитель Голубев Артём Сергеевич
+    Прицеп, гос. номер 48 KTA 06, номер кузова JZX100-0048213
+    Lada Largus, А482КМ 54, ПТС 78 УВ 482913
+  entities:
+    - {type: VEHICLE_PLATE, text: "317 AT 01"}
+    - {type: PERSON, text: "Голубев Артём Сергеевич"}
+    - {type: VEHICLE_PLATE, text: "48 KTA 06"}
+    - {type: VIN, text: "JZX100-0048213"}
+    - {type: VEHICLE_PLATE, text: "А482КМ 54"}
+    - {type: VEHICLE_CERTIFICATE, text: "78 УВ 482913"}

@@ -43,6 +43,7 @@ from engine.core.document_ir.models import DocumentIR, Language
 from engine.core.text_search import NOT_AFTER_WORD, NOT_BEFORE_WORD, BlockIndex
 from engine.recognizers.common.dates import date_keys, find_dates
 from engine.recognizers.common.organization import same_organization
+from engine.recognizers.common.vehicle import VEHICLE_TYPES, code_keys, fold_code
 
 __all__ = [
     "add_manual_entity",
@@ -100,6 +101,7 @@ _KEYED_TYPES = frozenset(
         RU_OGRN,
         RU_PASSPORT,
         RU_SNILS,
+        *VEHICLE_TYPES,
     }
 )
 
@@ -181,7 +183,8 @@ def add_manual_entity(
     two lines of a title page may be two blocks (a piece is marked in each).
 
     A date of birth is also marked wherever the same date is written another way: a
-    spreadsheet shows "13.03.1998" for a date cell the document holds as "1998-03-13".
+    spreadsheet shows "13.03.1998" for a date cell the document holds as "1998-03-13". So
+    is a vehicle's number: "123авс02" for "123 ABC 02".
     Occurrences overlapping an existing detection replace it: a person's explicit choice
     wins over automatic detection. OTHER, any text at all (a whole clause, say), leaves
     the detections inside it alone: whoever keeps the text after all does not let the
@@ -203,12 +206,16 @@ def add_manual_entity(
     readings = date_keys(value) if entity_type == DATE_OF_BIRTH else frozenset()
     added: list[DetectedEntity] = []
     over_blocks: dict[str, list[tuple[int, int]]] = {}
+    rewritten: dict[str, list[tuple[int, int]]] = {}
     if entity_type != OTHER:
         index = BlockIndex([block.text for block in document.blocks], document.follows())
-        for pieces in index.find_respaced(value):
-            if len(pieces) > 1:
-                for number, start, end in pieces:
-                    over_blocks.setdefault(document.blocks[number].id, []).append((start, end))
+        places = list(index.find_respaced(value))
+        if entity_type in VEHICLE_TYPES:
+            places += [pieces for _, pieces in index.find_codes(code_keys([value]), fold_code)]
+        for pieces in places:
+            found = over_blocks if len(pieces) > 1 else rewritten
+            for number, start, end in pieces:
+                found.setdefault(document.blocks[number].id, []).append((start, end))
     for block in document.blocks:
         spans = [m.span() for m in pattern.finditer(block.text)]
         if readings:
@@ -219,7 +226,7 @@ def add_manual_entity(
                 and not any(d.start < e and s < d.end for s, e in spans)
             )
         pieces_here = over_blocks.get(block.id, [])
-        for start, end in sorted({*spans, *pieces_here}):
+        for start, end in sorted({*spans, *pieces_here, *rewritten.get(block.id, [])}):
             added.append(
                 DetectedEntity(
                     entity_type=entity_type,

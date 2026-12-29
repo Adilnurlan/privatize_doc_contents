@@ -40,6 +40,9 @@ __all__ = [
     "RU_OGRN",
     "RU_PASSPORT",
     "RU_SNILS",
+    "VEHICLE_CERTIFICATE",
+    "VEHICLE_PLATE",
+    "VIN",
     "EntityType",
 ]
 
@@ -65,6 +68,10 @@ RU_INN: Final = "RU_INN"
 RU_SNILS: Final = "RU_SNILS"
 RU_OGRN: Final = "RU_OGRN"
 RU_BANK_ACCOUNT: Final = "RU_BANK_ACCOUNT"
+# A vehicle leads to its owner (ADR 0038).
+VEHICLE_PLATE: Final = "VEHICLE_PLATE"
+VIN: Final = "VIN"
+VEHICLE_CERTIFICATE: Final = "VEHICLE_CERTIFICATE"
 # A QR code on a page, whatever it says (ADR 0033).
 QR_CODE: Final = "QR_CODE"
 # Inside the analyzer only: an organization a language model found. It becomes an
@@ -95,6 +102,9 @@ BUILTIN_ENTITY_TYPES: Final = frozenset(
         RU_SNILS,
         RU_OGRN,
         RU_BANK_ACCOUNT,
+        VEHICLE_PLATE,
+        VIN,
+        VEHICLE_CERTIFICATE,
         QR_CODE,
     }
 )

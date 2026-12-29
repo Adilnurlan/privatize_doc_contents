@@ -20,6 +20,11 @@ from engine.recognizers.common.ip_address import IpRecognizer
 from engine.recognizers.common.organization import OrganizationRecognizer
 from engine.recognizers.common.payment_card import PaymentCardRecognizer
 from engine.recognizers.common.phone import PhoneRecognizer
+from engine.recognizers.common.vehicle import (
+    VehicleCertificateRecognizer,
+    VehiclePlateRecognizer,
+    VinRecognizer,
+)
 from engine.recognizers.english.names import (
     GreetingNameRecognizer,
     LatinSurnameRecognizer,
@@ -69,6 +74,9 @@ def build_registry(
             RuSnilsRecognizer(code),
             RuOgrnRecognizer(code),
             RuBankAccountRecognizer(code),
+            VehiclePlateRecognizer(code),
+            VinRecognizer(code),
+            VehicleCertificateRecognizer(code),
         ]
         if language in (Language.RU, Language.KK):
             recognizers.append(NameInitialsRecognizer(code))

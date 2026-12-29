@@ -33,6 +33,9 @@ from engine.core.detection.entity_types import (
     RU_OGRN,
     RU_PASSPORT,
     RU_SNILS,
+    VEHICLE_CERTIFICATE,
+    VEHICLE_PLATE,
+    VIN,
 )
 from engine.evaluation.corpus import Sample
 from engine.evaluation.generator import (
@@ -137,8 +140,10 @@ def test_identifiers_are_valid() -> None:
     assert all(regex.fullmatch(r"0\d{8}", v) for v in _values(ALL, KZ_ID_CARD))
     assert all(regex.fullmatch(r"N ?\d{8}", v) for v in _values(ALL, KZ_PASSPORT))
     assert all(len(_digits(v)) == 10 for v in _values(ALL, RU_PASSPORT))
+    assert all(regex.fullmatch(r"[A-HJ-NPR-Z0-9]{17}", v) for v in _values(ALL, VIN))
     kinds = (KZ_IIN, KZ_BIN, KZ_IBAN, PAYMENT_CARD, RU_INN, RU_SNILS, RU_OGRN, KZ_ID_CARD,
-             KZ_PASSPORT, RU_PASSPORT, RU_BANK_ACCOUNT)  # fmt: skip
+             KZ_PASSPORT, RU_PASSPORT, RU_BANK_ACCOUNT, VEHICLE_PLATE, VIN,
+             VEHICLE_CERTIFICATE)  # fmt: skip
     for kind in kinds:
         assert _values(ALL, kind), kind
 

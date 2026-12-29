@@ -38,6 +38,9 @@ DETERMINISTIC = (
     "RU_SNILS",
     "RU_OGRN",
     "RU_BANK_ACCOUNT",
+    "VEHICLE_PLATE",
+    "VIN",
+    "VEHICLE_CERTIFICATE",
 )
 SAMPLES = load_corpus(CORPUS.glob("*.yaml"))
 

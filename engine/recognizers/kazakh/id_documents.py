@@ -25,6 +25,7 @@ from engine.recognizers.base import (
     context_pattern,
     has_label_before,
 )
+from engine.recognizers.common.vehicle import CERTIFICATE_LABEL_RE
 
 __all__ = [
     "ID_CARD_LABELS",
@@ -92,6 +93,8 @@ class KzPassportRecognizer(DeterministicRecognizer):
 
     def find(self, text: str) -> Iterable[Candidate]:
         for match in _PASSPORT.finditer(text):
+            if has_label_before(text, match.start(), CERTIFICATE_LABEL_RE, _LABEL_DISTANCE):
+                continue  # "Техпаспорт N12345678": a vehicle's
             if not has_label_before(text, match.start(), _PASSPORT_LABEL_RE, _LABEL_DISTANCE) and (
                 match.group("space") or has_label_before(text, match.start(), _OTHER_DOCUMENT_RE)
             ):

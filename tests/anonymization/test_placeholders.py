@@ -30,6 +30,9 @@ from engine.core.document_ir.text_builder import build_text_document
         ("RU_INN", " 1234567894", "1234567894"),
         ("RU_OGRN", "1024501234560", "1024501234560 "),
         ("RU_BANK_ACCOUNT", "40817 810 3 1234 5678901", "40817810312345678901"),
+        ("VEHICLE_PLATE", "123 ABC 02", "123авс02"),  # Latin, Cyrillic
+        ("VIN", "XTA 210990 Y2765499", "XTA210990Y2765499"),
+        ("VEHICLE_CERTIFICATE", "AB № 12345678", "AB12345678"),
         ("DATE_OF_BIRTH", "12.08.1992", "12 августа 1992"),
         ("DATE_OF_BIRTH", "1992-08-12", "12/08/1992"),
         ("DATE_OF_BIRTH", "1992 жылғы 12 тамыз", "12 August 1992"),
