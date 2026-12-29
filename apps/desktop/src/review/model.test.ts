@@ -268,11 +268,40 @@ test("a selection grows to whole words and loses the spaces around it", () => {
   assert.deepEqual(wholeWords(text, 5, 6), [6, 6]);
 });
 
+test("a value broken over a line is shown whole", () => {
+  const text = "ТОО «Береке-Авто», ТОО «Береке-\nАвто», Сапа-\nров, Анна\nСапарова";
+  const label = (value: string, change: Partial<DetectedEntity> = {}) => valueGroups([entity(text, value, change)])[0].label;
+  assert.equal(label("«Береке-\nАвто»"), "«Береке-Авто»");
+  assert.equal(label("Сапа-\nров", { whole_text: "Сапаров" }), "Сапаров");
+  assert.equal(label("Анна\nСапарова"), "Анна Сапарова");
+  // A piece of a value over two blocks is shown as it stands.
+  assert.equal(label("ТОО «Береке-Авто»", { whole_text: "ТОО «Береке-Авто» и Ко" }), "ТОО «Береке-Авто»");
+  const both = ["ТОО «Береке-Авто»", "ТОО «Береке-\nАвто»"].map((v) =>
+    entity(text, v, { entity_type: "ORGANIZATION", suggested_replacement: "[ORGANIZATION_001]" }),
+  );
+  assert.deepEqual(valueGroups(both).map((g) => [g.label, g.variants]), [["ТОО «Береке-Авто»", []]]);
+});
+
 test("occurrences are counted as whole words, over line ends too", () => {
   const blocks = [block("b1", "Сауле Тестова. Сауле\nТестова"), block("b2", "Сауле Тестовая, сауле тестова")];
   assert.equal(occurrences(blocks, "Сауле  Тестова", "PERSON"), 2);
   assert.equal(occurrences(blocks, "(нет)", "PERSON"), 0);
   assert.equal(occurrences(blocks, "  ", "PERSON"), 0);
+});
+
+test("a word broken over a line after a hyphen is counted, as the engine hides it", () => {
+  const blocks = [block("b1", "Береке-Авто, Береке-\nАвто, Бере-\n ке-Авто, Береке -\nАвто, Береке-Авто-\nСервис")];
+  // The last one goes on, but its first line ends in a whole word.
+  assert.equal(occurrences(blocks, "Береке-Авто", "ORGANIZATION"), 4);
+  assert.equal(occurrences(blocks, "берекеавто", "OTHER"), 1);
+  assert.equal(occurrences(blocks, "Сервис", "OTHER"), 1);
+  const numbers = [block("b1", "701-\n123")];
+  assert.equal(occurrences(numbers, "701-123", "OTHER"), 1);
+  assert.equal(occurrences(numbers, "701123", "OTHER"), 0);
+  for (const word of ["с", "-", "Береке-Авто, ", "а "]) {
+    const passage = word.repeat(5000).slice(0, 5000).trim();
+    assert.equal(occurrences([block("b1", passage)], passage, "OTHER"), 1);
+  }
 });
 
 test("other text is counted in any case and against the next sentence", () => {

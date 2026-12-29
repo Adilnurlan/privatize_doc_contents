@@ -6,11 +6,13 @@ method ``propagated``, so the reviewer sees them and the anonymizer replaces the
 
 Matching is exact, at word boundaries, but for the spaces: a line break inside the value,
 a no-break space or two spaces stand for one, and in an e-mail address a line break for
-nothing. A value that starts in one block and ends in the next (a name on two lines of a
-title page) is found as a piece in each, with the full value in ``whole_text``; those
-are placed last, where no value within a block is. Names are matched case-sensitively (``Роза`` the
-name, not ``роза`` the flower); e-mail addresses case-insensitively. Very short values are
-not propagated: they produce too many accidental matches.
+nothing. A word broken over a line after a hyphen is found whole ("Сапа-\nров"), over the
+pieces a model may have tagged. A value that starts in one block and ends in the next (a
+name on two lines of a title page) is found as a piece in each, with the full value in
+``whole_text``; those are placed last, where no value within a block is. Names are matched
+case-sensitively (``Роза`` the name, not ``роза`` the flower); e-mail addresses
+case-insensitively. Very short values are not propagated: they produce too many
+accidental matches.
 
 Parts of multi-word names are propagated too ("James" after "James O'Connor" was found),
 with a lower score: only capitalised words of at least four letters, never initials.
@@ -56,7 +58,7 @@ from engine.core.detection.entity_types import (
 from engine.core.detection.models import DetectedEntity, DetectionMethod
 from engine.core.detection.person_names import other_forms, surname_forms
 from engine.core.document_ir.models import DocumentIR, Language
-from engine.core.text_search import BlockIndex
+from engine.core.text_search import BlockIndex, is_broken
 from engine.recognizers.common.address import COUNTRIES, KNOWN_CITIES
 from engine.recognizers.common.organization import organization_name
 from engine.recognizers.common.vehicle import VEHICLE_TYPES, code_keys, fold_code
@@ -154,7 +156,9 @@ def propagate(
         block = blocks[number]
         spans = covered.setdefault(block.id, _Spans())
         clashes = spans.overlapping(start, end)
-        takes_over = source.entity_type == ORGANIZATION and not source.suggestion
+        text = block.text[start:end]
+        broken = is_broken(text)
+        takes_over = not source.suggestion and (source.entity_type == ORGANIZATION or broken)
         if clashes and not (
             takes_over
             and all(
@@ -169,7 +173,7 @@ def propagate(
         spans.add(start, end)
         entity = DetectedEntity(
             entity_type=source.entity_type,
-            original_text=block.text[start:end],
+            original_text=text,
             block_id=block.id,
             start=start,
             end=end,
@@ -179,7 +183,7 @@ def propagate(
             detection_method=DetectionMethod.PROPAGATED,
             recognizer=f"{prefix}:{source.recognizer}",
             suggestion=source.suggestion,
-            whole_text=whole,
+            whole_text=whole or (source.value if broken else None),
         )
         owners.setdefault((block.id, start, end), []).append(entity)
         if source.detection_method is DetectionMethod.NER:

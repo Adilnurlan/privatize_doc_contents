@@ -174,6 +174,20 @@ def test_other_text_is_found_whatever_its_case_and_neighbours(deterministic: Ana
     assert result.report.verification.passed
 
 
+@pytest.mark.parametrize("kind", ["OTHER", "ORGANIZATION"])
+def test_a_word_broken_after_a_hyphen_is_marked_too(deterministic: Analyzer, kind: str) -> None:
+    source = "Сервис Ромашка-Тест.\nОплату получает Ромашка-\nТест, а ключи Ромаш-\nка-Тест."
+    document, analysis = analyze(deterministic, source)
+    assert add_manual_entity(document, analysis, "Ромашка-Тест", kind) == 3
+    result = anonymize(document, analysis)
+    name = f"[{kind}_001]"
+    assert result.text == f"Сервис {name}.\nОплату получает {name}, а ключи {name}."
+    assert result.report.verification.passed
+    # One that is left is noticed.
+    analysis.entities = [e for e in analysis.entities if "\n" not in e.original_text]
+    assert anonymize(document, analysis).report.verification.residual_by_type == {kind: 1}
+
+
 def test_marking_a_value_leaves_earlier_decisions_alone(deterministic: Analyzer) -> None:
     document, analysis = analyze(deterministic, "Проект Альфа и проект Бета.")
     add_manual_entity(document, analysis, "Альфа", "OTHER")

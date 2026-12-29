@@ -40,7 +40,7 @@ from engine.core.detection.models import (
     ReviewStatus,
 )
 from engine.core.document_ir.models import DocumentIR, Language
-from engine.core.text_search import NOT_AFTER_WORD, NOT_BEFORE_WORD, BlockIndex
+from engine.core.text_search import NOT_AFTER_WORD, NOT_BEFORE_WORD, BlockIndex, is_broken
 from engine.recognizers.common.dates import date_keys, find_dates
 from engine.recognizers.common.organization import same_organization
 from engine.recognizers.common.vehicle import VEHICLE_TYPES, code_keys, fold_code
@@ -179,7 +179,8 @@ def add_manual_entity(
     language: Language = Language.UNKNOWN,
 ) -> int:
     """Mark every occurrence of ``value`` (at word boundaries, whatever the whitespace
-    between its words) as approved: a line of a PDF may break inside a name, and a name on
+    between its words) as approved: a line of a PDF may break inside a name, or inside a
+    word after a hyphen, and a name on
     two lines of a title page may be two blocks (a piece is marked in each).
 
     A date of birth is also marked wherever the same date is written another way: a
@@ -207,8 +208,13 @@ def add_manual_entity(
     added: list[DetectedEntity] = []
     over_blocks: dict[str, list[tuple[int, int]]] = {}
     rewritten: dict[str, list[tuple[int, int]]] = {}
-    if entity_type != OTHER:
-        index = BlockIndex([block.text for block in document.blocks], document.follows())
+    index = BlockIndex([block.text for block in document.blocks], document.follows())
+    if entity_type == OTHER:
+        for pieces in index.find_respaced(value, ignore_case=True):
+            if len(pieces) == 1:
+                [(number, start, end)] = pieces
+                rewritten.setdefault(document.blocks[number].id, []).append((start, end))
+    else:
         places = list(index.find_respaced(value))
         if entity_type in VEHICLE_TYPES:
             places += [pieces for _, pieces in index.find_codes(code_keys([value]), fold_code)]
@@ -240,7 +246,9 @@ def add_manual_entity(
                     detection_method=DetectionMethod.MANUAL,
                     recognizer="manual",
                     status=ReviewStatus.APPROVED,
-                    whole_text=value if (start, end) in pieces_here else None,
+                    whole_text=value
+                    if (start, end) in pieces_here or is_broken(block.text[start:end])
+                    else None,
                 )
             )
     if not added:

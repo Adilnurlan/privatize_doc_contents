@@ -14,12 +14,17 @@ as in file names ("Иванов_договор.docx") and identifiers.
 
 The words of a value may be parted otherwise in another place: a line breaks between them
 ("ТОО «Ромашка\\nТест»"), or the space is a no-break one or two spaces. :class:`Respaced`
-finds those places. A blank line parts paragraphs and is no space.
+finds those places. A blank line parts paragraphs and is no space. A word broken over a
+line after a hyphen is read both ways: the hyphen is its own ("Иванова-\nПетрова"), or is
+there for the line only ("Ива-\nнова").
+
+A code (a vehicle's plate) is written in groups or not, in Latin or in look-alike
+Cyrillic letters: :func:`find_codes` finds it by its key.
 """
 
 from __future__ import annotations
 
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Collection, Iterator, Sequence
 
 import regex
@@ -31,10 +36,12 @@ __all__ = [
     "Respaced",
     "WordIndex",
     "find_codes",
+    "is_broken",
 ]
 
 _WORD = regex.compile(r"[^\W_]+")
 _WORD_CHAR = regex.compile(r"[^\W_]")
+Span = tuple[int, int]
 # Lookarounds for "at a word boundary", for patterns built elsewhere.
 NOT_AFTER_WORD = r"(?<![^\W_])"
 NOT_BEFORE_WORD = r"(?![^\W_])"
@@ -105,6 +112,53 @@ _TOKEN_AFTER = regex.compile(r"\S+")
 # An e-mail address is shorter than this.
 _LONGEST_TOKEN = 320
 
+_HYPHENS = "-\u00ad\u2010\u2011"  # the second is shown at the end of a line only
+_LETTER = regex.compile(r"\p{L}")
+# A word broken after a hyphen; the line break may have become a space since.
+_BROKEN = regex.compile(rf"(?<=[^\W_])[{_HYPHENS}]\s+(?=[^\W_])")
+_BROKEN_BY_LINE = regex.compile(rf"(?<=[^\W_])[{_HYPHENS}][^\S\r\n]*[\r\n]\s*(?=[^\W_])")
+
+
+def is_broken(text: str) -> bool:
+    """Whether a line of ``text`` ends in a hyphen inside a word."""
+    return _BROKEN_BY_LINE.search(text) is not None
+
+
+def _unbroken(text: str) -> list[str]:
+    """``text`` with one space between its words, and what a broken word in it may be."""
+    readings = [text]
+    if _BROKEN.search(text):
+        readings += [_BROKEN.sub(lambda m: m.group()[0], text), _BROKEN.sub("", text)]
+    return [" ".join(reading.split()) for reading in readings]
+
+
+class _Reading:
+    """A text with some of its pieces written otherwise, and the way back to it."""
+
+    def __init__(self, text: str, changes: Sequence[tuple[int, int, str]]) -> None:
+        pieces: list[str] = []
+        position = length = 0
+        # The place after each change in the reading, and how much longer the text was.
+        self._after: list[int] = []
+        self._longer: list[int] = []
+        for start, end, new in changes:
+            pieces += (text[position:start], new)
+            length += start - position + len(new)
+            self._after.append(length)
+            self._longer.append(end - length)
+            position = end
+        self.index = WordIndex("".join((*pieces, text[position:])))
+
+    def find(self, value: str, ignore_case: bool) -> Iterator[tuple[int, int]]:
+        """Where ``value`` is in the reading, as places of the text."""
+        for start, end in self.index.find(value, ignore_case):
+            first = bisect_right(self._after, start) - 1
+            last = bisect_left(self._after, end) - 1
+            yield (
+                start + (self._longer[first] if first >= 0 else 0),
+                end + (self._longer[last] if last >= 0 else 0),
+            )
+
 
 class Respaced:
     """Finds the places where the words of a value are parted otherwise than in the value.
@@ -115,45 +169,51 @@ class Respaced:
         gaps = (_SPACES_OR_BREAK if lines else _SPACES).finditer(text)
         self._gaps = [m.span() for m in gaps]
         self._text = text
-        # Where each gap is in the text with single spaces, and how much longer the text
-        # was by then.
-        self._places: list[int] = []
-        self._longer: list[int] = []
-        self._index: WordIndex | None = None
+        # Those after a hyphen inside a word: a line break there parts nothing.
+        self._breaks = [
+            gap for gap in self._gaps if _BROKEN_BY_LINE.match(text, gap[0] - 1, gap[1] + 1)
+        ]
+        self._spaced: _Reading | None = None
+        self._mended: tuple[_Reading, ...] | None = None
         self._tokens: dict[str, list[tuple[int, int]]] | None = None
 
     def find(self, value: str, ignore_case: bool = False) -> Iterator[tuple[int, int]]:
-        """Spans of a value of several words, but for those that are the value itself."""
-        words = value.split()
-        if len(words) < 2:
-            return
-        plain = " ".join(words)
-        if not self._gaps and plain == value:
-            return
-        if self._index is None:
-            self._index = self._spaced_index()
+        """Spans of a value with other spaces, or broken inside a word, but for those that
+        are the value itself."""
         wanted = value.lower() if ignore_case else value
-        for start, end in self._index.find(plain, ignore_case):
-            source = self._source(start), self._source(end)
-            found = self._text[slice(*source)]
-            if (found.lower() if ignore_case else found) != wanted:
-                yield source
+        seen: set[tuple[int, int]] = set()
+        for plain in _unbroken(value):
+            if not plain:
+                continue
+            for span in self._find(plain, plain == value, ignore_case):
+                found = self._text[slice(*span)]
+                if span not in seen and (found.lower() if ignore_case else found) != wanted:
+                    seen.add(span)
+                    yield span
 
-    def _spaced_index(self) -> WordIndex:
-        pieces: list[str] = []
-        position = length = 0
+    def _find(self, plain: str, letter_for_letter: bool, ignore_case: bool) -> Iterator[Span]:
+        if (" " in plain and self._gaps) or not letter_for_letter:
+            if self._spaced is None:
+                self._spaced = _Reading(self._text, [(*gap, " ") for gap in self._gaps])
+            yield from self._spaced.find(plain, ignore_case)
+        if not self._breaks:
+            return
+        if self._mended is None:
+            self._mended = self._mend()
+        for reading in self._mended:
+            yield from reading.find(plain, ignore_case)
+
+    def _mend(self) -> tuple[_Reading, _Reading]:
+        """The text with its broken words whole: with the hyphens, and without."""
+        text, broken = self._text, set(self._breaks)
+        kept, dropped = [], []
         for start, end in self._gaps:
-            pieces += (self._text[position:start], " ")
-            length += start - position
-            self._places.append(length)
-            length += 1
-            self._longer.append(end - length)
-            position = end
-        return WordIndex("".join((*pieces, self._text[position:])))
-
-    def _source(self, position: int) -> int:
-        index = bisect_right(self._places, position - 1) - 1
-        return position + (self._longer[index] if index >= 0 else 0)
+            inside = (start, end) in broken
+            kept.append((start, end, "" if inside else " "))
+            # Digits are never hyphenated.
+            letters = inside and _LETTER.match(text, start - 2) and _LETTER.match(text, end)
+            dropped.append((start - 1, end, "") if letters else kept[-1])
+        return _Reading(text, kept), _Reading(text, dropped)
 
     def find_token(self, value: str) -> list[tuple[int, int]]:
         """Spans of a value without spaces that a line break cuts in two
@@ -239,14 +299,16 @@ class BlockIndex:
                 yield block, start - offset, end - offset
 
     def find_respaced(
-        self, value: str, *, token: bool = False
+        self, value: str, *, token: bool = False, ignore_case: bool = False
     ) -> Iterator[tuple[tuple[int, int, int], ...]]:
         """The occurrences with other spaces or a line break between the words, as
         :meth:`find` gives them; one that runs over blocks as its piece in each.
         ``token``: of a value without spaces, whatever its case."""
         if self._respaced is None:
             self._respaced = Respaced(self._joined())
-        found = self._respaced.find_token(value) if token else self._respaced.find(value)
+        found = (
+            self._respaced.find_token(value) if token else self._respaced.find(value, ignore_case)
+        )
         for start, end in found:
             yield tuple(self._pieces(start, end))
 

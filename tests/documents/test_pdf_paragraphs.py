@@ -205,6 +205,29 @@ def test_a_value_marked_by_hand_is_found_over_two_blocks(rules: Analyzer) -> Non
     assert "Ромашка" not in page_text(result.data)
 
 
+@pytest.mark.parametrize("mode", list(AnonymizationMode))
+def test_a_name_broken_after_a_hyphen_leaves_the_exported_file(
+    rules: Analyzer, mode: AnonymizationMode
+) -> None:
+    # In 0.10.2 it stayed in the file, and the check said nothing.
+    document = pymupdf.open()
+    page = document.new_page()
+    text_at(page, 60, "Оплату получает ТОО «Лютик-Тест» в течение пяти дней.")
+    text_at(page, 200, f"{FIRST} Акт подписало ТОО «Лютик-<br>Тест» без замечаний.")
+    text_at(page, 300, f"{FIRST} Ключи хранит «Лю-<br>тик-Тест» до конца года.")
+    loaded = load(document)
+    analysis = rules.analyze(loaded.document)
+    names = [e for e in analysis.entities if "Тест" in e.value and "Лю" in e.value]
+    assert len(names) == 3
+    assert len({e.suggested_replacement for e in names}) == 1
+    result = export_document(loaded, analysis, mode)
+    assert result.report.verification.passed
+    assert result.data is not None
+    left = page_text(result.data)
+    assert not any(piece in left for piece in ("Лю", "тик", "Тест"))
+    assert "без замечаний" in left
+
+
 def test_words_that_meet_only_in_the_output_are_no_residual(rules: Analyzer) -> None:
     # What stood between two words is painted over: they are no company's name now.
     document = pymupdf.open()

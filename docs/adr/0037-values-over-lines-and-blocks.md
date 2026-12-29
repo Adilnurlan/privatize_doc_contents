@@ -53,6 +53,20 @@ and now in each of its spellings, not in the first one only.
   with 3 220 values nothing is left and nothing refused.
 * The benchmarks and the speed did not change: 70 pages take as long as before.
 * `whole_text` is a new field of the API and of both SDKs.
-* Not found: a name cut by a hyphen at the end of a line, and a name on two lines in one of
-  two columns that no lines part (the parties' signatures side by side): MuPDF gives their
-  lines in turn. Neither is noticed by the check. They have to be marked by hand.
+* Not found: a name on two lines in one of two columns that no lines part (the parties'
+  signatures side by side): MuPDF gives their lines in turn. The check does not notice it.
+  It has to be marked by hand.
+
+## Addition, 2026-12-29: a word cut by a hyphen at the end of a line
+
+Until 0.10.2 such a name was not found again, and the check did not notice it: of
+"Берёзова-\nТестова" and "Берё-\nзова" the second line stayed in the file.
+
+A line break right after a hyphen, between two letters or digits, parts nothing. The text
+is read both ways: the hyphen is the value's own ("Берёзова-Тестова"), or is there for the
+line only ("Берёзова"). A value that stands whole somewhere in the document, or is marked
+by hand, is found in both readings, over the pieces a model may have tagged; the check
+looks for it in the same way (`text_search.Respaced`).
+
+Not found by itself: a name that stands in the document only once, and is cut there. The
+model sees two words. The search in the review finds it (ADR 0039).

@@ -39,6 +39,8 @@ from engine.core.document_ir.text_builder import build_text_document
         ("DATE_OF_BIRTH", "1960", " 1960 "),
         ("DATE_OF_BIRTH", "март 1998", "March 1998"),
         ("DATE_OF_BIRTH", "12.08.1992 г.", "12.08.1992"),
+        ("ORGANIZATION", "ТОО «Ромашка-\nТест»", "ТОО «Ромашка-Тест»"),
+        ("PERSON", "Анна Иванова-\n Петрова", "Анна Иванова-Петрова"),
     ],
 )
 def test_equivalent_values_share_a_key(entity_type: str, a: str, b: str) -> None:

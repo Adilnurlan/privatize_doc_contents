@@ -3,7 +3,7 @@ import regex
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from engine.core.text_search import BlockIndex, Respaced, WordIndex
+from engine.core.text_search import BlockIndex, Respaced, WordIndex, is_broken
 
 ALPHABET = st.sampled_from(list("аАbB +7-.@_ё\n"))
 
@@ -77,6 +77,50 @@ def test_values_with_other_spaces(text: str, value: str, found: list[str]) -> No
 
 
 @pytest.mark.parametrize(
+    ("text", "value", "found"),
+    [
+        # The hyphen is the value's own, or is there for the line only: both are read.
+        ("«Ромашка-\nТест» и", "Ромашка-Тест", ["Ромашка-\nТест"]),
+        ("«Ромаш-\nка-Тест» и", "Ромашка-Тест", ["Ромаш-\nка-Тест"]),
+        ("ТОО «Ромаш-\n  ка\nТест».", "ТОО «Ромашка Тест»", ["ТОО «Ромаш-\n  ка\nТест»"]),
+        ("Ромаш\u00ad\nка, Ромаш\u2010\r\nка", "Ромашка", ["Ромаш\u00ad\nка", "Ромаш\u2010\r\nка"]),
+        ("тел. 701-\n123", "701-123", ["701-\n123"]),
+        # Broken, the value was found itself.
+        ("Ромашка-Тест", "Ромашка-\nТест", ["Ромашка-Тест"]),
+        ("Ромашка", "Ромаш-\nка", ["Ромашка"]),
+        ("Ромашка-Тест", "Ромашка- Тест", ["Ромашка-Тест"]),  # marked in the window
+        # Nothing else is put together.
+        ("Ромаш-\nкаТест, хРомаш-\nка", "Ромашка", []),
+        ("Ромаш -\nка, Ромаш-\n\nка, Ромаш- ка", "Ромашка", []),
+        ("тел. 701-\n123", "701123", []),
+        ("Ромашка, Ромашка-Тест", "Ромашка", []),  # letter for letter: WordIndex finds it
+    ],
+)
+def test_words_broken_after_a_hyphen(text: str, value: str, found: list[str]) -> None:
+    assert [text[s:e] for s, e in Respaced(text).find(value)] == found
+
+
+@settings(max_examples=300)
+@given(
+    st.lists(st.sampled_from(["Ром", "ашка", "-", "-\n", "\n", " ", "  ", "«", "7"]), max_size=14)
+)
+def test_broken_words_are_found_where_they_are(pieces: list[str]) -> None:
+    text = "".join(pieces)
+    for value in ("Ромашка", "Ром-ашка", "Ромашка Ром"):
+        letters = value.replace(" ", "")
+        for start, end in Respaced(text).find(value):
+            span = text[start:end]
+            assert regex.sub(r"[\s]", "", span).replace("-", "") == letters.replace("-", "")
+            assert span == span.strip()
+            assert "\n" in span or "  " in span
+
+
+def test_which_texts_are_broken() -> None:
+    assert is_broken("Ромаш-\nка")
+    assert not any(map(is_broken, ("Ромашка-Тест", "Ромашка\nТест", "Ромашка -\nТест", "Ромашка-")))
+
+
+@pytest.mark.parametrize(
     ("text", "found"),
     [
         ("(a.kim@exam\nple.com), да", ["a.kim@exam\nple.com"]),
@@ -105,6 +149,11 @@ def test_a_value_over_blocks_is_found_as_its_pieces() -> None:
     assert list(index.find_respaced("Иванов Иван Петрович")) == [tuple(pieces)]
     assert [texts[n][s:e] for n, s, e in pieces] == ["Иванов", "Иван", "Петрович"]
     assert list(BlockIndex(texts).find_respaced("Иванов Иван Петрович")) == []
+
+
+def test_a_word_broken_over_blocks_is_found_as_its_pieces() -> None:
+    index = BlockIndex(["мастер Ромаш-", "ка Тест", "Ромаш-", "ка"], [False, True, False, False])
+    assert list(index.find_respaced("ромашка", ignore_case=True)) == [((0, 7, 13), (1, 0, 2))]
 
 
 def test_wrapped_values_in_blocks() -> None:

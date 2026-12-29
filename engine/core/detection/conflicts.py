@@ -81,13 +81,17 @@ def _merge(a: DetectedEntity, b: DetectedEntity, document: DocumentIR) -> Detect
     best = max(a, b, key=priority)
     start, end = min(a.start, b.start), max(a.end, b.end)
     recognizers = sorted({*a.recognizer.split("+"), *b.recognizer.split("+")})
+    # The one that covers the other knows what the whole value is.
+    whole = [
+        e.whole_text for e in (best, a, b) if e.whole_text and (e.start, e.end) == (start, end)
+    ]
     return best.model_copy(
         update={
             "start": start,
             "end": end,
             "original_text": document.block(a.block_id).text[start:end],
             "location": document.location(a.block_id, start),
-            "whole_text": best.whole_text if (start, end) == (best.start, best.end) else None,
+            "whole_text": whole[0] if whole else None,
             "score": max(a.score, b.score),
             "recognizer": "+".join(recognizers),
         }

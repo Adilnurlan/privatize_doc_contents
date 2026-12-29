@@ -176,6 +176,22 @@ def test_a_value_over_two_paragraphs_is_its_two_pieces() -> None:
     assert [e.value for e in result] == ["ТОО «Альфа Тест»"] * 3
 
 
+def test_a_word_broken_after_a_hyphen_is_the_same_value() -> None:
+    document = build_text_document(
+        "Иванова-Петрова Анна. Подписала Иванова-\nПетрова Анна, получила Ива-\nнова-Петрова Анна."
+    )
+    name = _person(document, "Иванова-Петрова Анна")
+    # A model tags the pieces of such a name.
+    piece = _person(document, "Ива-").model_copy(update={"original_text": "Ива"})
+    piece = piece.model_copy(update={"end": piece.end - 1})
+    result = propagate([name, piece], document, lambda _b, _o: Language.RU)
+    assert sorted((e.original_text, e.value) for e in result) == [
+        ("Ива-\nнова-Петрова Анна", "Иванова-Петрова Анна"),
+        ("Иванова-\nПетрова Анна", "Иванова-Петрова Анна"),
+        ("Иванова-Петрова Анна", "Иванова-Петрова Анна"),
+    ]
+
+
 def test_a_piece_takes_only_what_nothing_else_claims() -> None:
     document = build_text_document(
         "ТОО «Альфа Тест».\n\nСторона: ТОО «Альфа\n\nТест» Омаров.\n\nТест» Омаров."

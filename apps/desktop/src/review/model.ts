@@ -185,6 +185,12 @@ export interface ValueGroup {
 
 const spaced = (text: string) => text.split(/\s+/).filter(Boolean).join(" ");
 
+/** A detection's text for a person: on one line, and a word broken over a line whole. */
+function spelling(e: DetectedEntity): string {
+  const text = e.original_text.replace(/(?<=[\p{L}\p{N}][-\u2010\u2011])[^\S\n]*\n\s*(?=[\p{L}\p{N}])/gu, "");
+  return spaced(text === e.original_text ? text : (e.whole_text ?? text));
+}
+
 export function groupKey(e: DetectedEntity): string {
   const value = e.suggested_replacement || spaced(e.original_text);
   // A suggestion is another question than what was found, even of the same value.
@@ -203,7 +209,7 @@ export function valueGroups(entities: readonly DetectedEntity[]): ValueGroup[] {
   const groups = [...map].map(([key, list]): ValueGroup => {
     const spellings = new Map<string, number>();
     for (const e of list) {
-      const text = spaced(e.original_text);
+      const text = spelling(e);
       spellings.set(text, (spellings.get(text) ?? 0) + 1);
     }
     const type = list[0].entity_type;
@@ -367,12 +373,33 @@ export function short(text: string, length = 80): string {
   return text.length > length ? `${text.slice(0, length).trimEnd()}…` : text;
 }
 
+// A word broken over a line after a hyphen: its own one, or one that is there for the line.
+const HYPHEN = "-\u2010\u2011";
+const LINE_END = "(?:[^\\S\\r\\n]*\\r?\\n\\s*)";
+const BROKEN = `(?:[${HYPHEN}\u00ad]${LINE_END})?`;
+/** A longer text is a passage: the expression has a limit. */
+export const BROKEN_UP_TO = 200;
+
+/** A word as an expression that finds it broken, too. */
+function whole(word: string): string {
+  const letters = Array.from(word);
+  return letters
+    .map((letter, i) => {
+      const own = letter.replace(/[.*+?^${}()|[\]\\]/, "\\$&");
+      const next = letters[i + 1] ?? "";
+      if (HYPHEN.includes(letter) && WORD.test(letters[i - 1] ?? "") && WORD.test(next)) return `${own}${LINE_END}?`;
+      return /\p{L}/u.test(letter) && /\p{L}/u.test(next) ? own + BROKEN : own;
+    })
+    .join("");
+}
+
 /** How often a value stands in the blocks, as the engine looks for it: as whole words;
  * OTHER in any case, and right against the next sentence too. */
 export function occurrences(blocks: readonly Block[], value: string, type: string): number {
   const words = value.split(/\s+/).filter(Boolean);
   if (words.length === 0) return 0;
-  const escaped = words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+");
+  const plain = (word: string) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const escaped = words.map(value.length > BROKEN_UP_TO ? plain : whole).join("\\s+");
   const other = type === OTHER;
   const before = !other || /^[\p{L}\p{N}]/u.test(words[0]) ? "(?<![\\p{L}\\p{N}])" : "";
   const after = !other || /[\p{L}\p{N}]$/u.test(words[words.length - 1]) ? "(?![\\p{L}\\p{N}])" : "";

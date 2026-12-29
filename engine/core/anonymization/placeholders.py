@@ -101,6 +101,7 @@ _DIGIT_KEYED = frozenset(
 
 # Between a phone number and its extension in a phone's key.
 EXTENSION = ";ext="
+_AFTER_HYPHEN = re.compile(r"(?<=[^\W_][-\u2010])[^\S\n]*\n\s*(?=[^\W_])")
 _PLACEHOLDER = re.compile(r"\[([A-Z][A-Z0-9_]*)_(\d{3,})\]")
 
 
@@ -110,6 +111,8 @@ def placeholder(entity_type: str, number: int) -> str:
 
 def normalization_key(entity_type: str, text: str) -> str:
     value = unicodedata.normalize("NFKC", text).strip()
+    # "Ромашка-\nТест": a line that ends in a hyphen.
+    value = _AFTER_HYPHEN.sub("", value)
     if entity_type == EMAIL_ADDRESS:
         return re.sub(r"\s+", "", value).casefold()
     if entity_type == PHONE_NUMBER:

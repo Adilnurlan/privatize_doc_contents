@@ -39,6 +39,17 @@ def spans(entities: list[DetectedEntity]) -> list[tuple[str, str, bool]]:
     return sorted((e.entity_type, e.original_text, e.conflict) for e in entities)
 
 
+def test_the_whole_value_outlives_the_pieces_a_model_tagged() -> None:
+    whole = entity("Иванов Иван", "PERSON", DetectionMethod.PROPAGATED, 0.8)
+    whole = whole.model_copy(update={"whole_text": "Иванов Иван Петрович"})
+    piece = entity("Иван", "PERSON", DetectionMethod.NER, 0.9, occurrence=1)
+    [merged] = resolve_conflicts([whole, piece], DOC)
+    assert (merged.original_text, merged.whole_text) == ("Иванов Иван", "Иванов Иван Петрович")
+    longer = entity("Иван Иванович", "PERSON", DetectionMethod.NER, 0.9)
+    [merged] = resolve_conflicts([whole, longer], DOC)
+    assert (merged.original_text, merged.whole_text) == ("Иванов Иван Иванович", None)
+
+
 def test_same_type_overlaps_are_merged_into_union() -> None:
     resolved = resolve_conflicts(
         [
