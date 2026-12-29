@@ -327,6 +327,34 @@ application. Not run again: FactRuEval, whose texts are no longer on this comput
 end-to-end test failed once under load: it scrolled by script while the window still held
 its place; corrected in the test, then 30 of 30 under load.
 
+## 0.10.2 (2026-12-29)
+
+BUG-007 of the manual test: the export of a PDF was refused with "replaced values are still in
+the output", and nothing could be done about it. **With 1.5 line spacing every line of a PDF
+was read as a paragraph of its own, and a value that goes on on the next line was not found
+there: 0.10.1 refuses such an export, 0.10.0 and before wrote the file with the value in it
+and said nothing.** A PDF with wide line spacing, exported before 0.10.1, should be exported
+again. The lines of a paragraph are one block now, and a value may run over two paragraphs,
+cells or pages (ADR 0037). The engine is 0.1.11; no new packages. The SDKs have the new field
+`whole_text`. The model pack is that of 0.1.0.
+
+| File | Size | SHA-256 |
+| --- | --- | --- |
+| `Privacy Engine_0.10.2_aarch64.dmg` | 225 070 979 bytes | `8fa5a0cc14482f1dda2eaab47f7a5691d3f18b0da3351c0c5c46fe6e8bad875c` |
+| the packaged engine (`bundle.json`, `bundle_digest`) | 13 942 files | `bd5b2efd0925c542d5064fdfbbd27fc1f40477747dca0bf2fc71f5fd87e9734a` |
+
+Run for it: pytest, 2367 passed; lint and types clean; the licences of others; the window's
+types, 69 unit and 57 end-to-end tests; Rust, 13 passed, clippy clean; the bundle, 9 of 9; the
+SDKs against the packaged engine, 78 of 78; the offline check of the packaged application
+(quick), passed; the signature; damaged PDF files, none failed. The benchmarks (the corpus,
+the held-out split, OCR, the documents) are those of 0.10.1. Random invented PDFs of many
+layouts: 0.10.1 refused 86 of 96 exports, this version none of 137, and no value was left. The
+packaged engine replaced a name on two lines everywhere in an invented PDF. The built
+application was started on 2026-12-29: `/health` ok, engine 0.1.11, offline and sandboxed. Its
+window was tried only in a browser, not in the application. Not tried: the real document of
+BUG-007, which stays with its owner. Not run again: FactRuEval, whose texts are not on this
+computer.
+
 ## Afterwards
 
 * Tag the release commit: `git tag -a v0.1.0 -m "MVP 0.1.0"`, then `git push origin v0.1.0`.
