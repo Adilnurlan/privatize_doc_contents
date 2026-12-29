@@ -385,6 +385,33 @@ The built application was started on 2026-12-29: `/health` ok, engine 0.1.12, of
 sandboxed. The search was not tried in its window, only as said above. Not run again:
 FactRuEval, whose texts are not on this computer.
 
+## 0.10.4 (2026-12-29)
+
+The number of an ID card (удостоверение личности) is found in more ways of writing it (ADR
+0040, BUG-008). **Up to 0.10.3 such a number stayed in the exported file without a warning
+when its label was shortened ("удост-ие личности гражданина РК №", "уд. личн.", "УЛ"), when a
+date stood before it, or when it was written in groups.** A document with ID card numbers
+written that way, exported before, should be exported again. Categories that come with an
+update are now looked for; one the person turned off stays off. The engine is 0.1.13; no new
+packages, and the API and the SDKs are those of 0.10.3. The model pack is that of 0.1.0.
+
+| File | Size | SHA-256 |
+| --- | --- | --- |
+| `Privacy Engine_0.10.4_aarch64.dmg` | 225 136 238 bytes | `ce9fffe3ff26e7a9f2bf1bf2945f5f8276de921e347e386f719a8523237733bb` |
+| the packaged engine (`bundle.json`, `bundle_digest`) | 13 944 files | `266341aece1680d739cc9c96dcae74b1d0dfc35ad7369281a43a409adbad3952` |
+
+Run for it: pytest, 2710 passed; lint and types clean; the licences of others; the window's
+types, 86 unit and 63 end-to-end tests; the TypeScript SDK; Rust, 13 passed, clippy clean; the
+bundle, 9 of 9; the SDKs against the packaged engine, 78 of 78; the offline check of the
+packaged application (quick), passed; the signature; damaged documents of every format, 1320
+cases, none failed. The benchmarks: the corpus 259 of 259; the held-out split 99.5% precision
+and recall; the documents, 1057 of 1057 values removed; values found on held-out scans, 85.3%
+on clean pages (0.10.3: 85.1%) and 82.3% on poor ones (82.1%).
+
+The packaged engine answered `/health` in the sandbox during the offline check. The built
+application itself was not started when this was written. Not run again: FactRuEval, whose
+texts are not on this computer.
+
 ## Afterwards
 
 * Tag the release commit: `git tag -a v0.1.0 -m "MVP 0.1.0"`, then `git push origin v0.1.0`.
