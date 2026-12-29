@@ -248,8 +248,9 @@ def test_report_never_contains_values(deterministic: Analyzer) -> None:
 
 @settings(max_examples=40, deadline=None)
 @given(
-    prefix=st.text(alphabet="абв где ABC.,\n", max_size=30),
-    suffix=st.text(alphabet="абв где ABC.,\n", max_size=30),
+    # No letters of a legal form: "A AB" is a company.
+    prefix=st.text(alphabet="абв где QXZ.,\n", max_size=30),
+    suffix=st.text(alphabet="абв где QXZ.,\n", max_size=30),
 )
 def test_text_outside_spans_is_unchanged(deterministic: Analyzer, prefix: str, suffix: str) -> None:
     text = f"{prefix} ИИН 900101300126 {suffix}"
@@ -808,3 +809,42 @@ def test_a_replaced_value_over_a_line_break_is_replaced_or_a_residual(
     analysis.entities = analysis.entities[:2]
     report = anonymize(document, analysis).report.verification
     assert report.residual_by_type == {"ORGANIZATION": 1, "EMAIL_ADDRESS": 1}
+
+
+def test_every_spelling_of_a_replaced_value_is_checked(deterministic: Analyzer) -> None:
+    from engine.core.verification.residual import verify_output
+
+    # One organization, two spellings: the first one is gone, the second is not.
+    _, analysis = analyze(deterministic, "ТОО «Ромашка Тест» и «Ромашка Тест» ЖШС.")
+    first, second = analysis.entities
+    assert first.suggested_replacement == second.suggested_replacement
+    report = verify_output(second.original_text, [first, second], [], [])
+    assert report.residual_by_type == {"ORGANIZATION": 1}
+    report = verify_output(
+        f"{first.original_text}, {second.original_text}", [first, second], [], []
+    )
+    assert report.residual_by_type == {"ORGANIZATION": 1}  # one value
+
+
+def test_a_value_over_two_paragraphs_is_replaced(deterministic: Analyzer) -> None:
+    document, analysis = analyze(
+        deterministic, "Поставщик: ТОО «Ромашка Тест».\n\nТОО «Ромашка\n\nТест»\n\nДОГОВОР"
+    )
+    result = anonymize(document, analysis)
+    assert result.report.verification.passed
+    label = "[ORGANIZATION_001]"
+    assert result.text == f"Поставщик: {label}.\n\n{label}\n\n{label}\n\nДОГОВОР"
+    # Left in the output, it is a residual.
+    analysis.entities = [e for e in analysis.entities if e.whole_text is None]
+    report = anonymize(document, analysis).report.verification
+    assert report.residual_by_type == {"ORGANIZATION": 1}
+
+
+def test_keeping_a_value_keeps_its_pieces(deterministic: Analyzer) -> None:
+    document, analysis = analyze(
+        deterministic, "Поставщик: ТОО «Ромашка Тест».\n\nТОО «Ромашка\n\nТест»"
+    )
+    assert set_status_everywhere(analysis, analysis.entities[1].id, ReviewStatus.REJECTED) == 3
+    result = anonymize(document, analysis)
+    assert result.text == document.text
+    assert result.report.verification.passed

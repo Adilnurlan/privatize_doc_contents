@@ -12,9 +12,9 @@ characters around it are either word boundaries or non-word characters that must
 too). A word is letters and digits; unlike regex ``\\w``, an underscore separates words,
 as in file names ("Иванов_договор.docx") and identifiers.
 
-A line may break inside a value: "ТОО «Ромашка\\nТест»" is "ТОО «Ромашка Тест»".
-:class:`Unwrapped` reads a text with its single line breaks as spaces; a blank line parts
-paragraphs and stays.
+The words of a value may be parted otherwise in another place: a line breaks between them
+("ТОО «Ромашка\\nТест»"), or the space is a no-break one or two spaces. :class:`Respaced`
+finds those places. A blank line parts paragraphs and is no space.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ from collections.abc import Iterator, Sequence
 
 import regex
 
-__all__ = ["NOT_AFTER_WORD", "NOT_BEFORE_WORD", "BlockIndex", "Unwrapped", "WordIndex"]
+__all__ = ["NOT_AFTER_WORD", "NOT_BEFORE_WORD", "BlockIndex", "Respaced", "WordIndex"]
 
 _WORD = regex.compile(r"[^\W_]+")
 _WORD_CHAR = regex.compile(r"[^\W_]")
@@ -87,45 +87,62 @@ def _regex_find(text: str, value: str, ignore_case: bool) -> Iterator[tuple[int,
         yield match.span()
 
 
-# One line break with the spaces around it, between two characters.
-_WRAP = regex.compile(r"(?<=\S)[^\S\r\n]*(?:\r\n|\n|\r)[^\S\r\n]*(?=\S)")
+# What stands between two words other than one plain space: spaces of any kind, with
+# ``lines`` one line break among them.
+_SPACES = regex.compile(r"(?<=\S)(?! \S)[^\S\r\n]+(?=\S)")
+_SPACES_OR_BREAK = regex.compile(
+    r"(?<=\S)(?! \S)(?:[^\S\r\n]*(?:\r\n|\n|\r)[^\S\r\n]*|[^\S\r\n]+)(?=\S)"
+)
 _TOKEN_BEFORE = regex.compile(r"\S+$")
 _TOKEN_AFTER = regex.compile(r"\S+")
 # An e-mail address is shorter than this.
 _LONGEST_TOKEN = 320
 
 
-class Unwrapped:
-    """Finds the values of a text that a line break goes through. Values without one are
-    :class:`WordIndex`'s to find."""
+class Respaced:
+    """Finds the places where the words of a value are parted otherwise than in the value.
+    The places where it stands letter for letter are :class:`WordIndex`'s to find."""
 
-    def __init__(self, text: str) -> None:
-        self._breaks = [m.span() for m in _WRAP.finditer(text)]
-        pieces: list[str] = []
-        # Where each break is in the joined text, and how much longer the text was by then.
+    def __init__(self, text: str, *, lines: bool = True) -> None:
+        """``lines``: a line break in ``text`` is one, not the end of a cell or a record."""
+        gaps = (_SPACES_OR_BREAK if lines else _SPACES).finditer(text)
+        self._gaps = [m.span() for m in gaps]
+        self._text = text
+        # Where each gap is in the text with single spaces, and how much longer the text
+        # was by then.
         self._places: list[int] = []
         self._longer: list[int] = []
+        self._index: WordIndex | None = None
+        self._tokens: dict[str, list[tuple[int, int]]] | None = None
+
+    def find(self, value: str, ignore_case: bool = False) -> Iterator[tuple[int, int]]:
+        """Spans of a value of several words, but for those that are the value itself."""
+        words = value.split()
+        if len(words) < 2:
+            return
+        plain = " ".join(words)
+        if not self._gaps and plain == value:
+            return
+        if self._index is None:
+            self._index = self._spaced_index()
+        wanted = value.lower() if ignore_case else value
+        for start, end in self._index.find(plain, ignore_case):
+            source = self._source(start), self._source(end)
+            found = self._text[slice(*source)]
+            if (found.lower() if ignore_case else found) != wanted:
+                yield source
+
+    def _spaced_index(self) -> WordIndex:
+        pieces: list[str] = []
         position = length = 0
-        for start, end in self._breaks:
-            pieces += (text[position:start], " ")
+        for start, end in self._gaps:
+            pieces += (self._text[position:start], " ")
             length += start - position
             self._places.append(length)
             length += 1
             self._longer.append(end - length)
             position = end
-        self._text = text
-        self._index = WordIndex("".join((*pieces, text[position:]))) if pieces else None
-        self._tokens: dict[str, list[tuple[int, int]]] | None = None
-
-    def find(self, value: str, ignore_case: bool = False) -> Iterator[tuple[int, int]]:
-        """Spans of a value of several words with a line break between two of them."""
-        words = value.split()
-        if self._index is None or len(words) < 2:
-            return
-        for start, end in self._index.find(" ".join(words), ignore_case):
-            first = bisect_right(self._places, start)
-            if first < len(self._places) and self._places[first] < end:
-                yield self._source(start), self._source(end)
+        return WordIndex("".join((*pieces, self._text[position:])))
 
     def _source(self, position: int) -> int:
         index = bisect_right(self._places, position - 1) - 1
@@ -136,7 +153,9 @@ class Unwrapped:
         ("a.kim@exam\\nple.com"), whatever its case."""
         if self._tokens is None:
             self._tokens = {}
-            for start, end in self._breaks:
+            for start, end in self._gaps:
+                if not any(c in "\r\n" for c in self._text[start:end]):
+                    continue
                 before = _TOKEN_BEFORE.search(self._text[max(0, start - _LONGEST_TOKEN) : start])
                 after = _TOKEN_AFTER.match(self._text, end, end + _LONGEST_TOKEN)
                 if before is None or after is None:
@@ -156,11 +175,13 @@ _AROUND = "()[]{}<>«»\"'“”„,;:.!?"
 
 
 class BlockIndex:
-    """A :class:`WordIndex` over many blocks at once; matches never cross blocks."""
+    """A :class:`WordIndex` over many blocks at once."""
 
     SEPARATOR = "\n"
 
-    def __init__(self, texts: Sequence[str]) -> None:
+    def __init__(self, texts: Sequence[str], follows: Sequence[bool] = ()) -> None:
+        """``follows``: whether the text of each block goes on from the block before it, so
+        that a value may start there. Without it, no value runs over two blocks."""
         self.starts: list[int] = []
         position = 0
         for text in texts:
@@ -169,8 +190,9 @@ class BlockIndex:
         self.lengths = [len(t) for t in texts]
         self.index = WordIndex(self.SEPARATOR.join(texts))
         self._texts = texts
-        self._unwrapped: Unwrapped | None = None
-        self._wrapped_starts: list[int] = []
+        self._follows = follows
+        self._respaced: Respaced | None = None
+        self._respaced_starts: list[int] = []
 
     def find(self, value: str, ignore_case: bool = False) -> Iterator[tuple[int, int, int]]:
         """``(block number, start, end)`` of every occurrence, block-relative."""
@@ -180,15 +202,37 @@ class BlockIndex:
             if end - offset <= self.lengths[block]:
                 yield block, start - offset, end - offset
 
-    def find_wrapped(self, value: str, *, token: bool = False) -> Iterator[tuple[int, int, int]]:
-        """Like :meth:`find`, the occurrences with a line break inside; ``token``: of a
-        value without spaces, whatever its case."""
-        if self._unwrapped is None:
-            # A blank line is no break inside a value, so none is found over two blocks.
-            self._unwrapped = Unwrapped((self.SEPARATOR * 2).join(self._texts))
-            self._wrapped_starts = [s + number for number, s in enumerate(self.starts)]
-        found = self._unwrapped.find_token(value) if token else self._unwrapped.find(value)
+    def find_respaced(
+        self, value: str, *, token: bool = False
+    ) -> Iterator[tuple[tuple[int, int, int], ...]]:
+        """The occurrences with other spaces or a line break between the words, as
+        :meth:`find` gives them; one that runs over blocks as its piece in each.
+        ``token``: of a value without spaces, whatever its case."""
+        if self._respaced is None:
+            parts: list[str] = []
+            position = 0
+            for number, text in enumerate(self._texts):
+                if number:
+                    # A blank line is no space inside a value.
+                    joint = "\n" if self._follows and self._follows[number] else "\n\n"
+                    parts.append(joint)
+                    position += len(joint)
+                self._respaced_starts.append(position)
+                parts.append(text)
+                position += len(text)
+            self._respaced = Respaced("".join(parts))
+        found = self._respaced.find_token(value) if token else self._respaced.find(value)
         for start, end in found:
-            block = bisect_right(self._wrapped_starts, start) - 1
-            offset = self._wrapped_starts[block]
-            yield block, start - offset, end - offset
+            yield tuple(self._pieces(start, end))
+
+    def _pieces(self, start: int, end: int) -> Iterator[tuple[int, int, int]]:
+        block = bisect_right(self._respaced_starts, start) - 1
+        while block < len(self._texts) and self._respaced_starts[block] < end:
+            offset, text = self._respaced_starts[block], self._texts[block]
+            first, last = max(start - offset, 0), min(end - offset, len(text))
+            piece = text[first:last]
+            first += len(piece) - len(piece.lstrip())
+            last -= len(piece) - len(piece.rstrip())
+            if first < last:
+                yield block, first, last
+            block += 1

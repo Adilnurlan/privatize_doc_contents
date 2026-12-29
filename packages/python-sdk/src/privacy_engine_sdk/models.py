@@ -285,6 +285,9 @@ class Entity:
     conflict: bool = False
     # Found only by a language model, with no rule behind it: kept unless approved.
     suggestion: bool = False
+    # The full value when this is one piece of it and the rest is in the next block or the
+    # one before (a name on two lines of a title page). Sensitive too.
+    whole_text: str | None = _field(default=None, repr=False)
 
     @property
     def replacement(self) -> str:
@@ -310,6 +313,7 @@ class Entity:
             replacement_override=data.get("replacement_override"),
             conflict=bool(data.get("conflict", False)),
             suggestion=bool(data.get("suggestion", False)),
+            whole_text=data.get("whole_text"),
         )
 
 

@@ -136,6 +136,8 @@ export interface DetectedEntity {
   replacement_override: string | null;
   conflict: boolean;
   suggestion: boolean;
+  /** The full value when this is one piece of it and the rest is in the block next to it. */
+  whole_text: string | null;
 }
 
 export interface BlockOrigin {

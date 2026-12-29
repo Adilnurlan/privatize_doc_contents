@@ -156,7 +156,7 @@ def export_document(
     if analysis.areas and check_areas is None:
         raise UnsupportedContentError("this format has no pages: nothing can be painted over")
     plan = plan_export(loaded, analysis, mode, pending)
-    with sensitive_values(e.original_text for e in (*plan.replaced, *plan.rejected)):
+    with sensitive_values(e.value for e in (*plan.replaced, *plan.rejected)):
         document = without_codes(loaded.document)
         exported = loaded.handler.exporter.export(loaded.source, document, plan)
         output = SourceFile(loaded.source.name, exported.data)

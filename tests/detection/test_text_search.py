@@ -3,7 +3,7 @@ import regex
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from engine.core.text_search import BlockIndex, Unwrapped, WordIndex
+from engine.core.text_search import BlockIndex, Respaced, WordIndex
 
 ALPHABET = st.sampled_from(list("аАbB +7-.@_ё\n"))
 
@@ -66,10 +66,14 @@ def test_values_with_a_common_first_word_take_linear_time() -> None:
         ("Иванов Иван\nПетрович", "Иванов Иван", []),  # no break inside: WordIndex finds it
         ("Иванов\nИванович", "Иванов Иван", []),
         ("x\ny\nИванов\nИван", "Иванов Иван", ["Иванов\nИван"]),
+        ("Иванов\u00a0Иван, Иванов  Иван", "Иванов Иван", ["Иванов\u00a0Иван", "Иванов  Иван"]),
+        # The value itself may have been found with a break or a no-break space.
+        ("Иванов Иван\nПетрович", "Иванов\nИван", ["Иванов Иван"]),
+        ("Иванов Иван", "Иванов\u00a0Иван", ["Иванов Иван"]),
     ],
 )
-def test_values_over_a_line_break(text: str, value: str, found: list[str]) -> None:
-    assert [text[s:e] for s, e in Unwrapped(text).find(value)] == found
+def test_values_with_other_spaces(text: str, value: str, found: list[str]) -> None:
+    assert [text[s:e] for s, e in Respaced(text).find(value)] == found
 
 
 @pytest.mark.parametrize(
@@ -84,9 +88,25 @@ def test_values_over_a_line_break(text: str, value: str, found: list[str]) -> No
     ],
 )
 def test_an_address_cut_by_a_line_break(text: str, found: list[str]) -> None:
-    assert [text[s:e] for s, e in Unwrapped(text).find_token("a.kim@example.com")] == found
+    assert [text[s:e] for s, e in Respaced(text).find_token("a.kim@example.com")] == found
+
+
+def test_a_line_break_that_ends_a_cell_is_no_space() -> None:
+    text = "Иванов\nИван\nИванов\u00a0Иван"
+    found = Respaced(text, lines=False).find("Иванов Иван")
+    assert [text[s:e] for s, e in found] == ["Иванов\u00a0Иван"]
+
+
+def test_a_value_over_blocks_is_found_as_its_pieces() -> None:
+    texts = ["Продавец Иванов ", "Иван", "Петрович и", "Иванов", "Иван Петрович"]
+    follows = [False, True, True, True, False]  # the last block is another text
+    index = BlockIndex(texts, follows)
+    pieces = [(0, 9, 15), (1, 0, 4), (2, 0, 8)]
+    assert list(index.find_respaced("Иванов Иван Петрович")) == [tuple(pieces)]
+    assert [texts[n][s:e] for n, s, e in pieces] == ["Иванов", "Иван", "Петрович"]
+    assert list(BlockIndex(texts).find_respaced("Иванов Иван Петрович")) == []
 
 
 def test_wrapped_values_in_blocks() -> None:
     index = BlockIndex(["нет", "x\nИванов\nИван", "Иванов", "Иван", "Иванов\nИван y"])
-    assert list(index.find_wrapped("Иванов Иван")) == [(1, 2, 13), (4, 0, 11)]
+    assert list(index.find_respaced("Иванов Иван")) == [((1, 2, 13),), ((4, 0, 11),)]

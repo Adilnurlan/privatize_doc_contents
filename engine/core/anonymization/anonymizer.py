@@ -25,7 +25,7 @@ The work is split so that it does not depend on a file format:
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 
 from engine.core.anonymization.models import (
     AnonymizationMode,
@@ -46,6 +46,7 @@ from engine.core.detection.models import (
     ReviewStatus,
 )
 from engine.core.document_ir.models import CODE_KINDS, DocumentFormat, DocumentIR
+from engine.core.text_search import BlockIndex
 from engine.core.verification.residual import default_scanners, document_dates, verify_output
 from engine.recognizers.base import REDACTION_MARK, DeterministicRecognizer
 from engine.safe_logging import sensitive_values
@@ -64,9 +65,11 @@ __all__ = [
 BLACKOUT_TEXT = REDACTION_MARK * 5
 # Surfaces are joined with a blank line so that no value can run across two of them.
 SURFACE_SEPARATOR = "\n\n"
-# Formats whose output is read line by line. In a DOCX or XLSX a line break parts the text
-# nodes of the XML, in a CSV its records.
-_WITH_LINES = frozenset({DocumentFormat.TEXT, DocumentFormat.PDF, DocumentFormat.IMAGE})
+# Formats whose output is read line by line: a value may go on after a line break. In a
+# DOCX one also parts the text nodes of the XML; in an XLSX or a CSV, its cells or records.
+_WITH_LINES = frozenset(
+    {DocumentFormat.TEXT, DocumentFormat.PDF, DocumentFormat.IMAGE, DocumentFormat.DOCX}
+)
 
 
 def plan_replacements(
@@ -77,7 +80,7 @@ def plan_replacements(
 ) -> ReplacementPlan:
     analysis.check_against(document)
     entities = [e.model_copy() for e in analysis.entities]
-    with sensitive_values(e.original_text for e in entities):
+    with sensitive_values(e.value for e in entities):
         suggestions = [e for e in entities if e.suggestion and e.status is ReviewStatus.PENDING]
         pending_entities = [
             e for e in entities if e.status is ReviewStatus.PENDING and not e.suggestion
@@ -114,7 +117,15 @@ def plan_replacements(
             rescans=_rescans(document, replacements) if births else (),
             areas=tuple(analysis.areas),
             lines=document.format in _WITH_LINES,
+            respaced=_respaced(document, replaced),
         )
+
+
+def _respaced(document: DocumentIR, replaced: Iterable[DetectedEntity]) -> frozenset[str]:
+    """The replaced values that stand in the document with other spaces, too."""
+    index = BlockIndex([block.text for block in document.blocks], document.follows())
+    values = {e.value.strip() for e in replaced}
+    return frozenset(v for v in values if next(index.find_respaced(v), None) is not None)
 
 
 def _rescans(document: DocumentIR, replacements: Sequence[Replacement]) -> tuple[str, ...]:
@@ -186,7 +197,7 @@ def verify_surfaces(
     scanners: Sequence[DeterministicRecognizer] | None = None,
 ) -> VerificationReport:
     """Check every piece of text that can be read back from the output."""
-    with sensitive_values(e.original_text for e in (*plan.replaced, *plan.rejected)):
+    with sensitive_values(e.value for e in (*plan.replaced, *plan.rejected)):
         return verify_output(
             SURFACE_SEPARATOR.join(surfaces),
             plan.replaced,
@@ -195,6 +206,7 @@ def verify_surfaces(
             plan.known_dates,
             plan.rescans,
             lines=plan.lines,
+            respaced=plan.respaced,
         )
 
 

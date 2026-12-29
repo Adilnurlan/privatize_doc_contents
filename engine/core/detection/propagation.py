@@ -4,8 +4,11 @@ NER models often tag a name once and miss its repetitions. After detection, ever
 detected value is searched for in all blocks; occurrences not yet covered are added with
 method ``propagated``, so the reviewer sees them and the anonymizer replaces them.
 
-Matching is exact, at word boundaries, but for a line break inside the value, which stands
-for a space, or in an e-mail address for nothing. Names are matched case-sensitively (``Роза`` the
+Matching is exact, at word boundaries, but for the spaces: a line break inside the value,
+a no-break space or two spaces stand for one, and in an e-mail address a line break for
+nothing. A value that starts in one block and ends in the next (a name on two lines of a
+title page) is found as a piece in each, with the full value in ``whole_text``; those
+are placed last, where no value within a block is. Names are matched case-sensitively (``Роза`` the
 name, not ``роза`` the flower); e-mail addresses case-insensitively. Very short values are
 not propagated: they produce too many accidental matches.
 
@@ -35,7 +38,6 @@ number: a street's name under a "Улица" column ("Абая") is no address e
 
 from __future__ import annotations
 
-import itertools
 from bisect import bisect_left, insort
 from collections.abc import Callable, Iterable
 
@@ -100,7 +102,7 @@ def propagate(
             continue
         if len(entity.original_text.strip()) < MIN_LENGTH:
             continue
-        sources.setdefault((entity.entity_type, entity.original_text), entity)
+        sources.setdefault((entity.entity_type, entity.original_text.strip()), entity)
 
     firm = {key: source for key, source in sources.items() if not source.suggestion}
     suggested = {key: source for key, source in sources.items() if source.suggestion}
@@ -130,56 +132,70 @@ def propagate(
     added: list[DetectedEntity] = []
     taken_over: set[int] = set()  # ids of the entities a firm organization name replaced
     blocks = document.blocks
-    index = BlockIndex([block.text for block in blocks])
+    index = BlockIndex([block.text for block in blocks], document.follows())
     passes = (
         (firm, SCORE_FACTOR, "propagated"),
         (forms, SCORE_FACTOR, "propagated-form"),
         (parts, PART_SCORE_FACTOR, "propagated-part"),
         (suggested, SCORE_FACTOR, "propagated"),
     )
+
+    def place(
+        source: DetectedEntity,
+        prefix: str,
+        factor: float,
+        at: tuple[int, int, int],
+        whole: str | None = None,
+    ) -> None:
+        number, start, end = at
+        block = blocks[number]
+        spans = covered.setdefault(block.id, _Spans())
+        clashes = spans.overlapping(start, end)
+        takes_over = source.entity_type == ORGANIZATION and not source.suggestion
+        if clashes and not (
+            takes_over
+            and all(
+                start <= s and e <= end and all(id(o) in by_model for o in owners[(block.id, s, e)])
+                for s, e in clashes
+            )
+        ):
+            return
+        for s, e in clashes:
+            spans.remove(s, e)
+            taken_over.update(id(o) for o in owners.pop((block.id, s, e)))
+        spans.add(start, end)
+        entity = DetectedEntity(
+            entity_type=source.entity_type,
+            original_text=block.text[start:end],
+            block_id=block.id,
+            start=start,
+            end=end,
+            score=round(source.score * factor, 4),
+            language=language_at(block.id, start),
+            location=document.location(block.id, start),
+            detection_method=DetectionMethod.PROPAGATED,
+            recognizer=f"{prefix}:{source.recognizer}",
+            suggestion=source.suggestion,
+            whole_text=whole,
+        )
+        owners.setdefault((block.id, start, end), []).append(entity)
+        if source.detection_method is DetectionMethod.NER:
+            by_model.add(id(entity))
+        added.append(entity)
+
+    # The values over two blocks, placed last: they take what nothing in a block claims.
+    over_blocks: list[tuple[DetectedEntity, str, float, tuple[int, int, int], str]] = []
     for group, factor, prefix in passes:
         for (entity_type, value), source in _longest_first(group):
-            ignore_case = entity_type in _CASE_INSENSITIVE
-            takes_over = entity_type == ORGANIZATION and not source.suggestion
-            places = itertools.chain(
-                index.find(value, ignore_case),
-                index.find_wrapped(value, token=entity_type == EMAIL_ADDRESS),
-            )
-            for number, start, end in places:
-                block = blocks[number]
-                spans = covered.setdefault(block.id, _Spans())
-                clashes = spans.overlapping(start, end)
-                if clashes and not (
-                    takes_over
-                    and all(
-                        start <= s
-                        and e <= end
-                        and all(id(o) in by_model for o in owners[(block.id, s, e)])
-                        for s, e in clashes
-                    )
-                ):
-                    continue
-                for s, e in clashes:
-                    spans.remove(s, e)
-                    taken_over.update(id(o) for o in owners.pop((block.id, s, e)))
-                spans.add(start, end)
-                entity = DetectedEntity(
-                    entity_type=entity_type,
-                    original_text=block.text[start:end],
-                    block_id=block.id,
-                    start=start,
-                    end=end,
-                    score=round(source.score * factor, 4),
-                    language=language_at(block.id, start),
-                    location=document.location(block.id, start),
-                    detection_method=DetectionMethod.PROPAGATED,
-                    recognizer=f"{prefix}:{source.recognizer}",
-                    suggestion=source.suggestion,
-                )
-                owners.setdefault((block.id, start, end), []).append(entity)
-                if source.detection_method is DetectionMethod.NER:
-                    by_model.add(id(entity))
-                added.append(entity)
+            for at in index.find(value, ignore_case=entity_type in _CASE_INSENSITIVE):
+                place(source, prefix, factor, at)
+            for pieces in index.find_respaced(value, token=entity_type == EMAIL_ADDRESS):
+                if len(pieces) == 1:
+                    place(source, prefix, factor, pieces[0])
+                else:
+                    over_blocks += [(source, prefix, factor, at, value) for at in pieces]
+    for source, prefix, factor, at, value in over_blocks:
+        place(source, prefix, factor, at, value)
     return [e for e in (*entities, *added) if id(e) not in taken_over]
 
 

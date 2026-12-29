@@ -1,8 +1,9 @@
 """Check the anonymized output before it is handed out.
 
 1. **Residuals.** No replaced value may still occur in the output: neither verbatim
-   (case-insensitive, at word boundaries), nor with a line break inside it where the
-   output has lines (``lines``; the text nodes of a DOCX or XLSX are no lines), nor, for
+   (case-insensitive, at word boundaries), nor, where the source had it so
+   (``respaced``), with other spaces between its words, or a line break or the end of a
+   block where the output has lines (``lines``), nor, for
    phone numbers, IINs, BINs and card numbers, as the same digit sequence written
    differently, also over a line break and with other numbers right before or after it
    (the next cell of a table), nor, for IBANs, with
@@ -38,7 +39,7 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 
 import regex
 
@@ -63,7 +64,7 @@ from engine.core.detection.entity_types import (
     RU_SNILS,
 )
 from engine.core.detection.models import DetectedEntity
-from engine.core.text_search import NOT_AFTER_WORD, NOT_BEFORE_WORD, Unwrapped, WordIndex
+from engine.core.text_search import NOT_AFTER_WORD, NOT_BEFORE_WORD, Respaced, WordIndex
 from engine.recognizers.base import DeterministicRecognizer
 from engine.recognizers.common.address import AddressRecognizer
 from engine.recognizers.common.bic import BicRecognizer
@@ -143,15 +144,10 @@ def default_scanners(
     return [s for s in scanners if s.ENTITY in wanted]
 
 
-# Matched case-sensitively: names of people and organizations.
+# Matched case-sensitively: the approved surname "Ли" must not match the Russian particle
+# "ли", an organization "Альфа" not "альфа-версия". Everything else (e-mail, codes) is
+# matched whatever its case.
 _CASED = (PERSON, ORGANIZATION)
-
-
-def _occurs(value: str, index: WordIndex, entity_type: str) -> bool:
-    # Names are matched case-sensitively: the approved surname "Ли" must not match the
-    # Russian particle "ли", an organization "Альфа" not "альфа-версия". Everything else
-    # (e-mail, codes) case-insensitively.
-    return index.contains(value.strip(), ignore_case=entity_type not in _CASED)
 
 
 # A date in a spreadsheet formula, as the XML holds it: "DATE(1998,3,13)".
@@ -268,10 +264,10 @@ def _value_pattern(value: str) -> str:
 
 def _kept_spans(text: str, rejected: Sequence[DetectedEntity]) -> dict[str, list[Span]]:
     """Where the values the reviewer kept are, by type, merged: at word boundaries, names
-    case-sensitively, as :func:`_occurs` matches them."""
+    case-sensitively, as :meth:`_Surface.hits` matches them."""
     values: dict[str, set[str]] = {}
     for entity in rejected:
-        value = entity.original_text.strip()
+        value = entity.value.strip()
         if value:
             values.setdefault(entity.entity_type, set()).add(value)
     kept: dict[str, list[Span]] = {}
@@ -301,10 +297,14 @@ class _Surface:
         rejected: Sequence[DetectedEntity],
         endings: frozenset[str],
         lines: bool,
+        respaced: Collection[str] | None,
     ) -> None:
         """``endings``: the last digits of the replaced numbers."""
         self.text = text
-        self._unwrapped = Unwrapped(text) if lines else None
+        self._lines = lines
+        # The next block's text goes on on the next line, at the same place in the text.
+        self._respaced = Respaced(text.replace("\n\n", " \n"), lines=lines)
+        self._respaced_values = respaced
         self._numbers = _numbers_ending(text, endings)
         self.index = WordIndex(text)
         self._kept = _kept_spans(text, rejected)
@@ -324,15 +324,15 @@ class _Surface:
     def hits(self, entity: DetectedEntity, key: str) -> list[Span]:
         """Every place a replaced value still is: as text, as the same digits, IBAN or
         calendar date written another way."""
-        value, entity_type = entity.original_text.strip(), entity.entity_type
+        value, entity_type = entity.value.strip(), entity.entity_type
         if entity_type == DATE_OF_BIRTH:
             return self._date_hits(value)
         spans = list(self.index.find(value, ignore_case=entity_type not in _CASED))
-        if self._unwrapped is not None:
-            if entity_type == EMAIL_ADDRESS:
-                spans += self._unwrapped.find_token("".join(value.split()))
-            else:
-                spans += self._unwrapped.find(value, ignore_case=entity_type not in _CASED)
+        if entity_type == EMAIL_ADDRESS:
+            if self._lines:
+                spans += self._respaced.find_token("".join(value.split()))
+        elif self._respaced_values is None or value in self._respaced_values:
+            spans += self._respaced.find(value, ignore_case=entity_type not in _CASED)
         # A digit run has no extension: a phone with one is matched as text and rescanned.
         if entity_type in _DIGIT_TYPES and EXTENSION not in key:
             if entity_type not in self._digits:
@@ -378,43 +378,42 @@ def verify_output(
     rescans: Sequence[str] = (),
     *,
     lines: bool = False,
+    respaced: Collection[str] | None = None,
 ) -> VerificationReport:
-    rejected_keys = {
-        (e.entity_type, normalization_key(e.entity_type, e.original_text)) for e in rejected
-    }
-    rejected_texts = {e.original_text.casefold() for e in rejected}
+    rejected_keys = {(e.entity_type, normalization_key(e.entity_type, e.value)) for e in rejected}
+    rejected_texts = {e.value.casefold() for e in rejected}
 
-    residual: Counter[str] = Counter()
-    kept = 0
+    residual: set[tuple[str, str]] = set()  # type and key: a value in two spellings is one
+    kept: set[tuple[str, str]] = set()
     endings = frozenset(
-        _last_digits(normalization_key(e.entity_type, e.original_text))
+        _last_digits(normalization_key(e.entity_type, e.value))
         for e in replaced
         if e.entity_type in _DIGIT_TYPES
     )
-    surface = _Surface(output, rejected, endings, lines)
+    surface = _Surface(output, rejected, endings, lines, respaced)
     seen: set[tuple[str, ...]] = set()
     for entity in replaced:
-        key = (entity.entity_type, normalization_key(entity.entity_type, entity.original_text))
+        key = (entity.entity_type, normalization_key(entity.entity_type, entity.value))
         # A date is checked by all its readings: "03/04/2015" and "03.04.2015" differ.
-        readings = date_keys(entity.original_text) if entity.entity_type == DATE_OF_BIRTH else ()
-        seen_key = (*key, *sorted(readings))
+        readings = date_keys(entity.value) if entity.entity_type == DATE_OF_BIRTH else ()
+        seen_key = (*key, entity.value.strip(), *sorted(readings))
         if seen_key in seen:
             continue
         seen.add(seen_key)
         hits = surface.hits(entity, key[1])
         if not hits:
             continue
-        if key in rejected_keys or entity.original_text.casefold() in rejected_texts:
-            kept += 1
+        if key in rejected_keys or entity.value.casefold() in rejected_texts:
+            kept.add(key)
         elif all(surface.inside_kept(entity.entity_type, hit) for hit in hits):
             # Only inside values the reviewer kept: "+7 727 250 00 00" in the kept "+7 727
             # 250 00 00 доб. 100", "03/04/2015" read as the kept "4 March 2015".
-            kept += 1
+            kept.add(key)
         else:
-            residual[entity.entity_type] += 1
+            residual.add(key)
 
     replaced_dates = {
-        k for e in replaced if e.entity_type == DATE_OF_BIRTH for k in _scan_keys(e.original_text)
+        k for e in replaced if e.entity_type == DATE_OF_BIRTH for k in _scan_keys(e.value)
     }
     seen_dates = known_dates - replaced_dates
     unreviewed: Counter[str] = Counter()
@@ -440,7 +439,7 @@ def verify_output(
 
     return VerificationReport(
         passed=not residual and not unreviewed,
-        residual_by_type=dict(residual),
-        kept_by_reviewer=kept,
+        residual_by_type=dict(Counter(entity_type for entity_type, _ in residual)),
+        kept_by_reviewer=len(kept - residual),
         unreviewed_by_type=dict(unreviewed),
     )

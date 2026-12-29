@@ -2,7 +2,8 @@
 
 What becomes a block (all of them are analyzed and can be anonymized):
 
-* page text, one block per text block of PyMuPDF's layout analysis, lines joined by
+* page text, one block per text block of PyMuPDF's layout analysis, the blocks of one
+  paragraph put together (:mod:`engine.parsers.pdf_paragraphs`), lines joined by
   line breaks. Every character keeps its box: the exporter removes text with real
   redaction (``apply_redactions``), never by drawing over it. Invisible text (OCR
   layers, white text) and text in hidden layers is extracted like visible text;
@@ -52,6 +53,7 @@ from engine.ocr.images import ImageError, small_size
 from engine.ocr.layout import OcrBlock
 from engine.parsers.base import DocumentError, ParseResult, PasswordProtectedError, SourceFile
 from engine.parsers.pdf_images import PdfImage, has_metadata, load_picture, page_images
+from engine.parsers.pdf_paragraphs import join_lines
 from engine.parsers.pdf_tables import (
     MOST_CROSSED,
     SNAP,
@@ -391,6 +393,24 @@ def _add_page_text(
     tables = _true_tables(tables, words)
     in_cells: dict[int, dict[TableCell, list[list[TextChar]]]] = {}
     pieces: list[int | _Block] = []  # a table's number, or a paragraph
+    # MuPDF's blocks since the last table, without the words in cells.
+    between: list[tuple[int, list[list[TextChar]]]] = []
+
+    def close() -> None:
+        for block_number, lines in join_lines(between):
+            text, chars = _text_of(lines)
+            pieces.append(
+                _Block(
+                    f"p{number}#b{block_number}",
+                    BlockKind.PARAGRAPH,
+                    text,
+                    BlockOrigin(page=number),
+                    page=index,
+                    chars=chars,
+                )
+            )
+        between.clear()
+
     for block_number, lines in paragraphs:
         outside: list[list[TextChar]] = []
         for line in lines:
@@ -405,6 +425,7 @@ def _add_page_text(
                 table, cell = found
                 if table not in in_cells:
                     in_cells[table] = {}
+                    close()
                     pieces.append(table)
                 fragments = in_cells[table].setdefault(cell, [])
                 if before is None or not fragments or fragments[-1] is not before:
@@ -413,17 +434,8 @@ def _add_page_text(
                 before += word
             if rest or not line:
                 outside.append(rest)
-        text, chars = _text_of(outside)
-        pieces.append(
-            _Block(
-                f"p{number}#b{block_number}",
-                BlockKind.PARAGRAPH,
-                text,
-                BlockOrigin(page=number),
-                page=index,
-                chars=chars,
-            )
-        )
+        between.append((block_number, outside))
+    close()
     for piece in pieces:
         if isinstance(piece, _Block):
             model.add(piece)

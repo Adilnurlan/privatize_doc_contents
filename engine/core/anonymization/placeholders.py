@@ -176,14 +176,12 @@ def _placeholder_keys(
     keeps its own first reading's.
     """
     entities = list(entities)
-    keys = {
-        e.id: (e.entity_type, normalization_key(e.entity_type, e.original_text)) for e in entities
-    }
+    keys = {e.id: (e.entity_type, normalization_key(e.entity_type, e.value)) for e in entities}
     births = [e for e in entities if e.entity_type == DATE_OF_BIRTH]
-    plain = {keys[e.id][1] for e in births if len(date_keys(e.original_text)) < 2}
+    plain = {keys[e.id][1] for e in births if len(date_keys(e.value)) < 2}
     for entity in births:
-        present = date_keys(entity.original_text) & plain
-        if len(date_keys(entity.original_text)) > 1 and len(present) == 1:
+        present = date_keys(entity.value) & plain
+        if len(date_keys(entity.value)) > 1 and len(present) == 1:
             keys[entity.id] = (DATE_OF_BIRTH, next(iter(present)))
     # "Альфа" alone is "ТОО «Альфа»" when that is the one organization of that name.
     full: dict[str, set[str]] = {}
@@ -220,7 +218,7 @@ def _person_keys(
     people: list[list[list[NameReading]]] = []  # a person: the readings of each name
     uncertain: set[int] = set()  # people of one undecided name with initials
     keys: dict[UUID, tuple[str, str]] = {}
-    mentions = [(e, readings(e.original_text)) for e in entities]
+    mentions = [(e, readings(e.value)) for e in entities]
     full = [(e, r) for e, r in mentions if r and all(x.surname and x.given for x in r)]
     # The most complete names first: "Иванов Иван" could be "Иванов Иван Петрович" or
     # "Иванов Иван Сергеевич", which are both known by then.

@@ -1,6 +1,6 @@
 [package]
 name = "privacy-engine-desktop"
-version = "0.10.1"
+version = "0.10.2"
 description = "Desktop application of the local-first privacy engine"
 authors = ["Adil Nurlan"]
 license = "AGPL-3.0-only"

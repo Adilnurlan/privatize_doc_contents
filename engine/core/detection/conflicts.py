@@ -80,6 +80,7 @@ def _merge(a: DetectedEntity, b: DetectedEntity, document: DocumentIR) -> Detect
             "end": end,
             "original_text": document.block(a.block_id).text[start:end],
             "location": document.location(a.block_id, start),
+            "whole_text": best.whole_text if (start, end) == (best.start, best.end) else None,
             "score": max(a.score, b.score),
             "recognizer": "+".join(recognizers),
         }
@@ -186,6 +187,7 @@ def _after_name(address: DetectedEntity, name_end: int, document: DocumentIR) ->
             "start": start,
             "original_text": rest,
             "location": document.location(address.block_id, start),
+            "whole_text": None,
         }
     )
 

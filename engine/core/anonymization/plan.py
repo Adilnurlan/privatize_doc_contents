@@ -56,6 +56,9 @@ class ReplacementPlan:
     codes: tuple[str, ...] = ()
     # The output has lines, and one may break inside a value (see verify_output).
     lines: bool = False
+    # The replaced values that the source document also has with other spaces or a line
+    # break between their words, or over two blocks (see verify_output).
+    respaced: frozenset[str] = field(default=frozenset(), repr=False)
 
     @property
     def by_hand(self) -> int:

@@ -40,7 +40,7 @@ from engine.core.detection.models import (
     ReviewStatus,
 )
 from engine.core.document_ir.models import DocumentIR, Language
-from engine.core.text_search import NOT_AFTER_WORD, NOT_BEFORE_WORD
+from engine.core.text_search import NOT_AFTER_WORD, NOT_BEFORE_WORD, BlockIndex
 from engine.recognizers.common.dates import date_keys, find_dates
 from engine.recognizers.common.organization import same_organization
 
@@ -131,9 +131,7 @@ def set_status_where(
     for entity in analysis.entities:
         if entity_type and entity.entity_type != entity_type:
             continue
-        if text is not None and not _same_entity_value(
-            entity.entity_type, entity.original_text, text
-        ):
+        if text is not None and not _same_entity_value(entity.entity_type, entity.value, text):
             continue
         if only_pending and entity.status is not ReviewStatus.PENDING:
             continue
@@ -152,7 +150,7 @@ def occurrences(analysis: AnalysisResult, entity_id: UUID) -> list[DetectedEntit
         or (
             other.status is ReviewStatus.PENDING
             and other.entity_type == entity.entity_type
-            and _same_entity_value(entity.entity_type, other.original_text, entity.original_text)
+            and _same_entity_value(entity.entity_type, other.value, entity.value)
         )
     ]
 
@@ -179,7 +177,8 @@ def add_manual_entity(
     language: Language = Language.UNKNOWN,
 ) -> int:
     """Mark every occurrence of ``value`` (at word boundaries, whatever the whitespace
-    between its words) as approved: a line of a PDF may break inside a name.
+    between its words) as approved: a line of a PDF may break inside a name, and a name on
+    two lines of a title page may be two blocks (a piece is marked in each).
 
     A date of birth is also marked wherever the same date is written another way: a
     spreadsheet shows "13.03.1998" for a date cell the document holds as "1998-03-13".
@@ -203,6 +202,13 @@ def add_manual_entity(
         pattern = regex.compile(rf"{NOT_AFTER_WORD}{words}{NOT_BEFORE_WORD}")
     readings = date_keys(value) if entity_type == DATE_OF_BIRTH else frozenset()
     added: list[DetectedEntity] = []
+    over_blocks: dict[str, list[tuple[int, int]]] = {}
+    if entity_type != OTHER:
+        index = BlockIndex([block.text for block in document.blocks], document.follows())
+        for pieces in index.find_respaced(value):
+            if len(pieces) > 1:
+                for number, start, end in pieces:
+                    over_blocks.setdefault(document.blocks[number].id, []).append((start, end))
     for block in document.blocks:
         spans = [m.span() for m in pattern.finditer(block.text)]
         if readings:
@@ -212,7 +218,8 @@ def add_manual_entity(
                 if not readings.isdisjoint(d.keys)
                 and not any(d.start < e and s < d.end for s, e in spans)
             )
-        for start, end in sorted(spans):
+        pieces_here = over_blocks.get(block.id, [])
+        for start, end in sorted({*spans, *pieces_here}):
             added.append(
                 DetectedEntity(
                     entity_type=entity_type,
@@ -226,6 +233,7 @@ def add_manual_entity(
                     detection_method=DetectionMethod.MANUAL,
                     recognizer="manual",
                     status=ReviewStatus.APPROVED,
+                    whole_text=value if (start, end) in pieces_here else None,
                 )
             )
     if not added:

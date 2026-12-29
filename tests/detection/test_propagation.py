@@ -156,3 +156,34 @@ def test_surname_forms_are_only_regular_surnames() -> None:
     document = build_text_document(text)
     result = propagate([_person(document, "Ким Олег")], document, lambda _b, _o: Language.RU)
     assert sorted(e.original_text for e in result[1:]) == ["Киму Олегу"]
+
+
+def test_a_value_with_other_spaces_is_the_same_value() -> None:
+    document = build_text_document("Айдар Сейтов.\n\nПодписал Айдар\u00a0Сейтов и Айдар  Сейтов.")
+    result = propagate([_person(document, "Айдар Сейтов")], document, lambda _b, _o: Language.RU)
+    assert [e.original_text for e in result[1:]] == ["Айдар\u00a0Сейтов", "Айдар  Сейтов"]
+    assert all(e.whole_text is None for e in result)
+
+
+def test_a_value_over_two_paragraphs_is_its_two_pieces() -> None:
+    document = build_text_document("ТОО «Альфа Тест».\n\nСторона: ТОО «Альфа\n\nТест», далее.")
+    name = _person(document, "ТОО «Альфа Тест»").model_copy(update={"entity_type": "ORGANIZATION"})
+    result = propagate([name], document, lambda _b, _o: Language.RU)
+    assert [(e.block_id, e.original_text, e.whole_text) for e in result[1:]] == [
+        ("b2", "ТОО «Альфа", "ТОО «Альфа Тест»"),
+        ("b3", "Тест»", "ТОО «Альфа Тест»"),
+    ]
+    assert [e.value for e in result] == ["ТОО «Альфа Тест»"] * 3
+
+
+def test_a_piece_takes_only_what_nothing_else_claims() -> None:
+    document = build_text_document(
+        "ТОО «Альфа Тест».\n\nСторона: ТОО «Альфа\n\nТест» Омаров.\n\nТест» Омаров."
+    )
+    name = _person(document, "ТОО «Альфа Тест»").model_copy(update={"entity_type": "ORGANIZATION"})
+    other = _person(document, "Тест» Омаров")
+    result = propagate([name, other], document, lambda _b, _o: Language.RU)
+    assert [(e.block_id, e.original_text, e.whole_text) for e in result[2:]] == [
+        ("b4", "Тест» Омаров", None),
+        ("b2", "ТОО «Альфа", "ТОО «Альфа Тест»"),
+    ]

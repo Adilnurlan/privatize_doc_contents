@@ -748,3 +748,28 @@ def test_a_text_box_is_on_the_page_of_its_paragraph() -> None:
     assert _about_pages(_p(_t("a")), _p(_MARK, box, _t("b")), _p(_t("c"))) == {
         "a": 1, "inside": 2, "b": 2, "c": 2,
     }  # fmt: skip
+
+
+def test_a_name_on_two_paragraphs_of_a_title_page_is_replaced(
+    analyzer: Analyzer,
+) -> None:
+    def build(*lines: str) -> bytes:
+        document, target = docx.Document(), io.BytesIO()
+        for line in lines:
+            document.add_paragraph(line)
+        document.save(target)
+        return target.getvalue()
+
+    data = build("ТОО «Ромашка", "Тест»", "ДОГОВОР", "Поставщик: ТОО\u00a0«Ромашка Тест», ниже.")
+    loaded = load_document(SourceFile("synthetic.docx", data))
+    analysis = analyzer.analyze(loaded.document)
+    result = export_document(loaded, analysis)
+    assert result.report.verification.passed
+    assert result.data is not None
+    label = "[ORGANIZATION_001]"
+    texts = [p.text for p in docx.Document(io.BytesIO(result.data)).paragraphs]
+    assert texts == [label, label, "ДОГОВОР", f"Поставщик: {label}, ниже."]
+    # Left in the output, it is a residual.
+    analysis.entities = [e for e in analysis.entities if e.whole_text is None]
+    verification = export_document(loaded, analysis).report.verification
+    assert verification.residual_by_type == {"ORGANIZATION": 1}

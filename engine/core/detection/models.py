@@ -75,6 +75,9 @@ class DetectedEntity(BaseModel):
     # Found only by a language model, with no rule behind it (an organization without a
     # legal form): kept unless approved, whatever the pending policy (ADR 0012).
     suggestion: bool = False
+    # The full value when this is one piece of it and the rest is in the next block or the
+    # one before: "Тест»" of "ТОО «Ромашка Тест»" on two lines of a title page.
+    whole_text: str | None = Field(default=None, repr=False)
 
     @model_validator(mode="after")
     def _check_span(self) -> Self:
@@ -85,6 +88,11 @@ class DetectedEntity(BaseModel):
         if self.location.block_id != self.block_id:
             raise ValueError("entity location points to a different block")
         return self
+
+    @property
+    def value(self) -> str:
+        """What was found: the text here, or the value this is a piece of."""
+        return self.whole_text or self.original_text
 
     @property
     def replacement(self) -> str:

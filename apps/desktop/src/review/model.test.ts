@@ -51,6 +51,7 @@ function entity(text: string, value: string, change: Partial<DetectedEntity> = {
     replacement_override: null,
     conflict: false,
     suggestion: false,
+    whole_text: null,
     ...change,
   };
 }

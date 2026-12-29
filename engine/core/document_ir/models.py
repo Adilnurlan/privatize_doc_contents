@@ -192,6 +192,17 @@ class DocumentIR(BaseModel):
             raise KeyError(block_id)
         return self.blocks[index]
 
+    def follows(self) -> tuple[bool, ...]:
+        """For each block, whether its text may go on from the block before it, as a
+        company's name on two lines of a title page does: the next paragraph, or the next
+        cell of the same table. The cells of a spreadsheet or a CSV are values of their own."""
+        if self.format in (DocumentFormat.XLSX, DocumentFormat.CSV):
+            return (False,) * len(self.blocks)
+        return tuple(
+            number > 0 and _goes_on(self.blocks[number - 1], block)
+            for number, block in enumerate(self.blocks)
+        )
+
     def _index(self) -> dict[str, int]:
         if self._block_index is None:
             self._block_index = {block.id: i for i, block in enumerate(self.blocks)}
@@ -220,6 +231,29 @@ class DocumentIR(BaseModel):
             paragraph=origin.paragraph,
             field=origin.field,
         )
+
+
+_FLOWING = frozenset(
+    {
+        BlockKind.PARAGRAPH,
+        BlockKind.TABLE_CELL,
+        BlockKind.HEADER,
+        BlockKind.FOOTER,
+        BlockKind.FOOTNOTE,
+        BlockKind.ENDNOTE,
+        BlockKind.TEXT_BOX,
+        BlockKind.IMAGE_TEXT,
+    }
+)
+
+
+def _goes_on(before: TextBlock, block: TextBlock) -> bool:
+    return (
+        block.kind is before.kind
+        and block.kind in _FLOWING
+        and (block.origin.part, block.origin.table) == (before.origin.part, before.origin.table)
+        and (block.origin.page or 0) - (before.origin.page or 0) in (0, 1)
+    )
 
 
 def _line_starts(text: str) -> list[int]:
