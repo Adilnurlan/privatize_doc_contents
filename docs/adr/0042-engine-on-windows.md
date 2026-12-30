@@ -84,6 +84,11 @@ On a Ryzen 5 4600H (AVX2, no VNNI), Windows 11, with the models of `models-1`:
 The scans are not quite the same: Windows' Georgia has no Kazakh letters, and texts with them
 are set in Times New Roman there. FactRuEval was not run: its texts are not on this computer.
 
+The window from the source (`npm run tauri dev`) builds there and starts the engine. Its 63
+end-to-end tests pass in Edge against the built interface and a real engine. One of them had
+to change: it added by hand an invented name that the model missed on macOS, and on this
+processor the model finds it. A packaged application was not built.
+
 ## Consequences
 
 * The names' model (0014) is stored in 8-bit numbers. ONNX Runtime warns that such models can

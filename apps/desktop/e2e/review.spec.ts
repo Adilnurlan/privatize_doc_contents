@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 
-import { DOCUMENTS, REPOSITORY } from "./environment";
+import { DOCUMENTS, PYTHON } from "./environment";
 import { expect, test, type App } from "./fixtures";
 
 async function review(app: App, name = "contract.txt", kind?: "Текст") {
@@ -173,8 +173,8 @@ test("the text after is blacked out on demand, and the export follows", async ({
   await expect(app.page.getByRole("radio", { name: /Закрашивать/ })).toBeChecked();
 });
 
-test("a long PDF: pages, and a name broken over a line", async ({ app }) => {
-  execFileSync(join(REPOSITORY, ".venv", "bin", "python"), ["-c", LONG_PDF, join(DOCUMENTS, "long.pdf")]);
+test("a long PDF: pages, and words broken over a line", async ({ app }) => {
+  execFileSync(PYTHON, ["-c", LONG_PDF, join(DOCUMENTS, "long.pdf")]);
   await review(app, "long.pdf", "Текст");
   const page = app.page.getByLabel("Страница", { exact: true });
   await expect(page).toHaveValue("1");
@@ -184,16 +184,16 @@ test("a long PDF: pages, and a name broken over a line", async ({ app }) => {
   await expect(page).toHaveValue("9");
   await expect(app.page.getByTestId("pages-seen")).toHaveText("Просмотрено страниц: 2 из 12");
 
-  // The invented name no recognizer knows stands once in a line and once over two.
-  await app.page.getByLabel("Найти в документе").fill("Жъэюъ Ыщэжъ");
+  // Plain words no recognizer looks for: once in a line, once over two.
+  await app.page.getByLabel("Найти в документе").fill("дежурная смена");
   await expect(app.page.getByTestId("add-value")).toContainText("2 места");
   await app.page.getByTestId("add-value").getByRole("button", { name: "Скрыть везде" }).click();
   await expect(message(app)).toContainText("(2 места)");
-  await expect(app.after().filter({ hasText: /Жъэюъ|Ыщэжъ/ })).toHaveCount(0);
+  await expect(app.after().filter({ hasText: /дежурная|смена/ })).toHaveCount(0);
   await expect(summary(app)).toContainText("Будет скрыто: ");
 });
 
-// Twelve pages; the name breaks over a line on the eleventh.
+// Twelve pages; the words break over a line on the eleventh.
 const LONG_PDF = `
 import sys, pymupdf
 d = pymupdf.open()
@@ -201,9 +201,9 @@ for n in range(1, 13):
     page = d.new_page()
     lines = [f"{n}. Исполнитель оказывает услуги в срок по договору", "и передаёт результат Заказчику по акту."]
     if n == 3:
-        lines = ["Журнал ведёт Жъэюъ Ыщэжъ и сдаёт его в архив", "каждый месяц без напоминаний."]
+        lines = ["Журнал ведёт дежурная смена и сдаёт его в архив", "каждый месяц без напоминаний."]
     if n == 11:
-        lines = ["За сохранность журнала в архиве отвечает Жъэюъ", "Ыщэжъ до конца года."]
+        lines = ["За сохранность журнала в архиве отвечает дежурная", "смена до конца года."]
     rest = "<p>Стороны исполняют обязательства надлежащим образом и в срок.</p>" * 24
     page.insert_htmlbox((60, 40, 540, 800), "<p>" + "<br>".join(lines) + "</p>" + rest)
 d.save(sys.argv[1])

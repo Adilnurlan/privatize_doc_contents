@@ -11,18 +11,17 @@ import { defineConfig } from "@playwright/test";
 import {
   CONTRACT,
   DOCUMENTS,
+  ENGINE,
   ENGINE_PORT,
   HOME,
   KEY_FILE,
   OUTPUT,
   OUTSIDE,
+  PYTHON,
   REPOSITORY,
   WEB_ORIGIN,
   WEB_PORT,
 } from "./e2e/environment";
-
-const PYTHON = join(REPOSITORY, ".venv", "bin", "python");
-const ENGINE = join(REPOSITORY, ".venv", "bin", "privacy-engine");
 
 /** The installed models, wherever the engine finds them for this user. */
 function modelsDir(): string {
@@ -94,6 +93,9 @@ export default defineConfig({
       // OCR off: the tests behave the same whether or not Tesseract is installed here
       // (the engine's own tests cover OCR).
       env: {
+        // Windows' home folder. The temporary folder is in the user's AppData there, which
+        // the engine keeps closed; the tests' documents are in it.
+        USERPROFILE: HOME,
         PRIVACY_ENGINE_HOME: HOME,
         PRIVACY_ENGINE_MODELS_DIR: models,
         PRIVACY_ENGINE_NO_OCR: "1",

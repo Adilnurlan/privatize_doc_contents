@@ -30,7 +30,7 @@ There is no ready installer yet: the program is built from its source, with a te
 You need:
 
 * a **Mac with Apple silicon** and macOS 11 or later. The program was made and tested there.
-  On Windows 11 the engine works from the command line, the window was not tried yet: see
+  On Windows 11 the engine works, and the window from the source: see
   [Windows](#windows). Linux was not tried;
 * [uv](https://docs.astral.sh/uv/getting-started/installation/) (it brings the right Python);
 * for the window: [Node.js](https://nodejs.org) 22, [Rust](https://rustup.rs) and Apple's
@@ -109,8 +109,8 @@ The original stays in `~/.cache/huggingface` and is not needed any more.
 
 ### Windows
 
-Only the engine: the command line, the local API and the SDKs. The window, the installer and
-the system's own wall against the network are not there yet
+The engine (the command line, the local API and the SDKs), and the window started from the
+source. The installer and the system's own wall against the network are not there yet
 ([ADR 0042](docs/adr/0042-engine-on-windows.md)). In PowerShell:
 
 ```powershell
@@ -127,6 +127,10 @@ The other ways to get the models are the same as above. The data folder is
 `%LOCALAPPDATA%\privacy-engine`, the key is in the Windows Credential Manager. If your user name
 has letters that Windows' old code page lacks (Kazakh ones on a Russian Windows), Tesseract
 cannot open its models there: `doctor` says so, and what to set.
+
+For the window: [Node.js](https://nodejs.org) 22, [Rust](https://rustup.rs) and Visual Studio
+Build Tools with "Desktop development with C++". Then `cd apps/desktop`, `npm install`,
+`npm run tauri dev`.
 
 ## How far it is
 
@@ -324,7 +328,7 @@ and written only in the home folder, and no document is kept after the applicati
 closes.
 `npm test` runs the interface's unit tests; `npm run e2e` runs the end-to-end tests
 (Playwright, in the installed Chrome, against a real engine of their own; the models
-must be installed). Status and
+must be installed; `E2E_BROWSER_CHANNEL=msedge` takes Edge instead). Status and
 design: `docs/architecture/phase-3.md`.
 
 ### Building the application (macOS, Apple silicon)

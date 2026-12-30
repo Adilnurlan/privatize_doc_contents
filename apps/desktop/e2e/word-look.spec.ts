@@ -4,12 +4,12 @@ import { join } from "node:path";
 
 import type { Locator } from "@playwright/test";
 
-import { DOCUMENTS, OUTPUT, REPOSITORY } from "./environment";
+import { DOCUMENTS, OUTPUT, PYTHON, REPOSITORY } from "./environment";
 import { expect, test, type App } from "./fixtures";
 
 async function review(app: App, name: string, code: string) {
   const path = join(DOCUMENTS, name);
-  execFileSync(join(REPOSITORY, ".venv", "bin", "python"), ["-c", code, path], { cwd: REPOSITORY });
+  execFileSync(PYTHON, ["-c", code, path], { cwd: REPOSITORY });
   const card = await app.analyzed(path, name);
   await card.getByRole("button", { name: "Перейти к проверке" }).click();
   await expect(app.page.getByTestId("document-text")).toBeVisible();
@@ -108,8 +108,7 @@ test("a QR code in a picture of a Word file is shown under it, and painted over 
   await app.page.getByRole("button", { name: "Экспортировать" }).click();
   await expect(app.page.getByTestId("export-done")).toContainText("Проверка экспорта пройдена");
   await expect(app.page.getByTestId("report")).toContainText("QR-коды");
-  const python = join(REPOSITORY, ".venv", "bin", "python");
-  expect(execFileSync(python, ["-c", MIDDLE, output], { cwd: REPOSITORY, encoding: "utf8" }).trim()).toBe("0");
+  expect(execFileSync(PYTHON, ["-c", MIDDLE, output], { cwd: REPOSITORY, encoding: "utf8" }).trim()).toBe("0");
 });
 
 test("cells of a workbook look as in Excel", async ({ app }) => {

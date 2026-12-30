@@ -3,12 +3,12 @@ import { join } from "node:path";
 
 import type { Locator } from "@playwright/test";
 
-import { DOCUMENTS, REPOSITORY } from "./environment";
+import { DOCUMENTS, PYTHON } from "./environment";
 import { expect, test, type App } from "./fixtures";
 
 async function review(app: App, name: string, code: string) {
   const path = join(DOCUMENTS, name);
-  execFileSync(join(REPOSITORY, ".venv", "bin", "python"), ["-c", code, path]);
+  execFileSync(PYTHON, ["-c", code, path]);
   const card = await app.analyzed(path, name);
   await card.getByRole("button", { name: "Перейти к проверке" }).click();
   await expect(app.page.getByTestId("table").first()).toBeVisible();

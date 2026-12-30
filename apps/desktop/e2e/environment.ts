@@ -5,6 +5,11 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 export const REPOSITORY = resolve(import.meta.dirname, "..", "..", "..");
+// The project's virtual environment: Windows keeps its programs in another folder.
+const WINDOWS = process.platform === "win32";
+const PROGRAMS = join(REPOSITORY, ".venv", WINDOWS ? "Scripts" : "bin");
+export const PYTHON = join(PROGRAMS, WINDOWS ? "python.exe" : "python");
+export const ENGINE = join(PROGRAMS, WINDOWS ? "privacy-engine.exe" : "privacy-engine");
 export const ENGINE_PORT = 8799; // not the application's 8765: a running app is left alone
 export const WEB_PORT = 1421; // not the application's 1420
 export const WEB_ORIGIN = `http://localhost:${WEB_PORT}`;

@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { DOCUMENTS, REPOSITORY } from "./environment";
+import { DOCUMENTS, PYTHON } from "./environment";
 import { expect, test, type App } from "./fixtures";
 
 async function review(app: App, name = "contract.txt") {
@@ -174,7 +174,7 @@ test("a long text: the place far below is shown, and a flood of places is no tro
 
 function python(program: string, name: string): string {
   const arguments_ = ["-c", program, join(DOCUMENTS, name)];
-  return execFileSync(join(REPOSITORY, ".venv", "bin", "python"), arguments_, { encoding: "utf-8" });
+  return execFileSync(PYTHON, arguments_, { encoding: "utf-8" });
 }
 
 // Four pages; the invented name stands on the first, the third, and over two lines on the

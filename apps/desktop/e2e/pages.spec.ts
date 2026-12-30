@@ -4,11 +4,11 @@ import { join } from "node:path";
 
 import type { Locator } from "@playwright/test";
 
-import { DOCUMENTS, OUTPUT, REPOSITORY } from "./environment";
+import { DOCUMENTS, OUTPUT, PYTHON } from "./environment";
 import { expect, test, type App } from "./fixtures";
 
 const python = (code: string, ...args: string[]) =>
-  execFileSync(join(REPOSITORY, ".venv", "bin", "python"), ["-c", code, ...args], { encoding: "utf-8" });
+  execFileSync(PYTHON, ["-c", code, ...args], { encoding: "utf-8" });
 
 async function pages(app: App, name: string, program = SIGNED_PDF) {
   python(program, join(DOCUMENTS, name));
