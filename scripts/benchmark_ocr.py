@@ -17,13 +17,15 @@ parser with the installed OCR engine, as a user's scan would. Per language and v
 * unsure: share of pages that would need review (``pdf_ocr_low_confidence``);
 * seconds per page (OCR only).
 
-Fonts are the macOS ones in /System/Library/Fonts/Supplemental.
+Fonts are the system's own, the same five on macOS and Windows. Windows' Georgia has no Kazakh
+letters: a text with them is set in Times New Roman there.
 """
 
 from __future__ import annotations
 
 import argparse
 import difflib
+import os
 import random
 import re
 import sys
@@ -44,6 +46,8 @@ from engine.parsers.pdf import PdfParser
 
 FONT_DIR = Path("/System/Library/Fonts/Supplemental")
 FONTS = ("Arial", "Times New Roman", "Courier New", "Georgia", "Verdana")
+# The names of the same files on Windows.
+WINDOWS_FONTS = {"Times New Roman": "times", "Courier New": "cour"}
 KAZAKH = set("әғқңөұүһіӘҒҚҢӨҰҮҺІ")
 OCR_LANGS = ("ru", "kk", "en", "mixed", "kk-latn")
 
@@ -61,6 +65,24 @@ class Row:
     found: int = 0
     ceiling: int = 0
     unsure: int = 0
+
+
+def font_file(name: str) -> Path:
+    if sys.platform == "win32":
+        fonts = Path(os.environ["SYSTEMROOT"], "Fonts")
+        return fonts / f"{WINDOWS_FONTS.get(name, name.lower())}.ttf"
+    return FONT_DIR / f"{name}.ttf"
+
+
+def font_for(name: str, text: str) -> Path:
+    """The font's file. On Windows another serif font of the five stands in for one that lacks
+    letters of the text: the gaps on the page would count as errors of OCR."""
+    path = font_file(name)
+    if sys.platform == "win32":
+        font = pymupdf.Font(fontfile=str(path))
+        if not all(font.has_glyph(ord(c)) for c in set(text) if c.isalpha()):
+            return font_file("Times New Roman")
+    return path
 
 
 class TimedOcr:
@@ -190,7 +212,7 @@ def main() -> None:
     # The languages of ADR 0018's figures, so that later runs compare with them.
     for sample in generate(args.split, count=args.count, langs=OCR_LANGS):
         rng = random.Random(sample.id)  # noqa: S311 (reproducible test data)
-        font = FONT_DIR / f"{rng.choice(FONTS)}.ttf"
+        font = font_for(rng.choice(FONTS), sample.text)
         document, rendered = render(sample.text, font, rng.choice((10, 11, 12)))
         truth = clean(rendered)
         ceiling = detected(analyzer, truth) if analyzer else []

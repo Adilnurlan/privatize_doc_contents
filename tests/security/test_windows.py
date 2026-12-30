@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import importlib.util
 import os
 import subprocess
 import sys
 from pathlib import Path
 
+import pymupdf
 import pytest
 
 from engine import windows
@@ -117,6 +119,25 @@ def test_tesseract_is_not_taken_from_the_current_folder(
     assert tesseract.find_tesseract() is None
     monkeypatch.setenv("PROGRAMFILES", str(installed))
     assert tesseract.find_tesseract() == installed / "Tesseract-OCR" / "tesseract.exe"
+
+
+def test_the_ocr_benchmark_has_fonts_with_kazakh_letters() -> None:
+    """Its paths were those of macOS, and Georgia has no Kazakh letters on Windows: the
+    pages had gaps, which were counted as errors of OCR."""
+    path = Path(__file__).resolve().parents[2] / "scripts" / "benchmark_ocr.py"
+    spec = importlib.util.spec_from_file_location("benchmark_ocr", path)
+    assert spec is not None
+    assert spec.loader is not None
+    script = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = script  # its dataclass looks itself up there
+    try:
+        spec.loader.exec_module(script)
+    finally:
+        del sys.modules[spec.name]
+    for name in script.FONTS:
+        font = pymupdf.Font(fontfile=str(script.font_for(name, "Нұрлан Әбдіқадыров")))
+        assert all(font.has_glyph(ord(letter)) for letter in script.KAZAKH), name
+        assert script.font_for(name, "Сапаров, John") == script.font_file(name)
 
 
 def test_kazakh_letters_reach_a_file_or_another_program() -> None:

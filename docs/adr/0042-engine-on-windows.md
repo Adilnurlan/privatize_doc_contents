@@ -70,11 +70,24 @@ are refused for their real reason.
 * `scripts/verify_offline.sh` is for macOS. On Windows the connections of a running engine
   were looked at by hand.
 
+## Measured
+
+On a Ryzen 5 4600H (AVX2, no VNNI), Windows 11, with the models of `models-1`:
+
+| Benchmark | macOS, 0.10.4 | Windows |
+| --- | --- | --- |
+| The corpus | 259 of 259 | 259 of 259 |
+| Held-out split, precision and recall | 99.5 % | 99.5 % |
+| Documents: values removed | 1057 of 1057 | 1057 of 1057 |
+| Values found on held-out scans, clean and poor | 85.3 %, 82.3 % | 84.4 %, 81.7 % |
+
+The scans are not quite the same: Windows' Georgia has no Kazakh letters, and texts with them
+are set in Times New Roman there. FactRuEval was not run: its texts are not on this computer.
+
 ## Consequences
 
 * The names' model (0014) is stored in 8-bit numbers. ONNX Runtime warns that such models can
-  lose accuracy on processors with AVX2 but without VNNI. The benchmarks have to be run on such
-  a processor before the engine is used there for real documents.
+  lose accuracy on processors with AVX2 but without VNNI. Measured on one (below), it did not.
 * A file open in another program cannot be replaced on Windows. The token is tried again for
   under a second; an open output file is an error, with nothing written.
 * The tests run on both systems. Those about modes, the sandbox and links are skipped on
