@@ -46,3 +46,4 @@ not by editing it. Phase write-ups (`docs/architecture/`) describe what was buil
 | [0038](0038-vehicles.md) | Numbers of vehicles: the plate, the VIN or body number, the registration certificate | Accepted |
 | [0039](0039-search-in-the-review.md) | A search in the document, in the review: the window looks for the text, the engine says where it is on the pages | Accepted |
 | [0040](0040-id-card-numbers.md) | Numbers of ID cards: more labels, groups of digits, and far from the label | Accepted |
+| [0041](0041-models-download.md) | The models can be downloaded from a release of the project: by a script, not by the engine | Accepted |

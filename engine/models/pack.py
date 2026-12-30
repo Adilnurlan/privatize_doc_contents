@@ -5,7 +5,8 @@ Kazakh NER model (an ONNX export, ``scripts/export_kazakh_ner.py``) and the OCR 
 (``scripts/install_ocr_models.py``) live in the model store. A computer that has them
 makes a pack (``privacy-engine models pack FILE``); another installs it
 (``privacy-engine models install FILE``, or the desktop application's settings). Nothing
-is downloaded.
+is downloaded here: ``scripts/download_models.py`` fetches a pack and installs it the same
+way (ADR 0041).
 
 The pack is a plain tar file. What it must hold is fixed by this release of the engine:
 ``release_models.json`` names every file of every model directory with its SHA-256 and

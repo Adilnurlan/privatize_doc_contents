@@ -160,7 +160,8 @@ then refuse the export, as before.
   every update of the application, though the models rarely change.
 - **Downloading the models from a URL.** There is no host of ours, and it would bring
   network code into the application. It can be added later as a separate,
-  consented step that saves the same pack and installs it the same way.
+  consented step that saves the same pack and installs it the same way. Done so in
+  [ADR 0041](0041-models-download.md).
 - **Trusting the pack's own manifest.** Anyone who can make a pack can write a
   manifest that matches it. The engine's list cannot be changed by the sender.
 - **Bundling Tesseract.** It needs about 20 Homebrew libraries (Leptonica, the image

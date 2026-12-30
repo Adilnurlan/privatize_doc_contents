@@ -34,7 +34,7 @@ You need:
 * [uv](https://docs.astral.sh/uv/getting-started/installation/) (it brings the right Python);
 * for the window: [Node.js](https://nodejs.org) 22, [Rust](https://rustup.rs) and Apple's
   command line tools (`xcode-select --install`);
-* about 8 GB of free disk while the model is prepared.
+* about 3 GB of free disk for the engine and its models, and several more to build the window.
 
 **1. The engine**
 
@@ -44,22 +44,21 @@ cd privatize_doc_contents
 uv sync
 ```
 
-**2. The model for names**, once. It downloads 2.3 GB and makes a file of 0.6 GB from it:
+**2. The models**, once: 616 MB, for names and for reading scans. If the download breaks off,
+run it again and it goes on from there:
 
 ```bash
-uv sync --group export
-uv run --no-sync python scripts/export_kazakh_ner.py
-uv sync                      # removes what only this step needed
+uv run python scripts/download_models.py
 ```
 
-The original stays in `~/.cache/huggingface` and is not needed any more.
+Every file is checked against a sum fixed in the engine. Nothing about you or your documents is
+sent. Other ways to get the models: [below](#the-models-in-other-ways).
 
 **3. Reading scans and pictures** (optional, needs [Homebrew](https://brew.sh)). Without it,
 scans and image files are refused:
 
 ```bash
 brew install tesseract
-uv run --no-sync python scripts/install_ocr_models.py      # 38 MB
 ```
 
 **4. Check, and try it on an invented contract:**
@@ -80,15 +79,32 @@ npm run tauri dev            # the first start takes a few minutes
 
 ![The first screen: drop files here, and what was found in them](docs/images/dashboard.png)
 
-After step 3 the internet is not needed any more. To make a `.app` you can start without a
+After these steps the internet is not needed any more. To make a `.app` you can start without a
 terminal, see [Building the application](#building-the-application-macos-apple-silicon).
 
-**On another computer** the models can be taken along as one file, without the download:
+### The models in other ways
+
+**From another computer**, as one file, without the internet:
 
 ```bash
 uv run privacy-engine models pack privacy-engine-models.tar      # where they are installed
 uv run privacy-engine models install privacy-engine-models.tar   # every file checked
 ```
+
+The file `privacy-engine-models.tar` of the release `models-1` on GitHub is the same one:
+download it in a browser and install it with the second command.
+
+**From their sources.** This downloads 2.3 GB, needs about 8 GB of free disk and makes the model
+for names itself:
+
+```bash
+uv sync --group export
+uv run --no-sync python scripts/export_kazakh_ner.py
+uv sync                      # removes what only this step needed
+uv run python scripts/install_ocr_models.py                      # 38 MB, for scans
+```
+
+The original stays in `~/.cache/huggingface` and is not needed any more.
 
 ## How far it is
 

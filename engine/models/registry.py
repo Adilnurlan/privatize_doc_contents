@@ -2,7 +2,7 @@
 
 Nothing here downloads anything. spaCy pipelines are Python packages installed with the
 project; the Kazakh NER model is an exported ONNX directory placed in the model store by
-``scripts/export_kazakh_ner.py``. Every check is local.
+``scripts/download_models.py`` or ``scripts/export_kazakh_ner.py``. Every check is local.
 """
 
 from __future__ import annotations
@@ -121,8 +121,8 @@ def verify_model_dir(path: Path) -> dict[str, object]:
     manifest_path = path / MANIFEST
     if not manifest_path.is_file():
         raise ModelNotInstalledError(
-            f"Model not found in {path}. Run scripts/export_kazakh_ner.py once "
-            f"(needs network) or set {MODELS_DIR_ENV}."
+            f"Model not found in {path}. Run scripts/download_models.py once "
+            f"(needs network), install a model pack or set {MODELS_DIR_ENV}."
         )
     manifest: dict[str, object] = json.loads(manifest_path.read_text(encoding="utf-8"))
     files = manifest.get("files")

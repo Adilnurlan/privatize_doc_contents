@@ -324,7 +324,7 @@ def doctor() -> None:
         )
     except ModelNotInstalledError:
         ok = False
-        typer.echo(f"Kazakh NER: MISSING in {path} (scripts/export_kazakh_ner.py)")
+        typer.echo(f"Kazakh NER: MISSING in {path} (scripts/download_models.py)")
     except ModelIntegrityError as error:
         ok = False
         typer.echo(f"Kazakh NER: CORRUPTED: {error}")

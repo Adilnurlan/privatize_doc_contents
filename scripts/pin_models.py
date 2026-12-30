@@ -5,7 +5,8 @@
 Run after ``scripts/export_kazakh_ner.py`` and ``scripts/install_ocr_models.py``, when the
 models change. Each directory is first checked against its own manifest; then every file
 in it is written to the list with its SHA-256 and size. The engine installs a model pack
-only if it holds exactly these files (``engine/models/pack.py``, ADR 0027).
+only if it holds exactly these files (``engine/models/pack.py``, ADR 0027). Then the new pack
+needs a new release on GitHub and its tag in ``scripts/download_models.py`` (ADR 0041).
 """
 
 from __future__ import annotations

@@ -72,7 +72,7 @@ def _installed() -> tuple[OcrEngine | None, str]:
     try:
         engine = TesseractOcr(models_dir() / MODEL_DIRECTORY)
     except ModelNotInstalledError:
-        return None, "OCR models are not installed (scripts/install_ocr_models.py)"
+        return None, "OCR models are not installed (scripts/download_models.py)"
     except (OcrUnavailableError, ModelIntegrityError) as error:
         return None, str(error)
     return CachingOcr(engine), f"{engine.name}, models verified"
