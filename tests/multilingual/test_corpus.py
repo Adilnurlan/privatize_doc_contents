@@ -18,6 +18,8 @@ from engine.config import EngineSettings
 from engine.core.detection.analyzer import Analyzer
 from engine.evaluation.corpus import BenchmarkResult, evaluate, load_corpus
 from engine.models.registry import KAZAKH_NER, ModelNotInstalledError, models_dir, verify_model_dir
+from engine.parsers.base import SourceFile
+from engine.parsers.text import TextParser
 
 CORPUS = Path(__file__).parents[1] / "fixtures" / "corpus"
 DETERMINISTIC = (
@@ -104,3 +106,13 @@ def test_person_with_real_model(real_analyzer: Analyzer, langs: tuple[str, ...])
     assert counts.precision >= 0.9, counts
     assert counts.recall >= 0.9, counts
     assert counts.coverage >= 0.95, counts
+
+
+@pytest.mark.models
+def test_the_numero_sign_misread_by_ocr_is_no_name(real_analyzer: Analyzer) -> None:
+    """Hidden on one line of a scan and left on another ("Договор Мо 45"), it made the
+    export refuse the whole scan (BUG-010)."""
+    text = "Удостоверение личности Мо 012345678."
+    document = TextParser().parse(SourceFile("a.txt", text.encode())).document
+    found = [(e.entity_type, e.original_text) for e in real_analyzer.analyze(document).entities]
+    assert found == [("KZ_ID_CARD", "012345678")]

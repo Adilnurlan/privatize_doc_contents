@@ -119,6 +119,10 @@ IDENTIFIER_LABELS: frozenset[str] = frozenset(
 # is not.
 _FIELD_AFTER = regex.compile(r"\s+(?:to|from)\s*:", regex.IGNORECASE)
 _TERM_SEPARATORS = regex.compile(r"[\s,/]+")
+# "№" as OCR often reads it on a scan: "Удостоверение личности Мо 012345678". Cyrillic
+# only, and only right before the number: "Mo" in Latin letters is a name.
+_MISREAD_NUMERO = "Мо"
+_NUMBER_NEXT = regex.compile(r"[ \u00a0]+\d")
 
 
 def is_plausible_person(text: str, start: int, end: int) -> bool:
@@ -130,6 +134,8 @@ def is_plausible_person(text: str, start: int, end: int) -> bool:
     if not words:
         return False
     if len(words) == 1 and _FIELD_AFTER.match(text, end):
+        return False
+    if words == [_MISREAD_NUMERO] and _NUMBER_NEXT.match(text, end):
         return False
     if len(words) == 1 and _MONTH.fullmatch(words[0]):
         before, after = text[max(0, start - 4) : start], text[end : end + 8]

@@ -33,6 +33,9 @@ def plausible(text: str, span: str) -> bool:
         # Headings of meeting minutes.
         ("Слушали: Морозову Е.В. о плане продаж.", "Слушали"),
         ("Постановили: утвердить план.", "Постановили"),
+        # "№" as OCR reads it on a scan.
+        ("Удостоверение личности Мо 012345678.", "Мо"),
+        ("Договор Мо\u00a045 от 10.01.2026", "Мо"),
     ],
 )
 def test_not_names(text: str, span: str) -> None:
@@ -58,6 +61,10 @@ def test_not_names(text: str, span: str) -> None:
         ("Bill Evans signed", "Bill"),
         ("Мистер Бин пришёл", "Бин"),  # in capitals only is it an identifier's name
         ("ИИН Иванов", "ИИН Иванов"),
+        ("Книгу Мо Янь прислал 5 марта", "Мо Янь"),
+        ("Передайте Мо договор 45", "Мо"),  # no number right after it
+        ("Мо\n45", "Мо"),
+        ("Call Mo 212 555 0123", "Mo"),  # in Latin letters it is a name
     ],
 )
 def test_names_are_kept(text: str, span: str) -> None:
