@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import os
 import sqlite3
-import stat
 from pathlib import Path
 
 import pytest
@@ -26,6 +24,7 @@ from engine.storage.mappings import (
     StoreUnavailable,
 )
 from engine.storage.sealed import SealedError, open_sealed, seal
+from tests.system import is_private, open_to_everyone
 
 NAME = "Договор_Сапаров.docx"
 ENTRIES = (
@@ -78,8 +77,8 @@ def test_the_file_holds_no_value_and_no_name(store: MappingStore, tmp_path: Path
     raw = path.read_bytes()
     for value in ("Сапаров", "900101300126", "[PERSON_001]", "PERSON", "Договор"):
         assert value.encode() not in raw
-    assert stat.S_IMODE(path.stat().st_mode) == 0o600
-    assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
+    assert is_private(path)
+    assert is_private(path.parent)
 
 
 def test_expired_mappings_are_deleted(store: MappingStore, clock: Clock) -> None:
@@ -148,13 +147,13 @@ def test_an_unknown_mapping(store: MappingStore) -> None:
 def test_an_unsafe_folder_or_file_is_refused(tmp_path: Path, keys: MemoryKeyStore) -> None:
     folder = tmp_path / "open"
     folder.mkdir()
-    os.chmod(folder, 0o777)  # noqa: S103 - the unsafe folder under test
+    open_to_everyone(folder, write=True)
     with pytest.raises(StoreUnavailable, match="writable by others"):
         MappingStore(folder, keys).save(NAME, ENTRIES)
     private = tmp_path / "private"
     store = MappingStore(private, keys)
     store.save(NAME, ENTRIES)
-    os.chmod(private / FILE_NAME, 0o644)
+    open_to_everyone(private / FILE_NAME)
     with pytest.raises(StoreUnavailable, match="readable by others"):
         store.list()
 
@@ -193,8 +192,8 @@ def test_the_key_file_is_private(tmp_path: Path) -> None:
     keys = FileKeyStore(path)
     key = load_or_create_key(keys)
     assert FileKeyStore(path).load() == key
-    assert stat.S_IMODE(path.stat().st_mode) == 0o600
-    os.chmod(path, 0o644)
+    assert is_private(path)
+    open_to_everyone(path)
     with pytest.raises(KeyStoreUnavailable, match="not private"):
         keys.load()
     keys.delete()

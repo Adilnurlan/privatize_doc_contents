@@ -16,11 +16,13 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 
-from engine.models.registry import verify_model_dir
+from engine import windows
+from engine.models.registry import MODELS_DIR_ENV, verify_model_dir
 from engine.ocr.base import WORD_CONFIDENCE, OcrError, OcrPage, OcrUnavailableError, OcrWord
 from engine.sandbox import process_sandboxed, sandbox_available, sandboxed
 
@@ -38,11 +40,26 @@ REREAD_LANGUAGES = ("eng",)
 # Where the binary is looked for besides PATH (an app started from the Dock gets a
 # minimal PATH).
 _KNOWN_PLACES = ("/opt/homebrew/bin/tesseract", "/usr/local/bin/tesseract", "/usr/bin/tesseract")
+_HOW_TO_INSTALL = (
+    "winget install tesseract-ocr.tesseract"
+    if sys.platform == "win32"
+    else "macOS: brew install tesseract"
+)
 _TSV_COLUMNS = 12
 _WORD_LEVEL = "5"
 
 
+# The installers for Windows do not add Tesseract to PATH.
+_WINDOWS_PLACES = (
+    ("PROGRAMFILES", "Tesseract-OCR"),
+    ("LOCALAPPDATA", "Programs/Tesseract-OCR"),
+    ("LOCALAPPDATA", "Tesseract-OCR"),
+)
+
+
 def find_tesseract() -> Path | None:
+    if sys.platform == "win32":
+        return _find_on_windows()
     found = shutil.which("tesseract")
     if found:
         return Path(found)
@@ -50,6 +67,33 @@ def find_tesseract() -> Path | None:
         if os.access(place, os.X_OK):
             return Path(place)
     return None
+
+
+def _find_on_windows() -> Path | None:
+    """Where the installers put it, then the folders of PATH. Not ``shutil.which``: it looks
+    in the current folder first, and a program lying among the documents would be run."""
+    folders = [
+        Path(os.environ[variable], folder)
+        for variable, folder in _WINDOWS_PLACES
+        if os.environ.get(variable)
+    ]
+    folders += [Path(entry) for entry in os.environ.get("PATH", "").split(os.pathsep) if entry]
+    for folder in folders:
+        program = folder / "tesseract.exe"
+        if folder.is_absolute() and program.is_file():
+            return program
+    return None
+
+
+def _readable_by_tesseract(folder: Path) -> bool:
+    """Whether Windows' old code page has every letter of the real path. Russian Windows'
+    has the Russian letters, not the Kazakh ones ("ұ"); English Windows' has neither.
+    Tesseract resolves links and short names itself, so those do not help."""
+    try:
+        os.path.realpath(folder).encode("mbcs")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 class TesseractOcr:
@@ -63,11 +107,17 @@ class TesseractOcr:
     ) -> None:
         found = binary or find_tesseract()
         if found is None:
-            raise OcrUnavailableError("Tesseract is not installed (macOS: brew install tesseract).")
+            raise OcrUnavailableError(f"Tesseract is not installed ({_HOW_TO_INSTALL}).")
         verify_model_dir(model_dir)
         missing = [lang for lang in languages if not (model_dir / f"{lang}.traineddata").is_file()]
         if missing:
             raise OcrUnavailableError(f"OCR models missing from {model_dir}: {', '.join(missing)}")
+        if sys.platform == "win32" and not _readable_by_tesseract(model_dir):
+            raise OcrUnavailableError(
+                f"Tesseract for Windows cannot open {model_dir}: the path has letters outside "
+                f"the system's code page. Put the models in a folder with a Latin name and set "
+                f"{MODELS_DIR_ENV} to it."
+            )
         self.binary = found
         self.model_dir = model_dir
         self.languages = tuple(languages)
@@ -155,7 +205,12 @@ class TesseractOcr:
                 capture_output=True,
                 timeout=TIMEOUT_SECONDS,
                 check=False,
-                env={"OMP_THREAD_LIMIT": str(self.threads), "LC_ALL": "C"},
+                env={
+                    **windows.SYSTEM_ENV,
+                    "OMP_THREAD_LIMIT": str(self.threads),
+                    "LC_ALL": "C",
+                },
+                creationflags=windows.NO_WINDOW,
             )
         except (OSError, subprocess.TimeoutExpired) as error:
             raise OcrError(f"Tesseract could not run: {type(error).__name__}") from error

@@ -14,7 +14,8 @@ one-character cells (2 MB) becomes a million blocks, gigabytes of memory.
 
 Limits can be changed with ``PRIVACY_ENGINE_PROBE_SECONDS`` and
 ``PRIVACY_ENGINE_PROBE_MEMORY_MB``. Memory is watched on macOS (the process's physical
-footprint) and Linux (resident size); elsewhere only time is limited.
+footprint), Linux (resident size) and Windows (its private memory); elsewhere only time is
+limited.
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from functools import cache
 
+from engine import windows
 from engine.core.document_ir.models import DocumentFormat
 from engine.parsers.base import DocumentError, SourceFile
 from engine.sandbox import sandbox_available, sandboxed
@@ -129,11 +131,29 @@ def _module(module: str, *arguments: str) -> list[str]:
 def _start(command: list[str]) -> subprocess.Popen[bytes]:
     return subprocess.Popen(  # noqa: S603 (fixed arguments, no shell)
         command,
+        executable=_real_interpreter(command[0]),
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
-        env={"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8"},
+        env=_child_environment(),
+        creationflags=windows.NO_WINDOW,
     )
+
+
+def _real_interpreter(program: str) -> str | None:
+    """On Windows, the ``python.exe`` of a virtual environment only starts the real one as
+    a process of its own, and the limits would watch the wrong one. The real one is started
+    under the other's name, by which it finds the environment."""
+    if sys.platform == "win32" and program == sys.executable:
+        real: str = getattr(sys, "_base_executable", program)
+        return real
+    return None
+
+
+def _child_environment() -> dict[str, str]:
+    if sys.platform == "win32":
+        return {**windows.SYSTEM_ENV, "LC_ALL": "C.UTF-8"}
+    return {"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8"}
 
 
 def start_reader(module: str, *arguments: str) -> subprocess.Popen[bytes]:
@@ -221,6 +241,8 @@ def memory_of(pid: int) -> int | None:
                 return int(handle.read().split()[1]) * os.sysconf("SC_PAGE_SIZE")
         except (OSError, ValueError, IndexError):
             return None
+    if sys.platform == "win32":
+        return windows.memory_of(pid)
     return None
 
 

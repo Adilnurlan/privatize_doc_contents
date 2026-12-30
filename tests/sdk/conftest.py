@@ -23,6 +23,7 @@ from engine.models.registry import MODELS_DIR_ENV, models_dir
 from engine.ocr import OCR_DISABLED_ENV
 from engine.sandbox import ENGINE_PROFILE, SANDBOX_EXEC
 from engine.storage.keys import KEY_FILE_ENV
+from engine.windows import SYSTEM_ENV
 
 ENGINE_PYTHON = Path(os.environ.get("PRIVACY_ENGINE_TEST_PYTHON") or sys.executable)
 
@@ -60,6 +61,8 @@ def start_engine(home: Path, documents: Path, port: int) -> subprocess.Popen[byt
     if sys.platform == "darwin" and SANDBOX_EXEC.is_file():
         command = [str(SANDBOX_EXEC), "-p", ENGINE_PROFILE, *command]
     env = {
+        **SYSTEM_ENV,
+        "USERPROFILE": str(home),  # Windows' HOME
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         "HOME": str(home),
         "PRIVACY_ENGINE_HOME": str(home),

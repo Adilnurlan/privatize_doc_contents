@@ -1,5 +1,4 @@
 import json
-import stat
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -17,6 +16,7 @@ from engine.core.detection.models import AnalysisResult
 from engine.core.pipeline.files import read_analysis, write_private
 from engine.offline import is_network_blocked, unblock_network
 from tests.conftest import FakeKazakhNer
+from tests.system import is_private
 
 pytestmark = pytest.mark.models
 
@@ -58,7 +58,7 @@ def test_analyze_writes_private_file_without_printing_values(runner: CliRunner, 
     result = runner.invoke(app, ["analyze", str(doc)])
     assert result.exit_code == 0, result.output
     analysis = doc.with_name("contract.txt.analysis")
-    assert stat.S_IMODE(analysis.stat().st_mode) == 0o600
+    assert is_private(analysis)
     data = read_analysis(analysis)
     assert {e.entity_type for e in data.entities} >= {"KZ_IIN", "PHONE_NUMBER", "PERSON"}
     sealed = analysis.read_bytes()

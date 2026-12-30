@@ -26,13 +26,18 @@ def main() -> None:
     block_network()
     logging.disable(logging.CRITICAL)
     warnings.simplefilter("ignore")
+    # The answer has a pipe of its own: whatever MuPDF prints about a damaged file goes
+    # nowhere. It is no answer, and nobody reads it: a full pipe would stop the reader.
+    answer = os.fdopen(os.dup(1), "wb")
+    nowhere = os.open(os.devnull, os.O_WRONLY)
+    os.dup2(nowhere, 1)
     document_format, suffix = sys.argv[1], sys.argv[2]
     data = sys.stdin.buffer.read()
     # Any ending is an ending: the engine reads the document again, with its own errors.
     with contextlib.suppress(Exception):
         _read(document_format, suffix, data)
-    sys.stdout.write("done\n")
-    sys.stdout.flush()
+    answer.write(b"done\n")
+    answer.flush()
     os._exit(0)  # no teardown: nothing to keep
 
 

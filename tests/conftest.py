@@ -4,6 +4,8 @@ Networking is disabled for the whole suite through pytest-socket (see pyproject.
 any test, or library code it calls, that tries to open an internet socket fails.
 """
 
+import socket
+import sys
 from typing import Any
 
 import pytest
@@ -23,6 +25,21 @@ from engine.ocr import OCR_DISABLED_ENV
 from engine.paths import HOME_ENV
 from engine.recognizers.base import DETECTION_METHOD_KEY
 from engine.storage.keys import KEY_FILE_ENV
+
+if sys.platform == "win32":
+    # Every asyncio event loop makes a pair of connected sockets to wake itself. On Windows
+    # they are two TCP sockets on loopback, which pytest-socket would refuse.
+    _REAL_SOCKET, _real_pair = socket.socket, socket.socketpair
+
+    def _socketpair(*args: Any, **kwargs: Any) -> Any:
+        guarded = socket.socket
+        socket.socket = _REAL_SOCKET  # type: ignore[misc]
+        try:
+            return _real_pair(*args, **kwargs)
+        finally:
+            socket.socket = guarded  # type: ignore[misc]
+
+    socket.socketpair = _socketpair
 
 
 class FakeKazakhNer(LocalRecognizer):

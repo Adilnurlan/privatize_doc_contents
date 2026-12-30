@@ -45,6 +45,7 @@ from engine.parsers.ooxml.package import OoxmlPackage
 from tests.documents.code_builder import code_pixels, on_sheet, png, torn
 from tests.documents.test_images import LINES, FakeOcr, media, text_image, with_jpeg_exif
 from tests.documents.xlsx_builder import parts, workbook_with, zip_of
+from tests.system import interpreter
 
 LINK = "https://pay.example.kz/invoice?id=2041"
 OTHER = "https://example.kz/contact"
@@ -454,17 +455,17 @@ def test_past_a_limit_the_other_pictures_were_not_looked_at(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import subprocess
-    import sys
 
     program = (
-        "import json, time\n"
+        "import json, sys, time\n"
+        'sys.stdin.buffer.read(int.from_bytes(sys.stdin.buffer.read(8), "big"))\n'
         'print(json.dumps({"page": 1, "whole": True, "codes": [["one", .1, .1, .2, .2]]}),'
         " flush=True)\ntime.sleep(60)"
     )
 
     def start(*_: str) -> subprocess.Popen[bytes]:
         return subprocess.Popen(  # noqa: S603
-            [sys.executable, "-I", "-c", program], stdin=subprocess.PIPE, stdout=subprocess.PIPE
+            [interpreter(), "-I", "-c", program], stdin=subprocess.PIPE, stdout=subprocess.PIPE
         )
 
     monkeypatch.setattr(codes_module, "start_reader", start)

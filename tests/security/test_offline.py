@@ -1,4 +1,6 @@
+import asyncio
 import socket
+import sys
 
 import pytest
 from pytest_socket import SocketBlockedError
@@ -48,8 +50,9 @@ def test_guard_blocks_datagrams_and_every_name_lookup() -> None:
                 udp.sendto(b"x", ("127.0.0.1", 9))
             with pytest.raises(NetworkAccessError):
                 udp.sendto(b"x", 0, ("127.0.0.1", 9))
-            with pytest.raises(NetworkAccessError):
-                udp.sendmsg([b"x"], [], 0, ("127.0.0.1", 9))
+            if sys.platform != "win32":  # Windows has none
+                with pytest.raises(NetworkAccessError):
+                    udp.sendmsg([b"x"], [], 0, ("127.0.0.1", 9))
         finally:
             udp.close()
         for lookup, argument in (
@@ -67,6 +70,50 @@ def test_guard_blocks_datagrams_and_every_name_lookup() -> None:
             left.sendall(b"ok")
             assert right.recv(2) == b"ok"
     assert socket.gethostbyname("localhost")  # restored
+
+
+@pytest.mark.enable_socket
+def test_guard_stops_an_event_loops_own_calls() -> None:
+    """On Windows, asyncio connects and sends past ``socket``'s methods."""
+
+    async def attempts() -> None:
+        loop = asyncio.get_running_loop()
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as tcp:
+            tcp.setblocking(False)
+            with pytest.raises(NetworkAccessError):
+                await loop.sock_connect(tcp, ("127.0.0.1", 9))
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+            udp.setblocking(False)
+            with pytest.raises(NetworkAccessError):
+                await loop.sock_sendto(udp, b"x", ("127.0.0.1", 9))
+            with pytest.raises(NetworkAccessError):
+                await loop.sock_connect(udp, ("127.0.0.1", 9))
+
+    with network_blocked():
+        asyncio.run(attempts())
+
+
+@pytest.mark.enable_socket
+def test_only_a_socket_pair_may_connect_on_loopback() -> None:
+    with network_blocked():
+        left, right = socket.socketpair()
+        left.close()
+        right.close()
+        with (
+            socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock,
+            pytest.raises(NetworkAccessError),
+        ):
+            sock.connect(("127.0.0.1", 9))
+
+
+@pytest.mark.enable_socket
+def test_a_guard_that_cannot_be_put_in_place_is_not_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    connect = socket.socket.connect
+    monkeypatch.delattr(socket, "getnameinfo")
+    with pytest.raises(AttributeError), network_blocked():
+        pass
+    assert not is_network_blocked()
+    assert socket.socket.connect is connect
 
 
 @pytest.mark.enable_socket

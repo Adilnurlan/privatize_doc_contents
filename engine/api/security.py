@@ -19,7 +19,7 @@
   and never inside a hidden directory (``~/.ssh``), the application data directory
   (token, models) or ``~/Library``. An input must be a regular file; an output goes into
   an existing allowed directory, never over the input, and over an existing file only
-  when asked.
+  when asked. On Windows only paths on a drive are looked at, never another computer's.
 
 Error messages never contain a path or a value: a path may hold a person's name.
 """
@@ -41,7 +41,14 @@ from urllib.parse import parse_qs
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from engine.api.errors import ApiError
-from engine.paths import UnsafeFolderError, app_data_dir, private_dir
+from engine.paths import (
+    UnsafeFolderError,
+    app_data_dir,
+    create_private,
+    open_to_others,
+    private_dir,
+    replace_file,
+)
 
 __all__ = [
     "DEFAULT_ORIGINS",
@@ -60,6 +67,7 @@ __all__ = [
 
 TOKEN_FILE = "api-token"  # noqa: S105 - a file name, not a secret
 MAX_BODY_BYTES = 1 * 2**20
+_DRIVE = re.compile(r"[A-Za-z]:")
 # The origins of a Tauri 2 window on macOS / Linux and on Windows.
 DEFAULT_ORIGINS = ("tauri://localhost", "http://tauri.localhost", "https://tauri.localhost")
 
@@ -96,7 +104,7 @@ def load_or_create_token(directory: Path | None = None) -> tuple[str, Path]:
     directory = _private_directory(directory or app_data_dir())
     path = directory / TOKEN_FILE
     try:
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW, 0o600)
+        fd = create_private(path)
     except FileExistsError:
         return _read_token(path), path
     token = secrets.token_urlsafe(32)
@@ -112,11 +120,11 @@ def new_token(directory: Path | None = None) -> tuple[str, Path]:
     path = directory / TOKEN_FILE
     token = secrets.token_urlsafe(32)
     temporary = directory / f".{TOKEN_FILE}.{secrets.token_hex(8)}"
-    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW, 0o600)
+    fd = create_private(temporary)
     try:
         with os.fdopen(fd, "w", encoding="ascii") as handle:
             handle.write(token + "\n")
-        os.replace(temporary, path)  # replaces a link itself, never what it points to
+        replace_file(temporary, path)  # replaces a link itself, never what it points to
     except BaseException:
         temporary.unlink(missing_ok=True)
         raise
@@ -156,13 +164,12 @@ def _read_token(path: Path) -> str:
         info = os.fstat(handle.fileno())
         if not stat.S_ISREG(info.st_mode):
             raise TokenFileError("the token file is not a regular file")
-        if sys.platform != "win32":
-            if info.st_uid != os.getuid():
-                raise TokenFileError("the token file belongs to another user")
-            if info.st_mode & 0o077:
-                raise TokenFileError(
-                    "the token file is readable by others: delete it to create a new one"
-                )
+        if sys.platform != "win32" and info.st_uid != os.getuid():
+            raise TokenFileError("the token file belongs to another user")
+        if open_to_others(path, info):
+            raise TokenFileError(
+                "the token file is readable by others: delete it to create a new one"
+            )
         token = handle.read().strip()
     if len(token) < 32:
         raise TokenFileError("the token file is empty or damaged: delete it to create one")
@@ -337,7 +344,7 @@ class PathPolicy:
         """A file the engine may write: in an allowed directory, not the source."""
         given = self._absolute(raw)
         name = given.name
-        if not name or name.startswith(".") or name in ("..",):
+        if not name or name.startswith(".") or name in ("..",) or given.is_reserved():
             raise ApiError(400, "bad_output_name", "The output file name is not allowed.")
         directory = self._allowed(str(given.parent))
         if not directory.is_dir():
@@ -362,6 +369,8 @@ class PathPolicy:
         path = Path(raw)
         if not path.is_absolute():
             raise ApiError(400, "bad_path", "The path must be absolute.")
+        if sys.platform == "win32" and not _on_a_drive(path):
+            raise ApiError(403, "path_not_allowed", "The path is outside the allowed folders.")
         return path
 
     def _allowed(self, raw: str) -> Path:
@@ -382,6 +391,13 @@ class PathPolicy:
                 break
             return resolved
         raise ApiError(403, "path_not_allowed", "The path is outside the allowed folders.")
+
+
+def _on_a_drive(path: Path) -> bool:
+    """On Windows, a plain path on a drive (``C:\\…``). Another computer's (``\\\\server``)
+    must be refused before it is looked at: looking connects to it, and signs in. A colon
+    further on names a hidden stream of a file."""
+    return _DRIVE.fullmatch(path.drive) is not None and ":" not in str(path)[2:]
 
 
 def _resolved(path: Path) -> Path:

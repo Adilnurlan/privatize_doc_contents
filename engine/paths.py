@@ -1,14 +1,29 @@
-"""Where the engine keeps its per-user files (models, the local API's token)."""
+"""Where the engine keeps its per-user files (models, the local API's token), and how it
+keeps them to that user: modes and owners on POSIX, access control lists on Windows."""
 
 from __future__ import annotations
 
 import os
 import sys
+import time
 from pathlib import Path
 
-__all__ = ["HOME_ENV", "UnsafeFolderError", "app_data_dir", "private_dir"]
+from engine import windows
+
+__all__ = [
+    "HOME_ENV",
+    "UnsafeFolderError",
+    "app_data_dir",
+    "create_private",
+    "open_to_others",
+    "private_dir",
+    "replace_file",
+]
 
 HOME_ENV = "PRIVACY_ENGINE_HOME"
+_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+# Seconds between the tries of replace_file on Windows.
+_REPLACE_AGAIN = (0.02, 0.05, 0.1, 0.2, 0.4)
 
 
 def app_data_dir() -> Path:
@@ -33,10 +48,53 @@ def private_dir(directory: Path | None = None) -> Path:
     owns it or others may write to it: they could put their own files there."""
     directory = directory or app_data_dir()
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if sys.platform != "win32":
+    if sys.platform == "win32":
+        try:
+            access = windows.access(directory)
+        except OSError:
+            raise UnsafeFolderError("who may open the data folder cannot be read") from None
+        belongs, writable = access.owned, access.writable_by_others
+    else:
         info = os.stat(directory)
-        if info.st_uid != os.getuid():
-            raise UnsafeFolderError("the data folder belongs to another user")
-        if info.st_mode & 0o022:
-            raise UnsafeFolderError("the data folder is writable by others")
+        belongs, writable = info.st_uid == os.getuid(), bool(info.st_mode & 0o022)
+    if not belongs:
+        raise UnsafeFolderError("the data folder belongs to another user")
+    if writable:
+        raise UnsafeFolderError("the data folder is writable by others")
     return directory
+
+
+def create_private(path: Path) -> int:
+    """A new file that only this user may open, before anything is in it: its descriptor,
+    to write to. FileExistsError when there is a file (or a link) already."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW, 0o600)
+    if sys.platform == "win32":  # the mode says nothing there
+        try:
+            windows.make_private(path)
+        except BaseException:
+            os.close(fd)
+            path.unlink(missing_ok=True)
+            raise
+    return fd
+
+
+def open_to_others(path: Path, info: os.stat_result) -> bool:
+    """Whether another user may open the file; ``info`` is its status."""
+    if sys.platform == "win32":
+        access = windows.access(path)
+        return access.readable_by_others or access.writable_by_others
+    return bool(info.st_mode & 0o077)
+
+
+def replace_file(source: Path, target: Path) -> None:
+    """``os.replace``. Windows refuses it while another program (a client reading the
+    token, an antivirus) has the file open for a moment: tried again for under a second."""
+    if sys.platform == "win32":
+        for delay in _REPLACE_AGAIN:
+            try:
+                os.replace(source, target)
+            except PermissionError:
+                time.sleep(delay)
+            else:
+                return
+    os.replace(source, target)

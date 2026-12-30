@@ -26,7 +26,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from engine.core.anonymization.mapping import MappingEntry
-from engine.paths import UnsafeFolderError, private_dir
+from engine.paths import UnsafeFolderError, create_private, open_to_others, private_dir
 from engine.storage import DEFAULT_DAYS, MAX_DAYS
 from engine.storage.keys import KeyStore, KeyStoreUnavailable, default_key_store, load_or_create_key
 from engine.storage.sealed import SealedError, key_id, open_sealed, seal
@@ -201,13 +201,11 @@ class MappingStore:
         path = directory / FILE_NAME
         # Created 0600 before SQLite opens it; SQLite gives its journal the same mode.
         try:
-            fd = os.open(
-                path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600
-            )
+            fd = create_private(path)
         except FileExistsError:
             if path.is_symlink() or not path.is_file():
                 raise StoreUnavailable("the mapping store is not a regular file") from None
-            if os.name != "nt" and path.stat().st_mode & 0o077:
+            if open_to_others(path, path.stat()):
                 raise StoreUnavailable("the mapping store is readable by others") from None
         else:
             os.close(fd)

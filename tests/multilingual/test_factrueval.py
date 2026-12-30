@@ -23,10 +23,10 @@ def _write(folder: Path, spans: list[str], objects: list[str], text: str = TEXT)
         position = text.index(token, position)
         lines.append(f"{token_id} {position} {len(token)} {token}")
         position += len(token)
-    (folder / "doc_1.txt").write_text(text, encoding="utf-8")
-    (folder / "doc_1.tokens").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    (folder / "doc_1.spans").write_text("\n".join(spans) + "\n", encoding="utf-8")
-    (folder / "doc_1.objects").write_text("\n".join(objects) + "\n", encoding="utf-8")
+    (folder / "doc_1.txt").write_text(text, encoding="utf-8", newline="\n")
+    (folder / "doc_1.tokens").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    (folder / "doc_1.spans").write_text("\n".join(spans) + "\n", encoding="utf-8", newline="\n")
+    (folder / "doc_1.objects").write_text("\n".join(objects) + "\n", encoding="utf-8", newline="\n")
 
 
 SPANS = [
@@ -59,7 +59,7 @@ def test_offsets_that_miss_their_tokens_stop_the_reader(tmp_path: Path) -> None:
 
 def test_a_text_read_differently_stops_the_reader(tmp_path: Path) -> None:
     _write(tmp_path, SPANS, ["10 Person 1 2"])
-    (tmp_path / "doc_1.txt").write_text("\ufeff" + " " + TEXT, encoding="utf-8")
+    (tmp_path / "doc_1.txt").write_text("\ufeff" + " " + TEXT, encoding="utf-8", newline="\n")
     with pytest.raises(FormatError, match="not at its offset"):
         read_document(tmp_path, "doc_1")
 

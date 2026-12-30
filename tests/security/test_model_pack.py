@@ -7,6 +7,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import sys
 import tarfile
 from collections.abc import Iterator
 from pathlib import Path
@@ -27,6 +28,7 @@ from engine.models.pack import (
 from engine.models.registry import KAZAKH_NER, MODELS_DIR_ENV
 from engine.ocr.tesseract import MODEL_DIRECTORY
 from engine.offline import unblock_network
+from tests.system import is_private
 
 FILES = {
     "ner": {"model.onnx": b"\x00onnx" * 1000, "manifest.json": b'{"files": {}}\n'},
@@ -303,6 +305,7 @@ def test_a_pack_with_too_many_entries_is_refused(pinned: Path, tmp_path: Path) -
         install_pack(_tar(tmp_path / "many.tar", members), tmp_path / "target", path=pinned)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="no FIFOs there")
 def test_a_fifo_is_not_waited_for(pinned: Path, tmp_path: Path) -> None:
     import os
     import threading
@@ -326,5 +329,5 @@ def test_the_installer_makes_a_new_data_folder_private(
     pack = tmp_path / "models.tar"
     make_pack(pack, _store(tmp_path / "source"), path=pinned)
     install_pack(pack, path=pinned)
-    assert home.stat().st_mode & 0o777 == 0o700
+    assert is_private(home)
     assert store_matches(home / "models", pinned) == {"ner": True, "ocr": True}

@@ -27,6 +27,7 @@ Exit codes: 0 ok, 1 error, 2 export verification failed (nothing written),
 
 from __future__ import annotations
 
+import io
 import logging
 import sys
 from collections import Counter
@@ -308,7 +309,13 @@ def doctor() -> None:
     # The guard above is Python's; the sandbox is the kernel's (scripts/verify_offline.sh).
     typer.echo(
         "operating-system network sandbox: "
-        + ("yes" if process_sandboxed() else "no (see README: run under sandbox-exec)")
+        + (
+            "yes"
+            if process_sandboxed()
+            else "no (see README: run under sandbox-exec)"
+            if sys.platform == "darwin"
+            else "no (this version has one on macOS only)"
+        )
     )
     for language, spec in SPACY_MODELS.items():
         version = spacy_model_version(spec.package)
@@ -960,7 +967,17 @@ def _check_choice(value: str, choices: tuple[str, ...], name: str) -> None:
         raise typer.BadParameter(f"{name} must be one of: {', '.join(choices)}")
 
 
+def _utf8_output() -> None:
+    """On Windows, output that goes to a file or another program has the system's old code
+    page, which lacks the Kazakh letters: printing a name would stop the command."""
+    if sys.platform == "win32":
+        for stream in (sys.stdout, sys.stderr):
+            if isinstance(stream, io.TextIOWrapper):
+                stream.reconfigure(encoding="utf-8")
+
+
 def main() -> None:
+    _utf8_output()
     try:
         app()
     except KeyboardInterrupt:

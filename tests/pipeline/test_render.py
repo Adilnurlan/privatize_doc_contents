@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import subprocess
-import sys
 import time
 from collections.abc import Iterator
 from uuid import uuid4
@@ -16,6 +15,7 @@ from engine.core.document_ir.models import DocumentFormat, DocumentIR
 from engine.core.pipeline import render
 from engine.core.pipeline.render import PageNotDrawn, PageRenderer
 from engine.parsers.base import SourceFile
+from tests.system import interpreter
 
 
 def _empty(document_format: DocumentFormat) -> DocumentIR:
@@ -95,7 +95,7 @@ def test_what_cannot_be_drawn_is_said_and_the_next_page_still_works(
 def _instead(monkeypatch: pytest.MonkeyPatch, code: str) -> None:
     def start(*_: str) -> subprocess.Popen[bytes]:
         return subprocess.Popen(  # noqa: S603 (this interpreter, fixed code)
-            [sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE
+            [interpreter(), "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE
         )
 
     monkeypatch.setattr(render, "start_reader", start)

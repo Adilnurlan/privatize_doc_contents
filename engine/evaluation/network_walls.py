@@ -83,6 +83,8 @@ def _datagram() -> None:
 
 
 def _resolver_socket() -> None:
+    if sys.platform == "win32":
+        raise NotImplementedError("the checks are for macOS's sandbox")
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         sock.settimeout(_TIMEOUT)
         sock.connect(_RESOLVER_SOCKET)

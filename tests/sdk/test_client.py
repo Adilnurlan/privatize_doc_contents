@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import io
-import os
+import sys
 from pathlib import Path
 
 import docx
@@ -61,7 +61,7 @@ def test_health_and_the_engine_proves_itself(server: Server) -> None:
     assert health.network_attempts == {}
     assert "pdf" in health.formats
     assert "KZ_IIN" in health.entity_types
-    if os.uname().sysname == "Darwin":
+    if sys.platform == "darwin":
         assert health.sandboxed is True
     assert "token" not in repr(client).lower()
 

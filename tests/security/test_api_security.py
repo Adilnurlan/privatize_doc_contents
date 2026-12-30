@@ -3,7 +3,7 @@
 import http.client
 import logging
 import os
-import stat
+import sys
 import threading
 import time
 from collections.abc import Iterator
@@ -25,6 +25,11 @@ from engine.api.security import (
 from engine.api.server import bind, serve, server_config
 from engine.api.service import Engine
 from tests.api.helpers import AUTH, TOKEN, VALUES, Api, deterministic, make_api
+from tests.system import is_private, link_folder, needs_links, open_to_everyone
+
+# What the system says of a port another program listens on, in any language.
+PORT_TAKEN = "WinError 10048" if sys.platform == "win32" else "in use"
+SYSTEM_FILE = "C:\\Windows\\win.ini" if sys.platform == "win32" else "/etc/passwd"
 
 
 @pytest.fixture
@@ -229,7 +234,7 @@ def test_paths_outside_the_allowed_folders(api: Api, tmp_path: Path) -> None:
     outside.write_text("ИИН 900101300126", encoding="utf-8")
     assert analyze(api, str(outside)) == (403, "path_not_allowed")
     assert analyze(api, str(api.root / ".." / "outside.txt")) == (403, "path_not_allowed")
-    assert analyze(api, "/etc/passwd") == (403, "path_not_allowed")
+    assert analyze(api, SYSTEM_FILE) == (403, "path_not_allowed")
     assert analyze(api, "docs/a.txt") == (400, "bad_path")
     assert analyze(api, str(api.root / "a\x00.txt")) == (400, "bad_path")
     assert analyze(api, str(api.root / "missing.txt")) == (404, "file_not_found")
@@ -245,13 +250,18 @@ def test_hidden_and_denied_folders(api: Api) -> None:
     assert analyze(api, str(api.root / ".hidden.txt")) == (403, "path_not_allowed")
 
 
+def test_a_linked_folder_is_followed_before_the_check(api: Api, tmp_path: Path) -> None:
+    (tmp_path / "outside.txt").write_text("secret", encoding="utf-8")
+    link_folder(api.root / "escape-dir", tmp_path)
+    assert analyze(api, str(api.root / "escape-dir" / "outside.txt")) == (403, "path_not_allowed")
+
+
+@needs_links
 def test_symbolic_links_are_followed_before_the_check(api: Api, tmp_path: Path) -> None:
     outside = tmp_path / "outside.txt"
     outside.write_text("secret", encoding="utf-8")
     (api.root / "escape.txt").symlink_to(outside)
-    (api.root / "escape-dir").symlink_to(tmp_path)
     assert analyze(api, str(api.root / "escape.txt")) == (403, "path_not_allowed")
-    assert analyze(api, str(api.root / "escape-dir" / "outside.txt")) == (403, "path_not_allowed")
     (api.root / "inside.txt").write_text("ИИН 900101300126", encoding="utf-8")
     (api.root / "link.txt").symlink_to(api.root / "inside.txt")
     assert analyze(api, str(api.root / "link.txt"))[0] == 202
@@ -268,9 +278,56 @@ def test_output_paths(api: Api, tmp_path: Path) -> None:
     assert redact(str(api.root / ".out.txt")) == (400, "bad_output_name")
     assert redact(str(api.root / "missing" / "out.txt")) == (404, "file_not_found")
     assert redact(str(api.root / "a.txt"), overwrite=True) == (409, "output_is_source")
+
+
+@needs_links
+def test_an_output_is_never_written_through_a_link(api: Api, tmp_path: Path) -> None:
     (api.root / "link-out.txt").symlink_to(tmp_path / "target.txt")
-    assert redact(str(api.root / "link-out.txt"), overwrite=True) == (403, "path_not_allowed")
+    response = api.post(
+        "/redact",
+        {
+            "document_id": api.analyzed(),
+            "output_path": str(api.root / "link-out.txt"),
+            "overwrite": True,
+        },
+    )
+    assert (response.status_code, response.json()["error"]["code"]) == (403, "path_not_allowed")
     assert not (tmp_path / "target.txt").exists()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows paths")
+def test_another_computer_is_never_asked_for_a_file(
+    api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Looking at ``\\\\server\\share`` connects to the server and signs in there."""
+    looked: list[str] = []
+    real = Path.resolve
+
+    def resolve(self: Path, strict: bool = False) -> Path:
+        looked.append(str(self))
+        return real(self, strict)
+
+    monkeypatch.setattr(Path, "resolve", resolve)
+    remote = [
+        r"\\192.0.2.1\share\a.txt",
+        "//192.0.2.1/share/a.txt",
+        r"\\?\UNC\192.0.2.1\share\a.txt",
+    ]
+    for path in (*remote, "\\\\.\\pipe\\x", f"{api.root}\\a.txt:hidden"):
+        assert analyze(api, path) == (403, "path_not_allowed"), path
+        response = api.post("/process", {"path": str(api.root / "a.txt"), "output_path": path})
+        assert response.status_code in (400, 403, 404, 422), path
+    assert not any("192.0.2.1" in path or "pipe" in path for path in looked)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows paths")
+def test_a_device_is_no_output_file(api: Api) -> None:
+    document_id = api.analyzed()
+    for name in ("NUL", "con.txt", "COM1"):
+        response = api.post(
+            "/redact", {"document_id": document_id, "output_path": str(api.root / name)}
+        )
+        assert response.json()["error"]["code"] == "bad_output_name", name
 
 
 def test_errors_name_no_path_and_no_value(api: Api, tmp_path: Path) -> None:
@@ -321,27 +378,42 @@ def test_a_whole_workflow_logs_no_value_and_no_file_name(
 def test_the_token_file_is_private(tmp_path: Path) -> None:
     token, path = load_or_create_token(tmp_path / "home")
     assert len(token) >= 40
-    assert stat.S_IMODE(path.stat().st_mode) == 0o600
-    assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
+    assert is_private(path)
+    assert is_private(path.parent)
     again, _ = load_or_create_token(tmp_path / "home")
     assert again == token
 
 
 def test_an_unsafe_token_file_is_refused(tmp_path: Path) -> None:
     _, path = load_or_create_token(tmp_path / "home")
-    os.chmod(path, 0o644)
+    open_to_everyone(path)
     with pytest.raises(TokenFileError, match="readable by others"):
-        load_or_create_token(tmp_path / "home")
-    path.unlink()
-    path.symlink_to(tmp_path / "elsewhere")
-    (tmp_path / "elsewhere").write_text("x" * 50)
-    with pytest.raises(TokenFileError):
         load_or_create_token(tmp_path / "home")
     path.unlink()
     path.write_text("short")
     os.chmod(path, 0o600)
     with pytest.raises(TokenFileError, match="damaged"):
         load_or_create_token(tmp_path / "home")
+
+
+@needs_links
+def test_a_link_in_place_of_the_token_file_is_not_followed(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    _, path = load_or_create_token(home)
+    # Another file: replaced by a new token, never written through.
+    target = tmp_path / "elsewhere"
+    target.write_text("kept")
+    path.unlink()
+    path.symlink_to(target)
+    new_token(home)
+    assert target.read_text() == "kept"
+    assert not path.is_symlink()
+    if sys.platform != "win32":  # there, only the folder's own user could put a link in it
+        path.unlink()
+        path.symlink_to(target)
+        target.write_text("x" * 50)
+        with pytest.raises(TokenFileError):
+            load_or_create_token(home)
 
 
 def test_a_new_token_replaces_the_old_one(tmp_path: Path) -> None:
@@ -351,22 +423,14 @@ def test_a_new_token_replaces_the_old_one(tmp_path: Path) -> None:
     assert again == path
     assert second != first
     assert load_or_create_token(home)[0] == second
-    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert is_private(path)
     assert [p.name for p in home.iterdir()] == ["api-token"]  # no temporary file left
-    # A link in its place is replaced, never written through.
-    target = tmp_path / "elsewhere"
-    target.write_text("kept")
-    path.unlink()
-    path.symlink_to(target)
-    new_token(home)
-    assert target.read_text() == "kept"
-    assert not path.is_symlink()
 
 
 def test_a_data_folder_others_can_write_to_is_refused(tmp_path: Path) -> None:
     home = tmp_path / "home"
     home.mkdir()
-    os.chmod(home, 0o777)  # noqa: S103 - the unsafe folder under test
+    open_to_everyone(home, write=True)
     with pytest.raises(TokenFileError, match="writable by others"):
         new_token(home)
     with pytest.raises(TokenFileError, match="writable by others"):
@@ -380,7 +444,7 @@ def test_the_token_is_kept_when_the_port_is_taken(tmp_path: Path) -> None:
     token, _ = new_token(home)
     held = bind(0)
     try:
-        with pytest.raises(OSError, match="in use"):
+        with pytest.raises(OSError, match=PORT_TAKEN):
             serve(port=held.getsockname()[1], token_dir=home, analyzer_factory=deterministic)
     finally:
         held.close()
@@ -451,7 +515,7 @@ def test_a_second_server_on_the_port_is_refused() -> None:
 
     first = bind(0)
     try:
-        with pytest.raises(OSError, match="in use") as refused:
+        with pytest.raises(OSError, match=PORT_TAKEN) as refused:
             bind(first.getsockname()[1]).close()
         assert refused.value.errno == errno.EADDRINUSE
     finally:

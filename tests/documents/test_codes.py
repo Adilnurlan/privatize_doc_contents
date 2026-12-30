@@ -44,6 +44,7 @@ from tests.documents.code_builder import (
 )
 from tests.documents.test_images import with_jpeg_exif
 from tests.pipeline.test_page_after import exported, picture, same
+from tests.system import interpreter
 
 LINK = "https://pay.example.kz/invoice?id=2041"
 IIN = "900101300126"
@@ -412,11 +413,10 @@ def children(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[Any]]:
 def _reader(monkeypatch: pytest.MonkeyPatch, program: str) -> None:
     """Another program in place of the reader."""
     import subprocess
-    import sys
 
     def start(*_: str) -> subprocess.Popen[bytes]:
         return subprocess.Popen(  # noqa: S603
-            [sys.executable, "-I", "-c", program], stdin=subprocess.PIPE, stdout=subprocess.PIPE
+            [interpreter(), "-I", "-c", program], stdin=subprocess.PIPE, stdout=subprocess.PIPE
         )
 
     monkeypatch.setattr(codes_module, "start_reader", start)
@@ -424,6 +424,7 @@ def _reader(monkeypatch: pytest.MonkeyPatch, program: str) -> None:
 
 FIRST = """
 import json, sys, time
+sys.stdin.buffer.read(int.from_bytes(sys.stdin.buffer.read(8), "big"))
 print(json.dumps({"page": 1, "whole": True, "codes": [["one", .1, .1, .2, .2]]}), flush=True)
 """
 

@@ -54,8 +54,9 @@ from engine.parsers.image import ImageParser
 from engine.parsers.pdf import PdfParser
 from engine.parsers.xlsx import XlsxParser
 from tests.documents.xlsx_builder import parts, workbook_with, zip_of
+from tests.system import ARIAL
 
-FONT = "/System/Library/Fonts/Supplemental/Arial.ttf"
+FONT = ARIAL
 NAME = "Омаров Тимур"
 IIN = "900101300123"
 LINES = (f"Исполнитель: {NAME}", f"ИИН {IIN}", "Срок: 30 дней")

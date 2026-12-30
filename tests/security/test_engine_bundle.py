@@ -19,6 +19,7 @@ from types import ModuleType
 import pytest
 
 from engine.evaluation.bundle import MANIFEST, bundle_digest, bundle_of, read_manifest
+from tests.system import needs_links
 
 ROOT = Path(__file__).resolve().parents[2]
 TAURI = ROOT / "apps" / "desktop" / "src-tauri"
@@ -57,7 +58,7 @@ def test_the_digest_sees_every_change(tmp_path: Path) -> None:
     assert bundle_digest(root) == (digest, 2)  # the record itself is left out
     changes: list[Callable[[], object]] = [
         lambda: (root / "lib" / "module.py").write_text("x = 2\n", encoding="utf-8"),
-        lambda: (root / "bin" / "python3").chmod(0o644),
+        *([] if sys.platform == "win32" else [lambda: (root / "bin" / "python3").chmod(0o644)]),
         lambda: (root / "lib" / "module.cpython-312.pyc").write_bytes(b""),  # bytecode written
     ]
     seen = {digest}
@@ -75,6 +76,7 @@ def test_an_interpreter_knows_its_bundle(tmp_path: Path) -> None:
     assert bundle_of(root / "bin" / "python3") == root
 
 
+@needs_links
 def test_the_build_finds_links_and_this_computers_paths(tmp_path: Path) -> None:
     build = _build_script()
     root = _tree(tmp_path / "bundle")

@@ -12,12 +12,15 @@
 from __future__ import annotations
 
 import os
+import sys
 import tempfile
 from pathlib import Path
 
+from engine import windows
 from engine.core.detection.models import AnalysisResult
 from engine.core.pipeline.report import DocumentReport
 from engine.parsers.base import DocumentError, SourceFile
+from engine.paths import replace_file
 from engine.storage.keys import KeyStore, default_key_store, load_or_create_key
 from engine.storage.sealed import SealedError, is_sealed, open_sealed, seal
 
@@ -35,6 +38,7 @@ __all__ = [
 MAX_SOURCE_BYTES = 200 * 2**20
 ANALYSIS_SUFFIX = ".analysis"
 _ANALYSIS_CONTEXT = b"analysis file\n"
+_PRIVATE = 0o600
 
 
 def read_source(path: Path, max_bytes: int = MAX_SOURCE_BYTES) -> SourceFile:
@@ -51,10 +55,13 @@ def _atomic_write(path: Path, data: bytes, mode: int, overwrite: bool) -> None:
     directory = path.parent if str(path.parent) else Path(".")
     fd, tmp = tempfile.mkstemp(dir=directory, prefix=".privacy-engine-", suffix=".tmp")
     try:
-        os.fchmod(fd, mode)
+        if sys.platform != "win32":
+            os.fchmod(fd, mode)
+        elif mode == _PRIVATE:  # another file is open to whom its folder is
+            windows.make_private(Path(tmp))
         with os.fdopen(fd, "wb") as handle:
             handle.write(data)
-        os.replace(tmp, path)
+        replace_file(Path(tmp), path)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
@@ -69,7 +76,7 @@ def write_private(
         raise FileExistsError(str(path))
     key = load_or_create_key(keys or default_key_store())
     sealed = seal(key, analysis.model_dump_json().encode("utf-8"), _ANALYSIS_CONTEXT)
-    _atomic_write(path, sealed, 0o600, overwrite)
+    _atomic_write(path, sealed, _PRIVATE, overwrite)
 
 
 def write_output(path: Path, data: bytes, overwrite: bool = False) -> None:
@@ -79,7 +86,7 @@ def write_output(path: Path, data: bytes, overwrite: bool = False) -> None:
 
 def write_restored(path: Path, text: str, overwrite: bool = False) -> None:
     """Write a text with the originals put back: owner-readable only."""
-    _atomic_write(path, text.encode("utf-8"), 0o600, overwrite)
+    _atomic_write(path, text.encode("utf-8"), _PRIVATE, overwrite)
 
 
 def write_report(path: Path, report: DocumentReport, overwrite: bool = False) -> None:

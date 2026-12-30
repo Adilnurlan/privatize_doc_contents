@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -14,12 +15,13 @@ from engine.core.anonymization.models import AnonymizationMode
 from engine.core.detection.analyzer import Analyzer
 from engine.core.document_ir.models import BlockKind
 from engine.core.pipeline.documents import LoadedDocument, export_document, load_document
-from engine.models.registry import ModelIntegrityError, ModelNotInstalledError
+from engine.models.registry import ModelIntegrityError, ModelNotInstalledError, models_dir
 from engine.ocr import CachingOcr, default_ocr, ocr_status
-from engine.ocr.base import OcrError, OcrPage, OcrWord
-from engine.ocr.tesseract import TesseractOcr, find_tesseract, parse_tsv
+from engine.ocr.base import OcrError, OcrPage, OcrUnavailableError, OcrWord
+from engine.ocr.tesseract import MODEL_DIRECTORY, TesseractOcr, find_tesseract, parse_tsv
 from engine.parsers.base import SourceFile
 from engine.sandbox import SANDBOX_PROFILE
+from tests.system import ARIAL, interpreter
 
 HEADER = (
     "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext"
@@ -104,13 +106,17 @@ def test_models_are_required(tmp_path: Path) -> None:
         TesseractOcr(tmp_path, binary=Path("/bin/echo"), languages=("eng",))
 
 
+# A program that takes no such arguments and says so with its exit code.
+_FAILS = Path(interpreter()) if sys.platform == "win32" else Path("/usr/bin/false")
+
+
 def test_a_failing_program_is_an_ocr_error(tmp_path: Path) -> None:
     import hashlib
 
     (tmp_path / "eng.traineddata").write_bytes(b"x")
     digest = hashlib.sha256(b"x").hexdigest()
     (tmp_path / "manifest.json").write_text(json.dumps({"files": {"eng.traineddata": digest}}))
-    engine = TesseractOcr(tmp_path, binary=Path("/usr/bin/false"), languages=("eng",))
+    engine = TesseractOcr(tmp_path, binary=_FAILS, languages=("eng",))
     with pytest.raises(OcrError, match="exit code"):
         engine.recognize(b"not an image")
 
@@ -149,7 +155,7 @@ TEXT = (
 def scanned_pdf() -> bytes:
     original = pymupdf.open()
     page = original.new_page()
-    page.insert_font(fontname="F0", fontfile="/System/Library/Fonts/Supplemental/Arial.ttf")
+    page.insert_font(fontname="F0", fontfile=ARIAL)
     for number, line in enumerate(TEXT):
         page.insert_text((72, 100 + 24 * number), line, fontname="F0", fontsize=12)
     image = page.get_pixmap(dpi=200, colorspace=pymupdf.csGRAY).tobytes("jpeg", jpg_quality=80)
@@ -200,12 +206,31 @@ def form_png() -> bytes:
     """A picture of the text in colour, cropped to it, as a photo or screenshot of a form."""
     original = pymupdf.open()
     page = original.new_page(width=420, height=40 + 24 * len(TEXT))
-    page.insert_font(fontname="F0", fontfile="/System/Library/Fonts/Supplemental/Arial.ttf")
+    page.insert_font(fontname="F0", fontfile=ARIAL)
     for number, line in enumerate(TEXT):
         page.insert_text(
             (20, 30 + 24 * number), line, fontname="F0", fontsize=12, color=(0.1, 0.1, 0.4)
         )
     return bytes(page.get_pixmap(dpi=200).tobytes("png"))
+
+
+@pytest.mark.ocr
+@pytest.mark.usefixtures("real_ocr")
+@pytest.mark.parametrize("name", ["Models", "Модели", "Нұрлан"])
+def test_models_in_a_folder_of_any_name_work_or_are_refused_at_once(
+    tmp_path: Path, name: str
+) -> None:
+    """The model store is in the user's own folder. Tesseract for Windows cannot open a
+    path with letters its code page lacks: said at once, not by a failure on every scan."""
+    folder = tmp_path / name / MODEL_DIRECTORY
+    shutil.copytree(models_dir() / MODEL_DIRECTORY, folder)
+    if sys.platform == "win32" and "?" in name.encode("mbcs", "replace").decode("mbcs"):
+        with pytest.raises(OcrUnavailableError, match="PRIVACY_ENGINE_MODELS_DIR"):
+            TesseractOcr(folder)
+        return
+    text = " ".join(word.text for word in TesseractOcr(folder).recognize(form_png()).words)
+    assert IIN in text
+    assert EMAIL in text
 
 
 def assert_read_and_removed(loaded: LoadedDocument, analyzer: Analyzer) -> None:

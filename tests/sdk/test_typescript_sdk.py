@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +21,7 @@ from engine.core.document_ir import formatting
 from engine.core.document_ir.layout import PageArea
 from engine.core.document_ir.models import BlockOrigin, SourceLocation
 from engine.core.pipeline.report import DocumentReport, Found, Inspected, ReportWarning
+from engine.windows import SYSTEM_ENV
 from tests.sdk.conftest import Server
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -33,9 +35,16 @@ needs_node = pytest.mark.skipif(NODE is None, reason="Node.js is not installed")
 def _node_test(files: list[str], env: dict[str, str]) -> subprocess.CompletedProcess[str]:
     assert NODE is not None
     return subprocess.run(  # noqa: S603 (the installed Node, the SDK's own tests)
-        [NODE, "--test", *files],
+        # The flag is for Node.js before 22.18, which reads no TypeScript without it.
+        [NODE, "--experimental-strip-types", "--test", *files],
         cwd=SDK,
-        env={"PATH": os.environ.get("PATH", ""), "HOME": os.environ.get("HOME", ""), **env},
+        env={
+            **SYSTEM_ENV,
+            "TEMP": tempfile.gettempdir(),
+            "PATH": os.environ.get("PATH", ""),
+            "HOME": os.environ.get("HOME", ""),
+            **env,
+        },
         capture_output=True,
         text=True,
         timeout=600,

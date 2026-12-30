@@ -209,7 +209,7 @@ class Analyzer:
         for recognizer in self._model_ner.values():
             prepare = getattr(recognizer, "prepare", None)
             if callable(prepare):
-                prepare(texts, stop=lambda: time.monotonic() > deadline)
+                prepare(texts, stop=lambda: time.perf_counter() > deadline)
                 return
 
     def _forget(self) -> None:
@@ -295,7 +295,7 @@ class Analyzer:
         # but the time.
         runs_cache: dict[str, list[LanguageRun]] = {}
         results_cache: dict[tuple[str, Language], list[tuple[RecognizerResult, Language]]] = {}
-        deadline = time.monotonic() + self.settings.max_seconds
+        deadline = time.perf_counter() + self.settings.max_seconds
         self._read_ahead(
             [b for b in document.blocks if b.kind not in (BlockKind.CODE, BlockKind.UNREAD_CODE)],
             deadline,
@@ -315,7 +315,7 @@ class Analyzer:
                 text = block.text[run.start : run.end]
                 key = (text, run.language)
                 if key not in results_cache:
-                    if time.monotonic() > deadline:
+                    if time.perf_counter() > deadline:
                         raise AnalysisTooLong(
                             f"detection took longer than {self.settings.max_seconds:g} s"
                         )

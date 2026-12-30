@@ -1,6 +1,5 @@
 """The CLI's reversible mappings: --save-mapping, restore and mappings list / delete."""
 
-import stat
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -11,6 +10,7 @@ from engine.cli.main import EXIT_ERROR, app
 from engine.offline import unblock_network
 from engine.storage.mappings import FILE_NAME
 from tests.conftest import FakeKazakhNer
+from tests.system import is_private
 
 pytestmark = pytest.mark.models
 
@@ -66,7 +66,7 @@ def test_restore_reads_stdin_and_writes_a_private_file(
     r = runner.invoke(app, ["restore", mapping_id, "-o", str(target)], input="[KZ_IIN_001]")
     assert r.exit_code == 0, r.output
     assert target.read_text(encoding="utf-8") == "900101300126"
-    assert stat.S_IMODE(target.stat().st_mode) == 0o600
+    assert is_private(target)
     assert "900101300126" not in r.output
     again = runner.invoke(app, ["restore", mapping_id, "-o", str(target)], input="x")
     assert again.exit_code == EXIT_ERROR

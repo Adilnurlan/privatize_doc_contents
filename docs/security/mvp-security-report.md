@@ -197,8 +197,10 @@ From the benchmarks:
 ## What is not covered
 
 * **Real documents.** Every figure above comes from synthetic documents or public news.
-* **Other platforms.** Windows and Linux: the engine runs there, but neither the
-  application nor the kernel sandbox has been built or checked.
+* **Other platforms.** The release is for macOS, and so is every figure above. This report
+  first said that the engine runs on Windows; it did not start there. It does since
+  2026-12-30 ([ADR 0042](../adr/0042-engine-on-windows.md)), without the application, a
+  kernel sandbox or a benchmark of its own. Linux was not tried.
 * **Not yet supported:**
   - PPTX and ODT;
   - custom recognizers in the interface.

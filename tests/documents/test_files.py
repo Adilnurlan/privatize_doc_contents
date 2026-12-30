@@ -1,5 +1,5 @@
 import hashlib
-import stat
+import sys
 from pathlib import Path
 
 import pytest
@@ -11,6 +11,7 @@ from engine.parsers.base import DocumentError, SourceFile, UnsupportedEncodingEr
 from engine.parsers.text import TextParser
 from engine.storage.keys import KeyStoreUnavailable, MemoryKeyStore
 from engine.storage.sealed import SealedError
+from tests.system import is_private, open_to_everyone
 
 parse = TextParser().parse
 
@@ -67,7 +68,7 @@ def test_analysis_file_is_private_and_not_overwritten(tmp_path: Path) -> None:
         engine_version="test",
     )
     write_private(path, analysis)
-    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert is_private(path)
     with pytest.raises(FileExistsError):
         write_private(path, analysis)
     write_private(path, analysis, overwrite=True)
@@ -136,6 +137,16 @@ def test_output_is_written_atomically(tmp_path: Path) -> None:
     assert not list(tmp_path.glob(".privacy-engine-*"))
 
 
+def _private_so_far(folder: Path) -> bool:
+    """Whether the temporary file being written is this user's only."""
+    [temporary] = folder.glob(".privacy-engine-*")
+    return is_private(temporary)
+
+
+# A document is as open as its folder on Windows, and the test's folder is private there.
+_FOLDER_IS_PRIVATE = sys.platform == "win32"
+
+
 @pytest.mark.parametrize("failing", ["write", "replace"])
 def test_a_failed_write_leaves_no_temporary_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failing: str
@@ -144,11 +155,11 @@ def test_a_failed_write_leaves_no_temporary_file(
 
     from engine.core.pipeline import files
 
-    modes: list[int] = []
+    private: list[bool] = []
     real_fdopen = os.fdopen
 
     def fdopen(fd: int, *args: object, **kwargs: object) -> object:
-        modes.append(stat.S_IMODE(os.fstat(fd).st_mode))  # before any byte is written
+        private.append(_private_so_far(tmp_path))  # before any byte is written
         handle = real_fdopen(fd, *args, **kwargs)  # type: ignore[call-overload]
         if failing == "write":
             handle.close()
@@ -163,7 +174,7 @@ def test_a_failed_write_leaves_no_temporary_file(
         monkeypatch.setattr(files.os, "replace", replace)
     with pytest.raises(OSError, match=r"No space|not permitted"):
         write_output(tmp_path / "out.txt", b"anonymized")
-    assert modes == [0o644]
+    assert private == [_FOLDER_IS_PRIVATE]
     assert list(tmp_path.iterdir()) == []
 
 
@@ -174,13 +185,14 @@ def test_a_private_file_is_private_before_it_holds_anything(
 
     from engine.core.pipeline import files
 
-    modes: list[int] = []
+    open_to_everyone(tmp_path)  # where a Windows file gets its access from
+    private: list[bool] = []
     real_fdopen = os.fdopen
 
     def fdopen(fd: int, *args: object, **kwargs: object) -> object:
-        modes.append(stat.S_IMODE(os.fstat(fd).st_mode))
+        private.append(_private_so_far(tmp_path))
         return real_fdopen(fd, *args, **kwargs)  # type: ignore[call-overload]
 
     monkeypatch.setattr(files.os, "fdopen", fdopen)
     write_private(tmp_path / "x.analysis", _analysis_with_a_value(), keys=MemoryKeyStore())
-    assert modes == [0o600]
+    assert private == [True]

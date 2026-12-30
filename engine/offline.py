@@ -10,6 +10,12 @@ other programs are outside it: the operating system's sandbox covers those (ADR 
 Sockets of the local families (Unix domain) are allowed; listening on loopback, as the
 local API does, is not an outbound connection.
 
+Windows differs in two ways (ADR 0042). There, asyncio's event loop connects and sends
+datagrams with calls of its own, past ``socket``: they are refused too. And a pair of
+connected sockets (``socket.socketpair``, which every event loop needs to wake itself) is
+made there of two TCP sockets on loopback: that one connection, inside ``socketpair``, is
+allowed.
+
 Every attempt it stops is counted by kind (:func:`blocked_attempts`), without the
 address: ``/api/v1/health`` and ``privacy-engine doctor`` show the counts, which stay at
 zero in normal use (ADR 0024).
@@ -19,6 +25,7 @@ from __future__ import annotations
 
 import os
 import socket
+import sys
 import threading
 from collections import Counter
 from collections.abc import Callable, Iterator
@@ -42,15 +49,19 @@ _OFFLINE_ENV = {
 }
 
 _LOCAL_FAMILIES = {getattr(socket, "AF_UNIX", None)} - {None}
+_LOOPBACK = {"127.0.0.1", "::1"}
 
 
 class NetworkAccessError(RuntimeError):
     """Raised when code running inside the engine attempts network access."""
 
 
-_originals: dict[str, Any] = {}
+# What the guard replaced: the owner, the name and the original.
+_originals: list[tuple[Any, str, Any]] = []
 _attempts: Counter[str] = Counter()
 _attempts_lock = threading.Lock()
+# Set in a thread while it makes a socket pair of two loopback sockets (Windows).
+_pairing = threading.local()
 
 
 def blocked_attempts() -> dict[str, int]:
@@ -75,11 +86,26 @@ def _deny_lookup(*_args: Any, **_kwargs: Any) -> Any:
 
 def _guarded_connect(original: Callable[..., Any]) -> Callable[..., Any]:
     def connect(self: socket.socket, address: Any) -> Any:
-        if self.family in _LOCAL_FAMILIES:
+        if self.family in _LOCAL_FAMILIES or _joins_a_pair(address):
             return original(self, address)
         return _deny()
 
     return connect
+
+
+def _joins_a_pair(address: Any) -> bool:
+    return getattr(_pairing, "active", False) and address[0] in _LOOPBACK
+
+
+def _guarded_pair(original: Callable[..., Any]) -> Callable[..., Any]:
+    def socketpair(*args: Any, **kwargs: Any) -> Any:
+        _pairing.active = True
+        try:
+            return original(*args, **kwargs)
+        finally:
+            _pairing.active = False
+
+    return socketpair
 
 
 def _guarded_send(original: Callable[..., Any], address_at: int) -> Callable[..., Any]:
@@ -93,8 +119,39 @@ def _guarded_send(original: Callable[..., Any], address_at: int) -> Callable[...
     return send
 
 
+def _deny_datagram(*_args: Any, **_kwargs: Any) -> Any:
+    return _refuse("datagram")
+
+
 # Name lookups other than getaddrinfo: each can send a DNS query.
 _LOOKUPS = ("gethostbyname", "gethostbyname_ex", "gethostbyaddr", "getnameinfo")
+
+
+def _replacements() -> list[tuple[Any, str, Callable[..., Any]]]:
+    """Every function the guard replaces: where it is, its name, and what stands there
+    instead. Nothing is changed here."""
+    sock = socket.socket
+    replaced: list[tuple[Any, str, Callable[..., Any]]] = [
+        (sock, "connect", _guarded_connect(sock.connect)),
+        (sock, "connect_ex", _guarded_connect(sock.connect_ex)),
+        # sendto(data, address) / sendto(data, flags, address)
+        (sock, "sendto", _guarded_send(sock.sendto, 1)),
+        (socket, "create_connection", _deny),
+        (socket, "getaddrinfo", _deny_lookup),
+        *((socket, name, _deny_lookup) for name in _LOOKUPS),
+    ]
+    if sys.platform == "win32":
+        from asyncio.windows_events import IocpProactor
+
+        replaced += [
+            (socket, "socketpair", _guarded_pair(socket.socketpair)),
+            (IocpProactor, "connect", _deny),
+            (IocpProactor, "sendto", _deny_datagram),
+        ]
+    else:
+        # sendmsg(buffers, ancdata, flags, address); Windows has none.
+        replaced.append((sock, "sendmsg", _guarded_send(sock.sendmsg, 3)))
+    return replaced
 
 
 def is_network_blocked() -> bool:
@@ -105,40 +162,21 @@ def block_network() -> None:
     """Block outbound network access for the rest of the process. Idempotent."""
     if _originals:
         return
+    # All or nothing: whatever is missing on this system fails here, with nothing replaced.
+    replaced = _replacements()
+    originals = [(owner, name, getattr(owner, name)) for owner, name, _ in replaced]
     for key, value in _OFFLINE_ENV.items():
         os.environ[key] = value
-    _originals["connect"] = socket.socket.connect
-    _originals["connect_ex"] = socket.socket.connect_ex
-    _originals["create_connection"] = socket.create_connection
-    _originals["getaddrinfo"] = socket.getaddrinfo
-    _originals["sendto"] = socket.socket.sendto
-    _originals["sendmsg"] = socket.socket.sendmsg
-    for name in _LOOKUPS:
-        _originals[name] = getattr(socket, name)
-    socket.socket.connect = _guarded_connect(_originals["connect"])  # type: ignore[method-assign]
-    socket.socket.connect_ex = _guarded_connect(_originals["connect_ex"])  # type: ignore[method-assign]
-    # sendto(data, address) / sendto(data, flags, address); sendmsg(buffers, ancdata,
-    # flags, address).
-    socket.socket.sendto = _guarded_send(_originals["sendto"], 1)  # type: ignore[method-assign]
-    socket.socket.sendmsg = _guarded_send(_originals["sendmsg"], 3)  # type: ignore[method-assign]
-    socket.create_connection = _deny
-    socket.getaddrinfo = _deny_lookup
-    for name in _LOOKUPS:
-        setattr(socket, name, _deny_lookup)
+    for owner, name, guarded in replaced:
+        setattr(owner, name, guarded)
+    _originals.extend(originals)
 
 
 def unblock_network() -> None:
-    """Restore the original socket functions. Intended for tests only."""
-    if not _originals:
-        return
-    socket.socket.connect = _originals.pop("connect")  # type: ignore[method-assign]
-    socket.socket.connect_ex = _originals.pop("connect_ex")  # type: ignore[method-assign]
-    socket.socket.sendto = _originals.pop("sendto")  # type: ignore[method-assign]
-    socket.socket.sendmsg = _originals.pop("sendmsg")  # type: ignore[method-assign]
-    socket.create_connection = _originals.pop("create_connection")
-    socket.getaddrinfo = _originals.pop("getaddrinfo")
-    for name in _LOOKUPS:
-        setattr(socket, name, _originals.pop(name))
+    """Restore the original functions. Intended for tests only."""
+    while _originals:
+        owner, name, original = _originals.pop()
+        setattr(owner, name, original)
 
 
 @contextmanager

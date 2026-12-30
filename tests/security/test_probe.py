@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -16,11 +17,12 @@ from engine.parsers.base import SourceFile
 from engine.sandbox import SANDBOX_EXEC, sandbox_available
 from tests.documents.docx_builder import build_docx
 from tests.documents.pdf_builder import build_pdf
+from tests.system import interpreter
 
 
 def _child(monkeypatch: pytest.MonkeyPatch, code: str) -> None:
     """The probe runs ``code`` instead of the worker."""
-    monkeypatch.setattr(probe_module, "_command", lambda *_: [sys.executable, "-c", code])
+    monkeypatch.setattr(probe_module, "_command", lambda *_: [interpreter(), "-c", code])
 
 
 def _pdf_with_stream(megabytes: int) -> bytes:
@@ -62,7 +64,7 @@ def test_a_stream_bomb_is_stopped_in_time() -> None:
 
 
 def test_too_much_memory_stops_the_child(monkeypatch: pytest.MonkeyPatch) -> None:
-    if not (sys.platform == "darwin" or sys.platform.startswith("linux")):
+    if not (sys.platform in ("darwin", "win32") or sys.platform.startswith("linux")):
         pytest.skip("this system does not report a process's memory")
     _child(
         monkeypatch,
@@ -87,6 +89,24 @@ def test_a_crash_refuses_the_document(monkeypatch: pytest.MonkeyPatch, code: str
     with pytest.raises(DocumentTooComplex, match="stopped unexpectedly") as raised:
         probe(SourceFile("a.pdf", b"%PDF-"), DocumentFormat.PDF)
     assert raised.value.reason == "crash"
+
+
+def test_what_mupdf_says_of_a_damaged_file_is_no_crash() -> None:
+    """MuPDF prints its messages to standard output, where the reader answers: they were
+    taken for a crash, and many of them filled the pipe and stopped the reader."""
+    broken = b"<< /Type /Page /Parent 2 0 R /Contents 4 0 R /Broken 1 ) >>"
+    content = b"".join(b"(x) NotAnOperator%d " % n for n in range(4000))
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 200] >>",
+        broken,
+        b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream",
+    ]
+    data = b"%PDF-1.7\n" + b"".join(
+        b"%d 0 obj\n%s\nendobj\n" % (n, body) for n, body in enumerate(objects, 1)
+    )
+    data += b"trailer\n<< /Root 1 0 R /Size 5 >>\n%%EOF\n"
+    probe(SourceFile("a.pdf", data), DocumentFormat.PDF, ProbeLimits(seconds=30))
 
 
 def test_a_reader_that_cannot_start_refuses(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -125,7 +145,12 @@ def test_the_child_gets_neither_the_name_nor_the_environment(
     assert command[-2:] == ["pdf", ""]  # the format, and no suffix that is not plain
     assert "-I" in command
     assert "-B" in command  # nothing written next to the engine's code
-    assert seen["env"] == {"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8"}
+    if sys.platform == "win32":
+        assert seen["env"] == {"SYSTEMROOT": os.environ["SYSTEMROOT"], "LC_ALL": "C.UTF-8"}
+        assert seen["executable"] == interpreter()  # not the environment's launcher
+    else:
+        assert seen["env"] == {"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8"}
+        assert seen["executable"] is None
     assert seen["stderr"] is probe_module.subprocess.DEVNULL
     if sandbox_available():
         assert command[0] == str(SANDBOX_EXEC)

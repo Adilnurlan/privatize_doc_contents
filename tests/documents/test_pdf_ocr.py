@@ -27,6 +27,7 @@ from engine.formats import FormatHandler
 from engine.ocr.base import OcrError, OcrPage, OcrWord
 from engine.parsers.base import SourceFile
 from engine.parsers.pdf import OCR_MAX_PIXELS, PdfParser
+from tests.system import ARIAL
 
 NAME = "Омаров Тимур"
 IIN = "900101300123"
@@ -47,7 +48,7 @@ def make_scan(rotation: int = 0, lines: tuple[str, ...] = LINES) -> Scan:
     """A page with only an image of text, and where that text's words are."""
     original = pymupdf.open()
     page = original.new_page(width=PAGE.width, height=PAGE.height)
-    font = pymupdf.Font(fontfile="/System/Library/Fonts/Supplemental/Arial.ttf")
+    font = pymupdf.Font(fontfile=ARIAL)
     page.insert_font(fontname="F0", fontbuffer=font.buffer)
     for number, line in enumerate(lines):
         page.insert_text((30, 50 + 30 * number), line, fontname="F0", fontsize=14)

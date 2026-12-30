@@ -20,7 +20,13 @@ import stat
 from pathlib import Path
 from typing import Protocol
 
-from engine.paths import UnsafeFolderError, private_dir
+from engine.paths import (
+    UnsafeFolderError,
+    create_private,
+    open_to_others,
+    private_dir,
+    replace_file,
+)
 
 __all__ = [
     "KEY_BYTES",
@@ -152,7 +158,7 @@ class FileKeyStore:
             raise KeyStoreUnavailable(f"the key file cannot be opened: {error.strerror}") from None
         with os.fdopen(fd, encoding="ascii") as handle:
             info = os.fstat(handle.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077:
+            if not stat.S_ISREG(info.st_mode) or open_to_others(self.path, info):
                 raise KeyStoreUnavailable("the key file is not private")
             return _decode(handle.read())
 
@@ -162,10 +168,9 @@ class FileKeyStore:
         except UnsafeFolderError as error:
             raise KeyStoreUnavailable(str(error)) from None
         temporary = self.path.with_name(f".{self.path.name}.{secrets.token_hex(8)}")
-        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w", encoding="ascii") as handle:
+        with os.fdopen(create_private(temporary), "w", encoding="ascii") as handle:
             handle.write(_encode(key) + "\n")
-        os.replace(temporary, self.path)
+        replace_file(temporary, self.path)
 
     def delete(self) -> None:
         self.path.unlink(missing_ok=True)
