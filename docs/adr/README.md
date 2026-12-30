@@ -47,3 +47,4 @@ not by editing it. Phase write-ups (`docs/architecture/`) describe what was buil
 | [0039](0039-search-in-the-review.md) | A search in the document, in the review: the window looks for the text, the engine says where it is on the pages | Accepted |
 | [0040](0040-id-card-numbers.md) | Numbers of ID cards: more labels, groups of digits, and far from the label | Accepted |
 | [0041](0041-models-download.md) | The models can be downloaded from a release of the project: by a script, not by the engine | Accepted |
+| [0042](0042-engine-on-windows.md) | The engine on Windows: access control lists, the guard, child processes; no wall of the system yet | Accepted |
