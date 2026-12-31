@@ -65,8 +65,6 @@ are refused for their real reason.
   and links by itself, so neither helps. The engine says so at once and asks for another folder
   (`PRIVACY_ENGINE_MODELS_DIR`). The cure is a build of our own that asks Windows for UTF-8;
   that belongs to packaging.
-* **These changes have not been run on macOS yet.** The type checker passes for both systems;
-  the test suite has to be run there before the next release.
 * `scripts/verify_offline.sh` is for macOS. On Windows the connections of a running engine
   were looked at by hand.
 
@@ -88,6 +86,10 @@ The window from the source (`npm run tauri dev`) builds there and starts the eng
 end-to-end tests pass in Edge against the built interface and a real engine. One of them had
 to change: it added by hand an invented name that the model missed on macOS, and on this
 processor the model finds it. A packaged application was not built.
+
+On macOS (M1 Pro, 2026-12-31) the changes broke nothing: 2738 engine tests passed, the 12 of
+Windows skipped, and the window's 63 end-to-end tests passed. The fault of the probe was there
+too: 17 of the same 40 damaged PDFs were taken for a crash, now none.
 
 ## Consequences
 
