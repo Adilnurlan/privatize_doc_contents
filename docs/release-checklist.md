@@ -412,6 +412,34 @@ The built application was started on 2026-12-29: `/health` ok, engine 0.1.13, of
 sandboxed. Its window was tried only in a browser, not in the application. Not run again:
 FactRuEval, whose texts are not on this computer.
 
+## 0.10.5 (2026-12-31)
+
+BUG-009 of the manual test: a PDF with slight damage, which other programs open, was refused as
+if its reader had crashed. MuPDF's remarks about the damage were taken for a crash; 17 of 40
+invented damaged PDFs were refused that way, now none (those that cannot be read are refused
+for their real reason). Also BUG-010: "№" that OCR read as "Мо" is not taken for a name. The
+engine runs from the source on Windows (ADR 0042); this application is for macOS as before.
+The engine is 0.1.14; no new packages, and the API and the SDKs are those of 0.10.3. The model
+pack is that of 0.1.0, and `scripts/download_models.py` fetches it (ADR 0041).
+
+| File | Size | SHA-256 |
+| --- | --- | --- |
+| `Privacy Engine_0.10.5_aarch64.dmg` | 225 166 109 bytes | `70c2224f4d488a0f5e9ca235bb6e62031f079212111561b5d4ca447a30a913a5` |
+| the packaged engine (`bundle.json`, `bundle_digest`) | 13 946 files | `5c0554b8ca1fc2d91835fc447c94318199bfef9a383dd4371d0a9dbdb3a34711` |
+
+Run for it: pytest, 2738 passed, 12 for Windows skipped; lint and types clean; the licences of
+others; the window's types, 86 unit and 63 end-to-end tests; the TypeScript SDK; Rust, 13
+passed, clippy clean; the bundle, 9 of 9; the SDKs against the packaged engine, 78 of 78; the
+offline check of the packaged application (quick), passed; the signature; damaged documents of
+every format, 1320 cases, none failed. Of the same 300 damaged PDFs 266 are read now (0.10.4:
+177), of 60 damaged JPEGs 55 (36). The benchmarks have the figures of 0.10.4: the corpus 259 of
+259; the held-out split 99.5% precision and recall; the documents, 1057 of 1057 values removed;
+values found on held-out scans, 85.3% on clean pages and 82.3% on poor ones.
+
+The built application was started on 2026-12-31: `/health` ok, engine 0.1.14, offline and
+sandboxed. Its window was tried only in a browser, not in the application. Not run again:
+FactRuEval, whose texts are not on this computer.
+
 ## Afterwards
 
 * Tag the release commit: `git tag -a v0.1.0 -m "MVP 0.1.0"`, then `git push origin v0.1.0`.
