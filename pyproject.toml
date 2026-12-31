@@ -1,6 +1,6 @@
 [project]
 name = "privacy-engine"
-version = "0.1.13"
+version = "0.1.14"
 description = "Local-first PII detection and anonymization engine"
 readme = "README.md"
 license = "AGPL-3.0-only"
