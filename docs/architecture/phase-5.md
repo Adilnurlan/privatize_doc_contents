@@ -259,9 +259,10 @@ Tests:
 
 Decision: [ADR 0027](../adr/0027-packaging.md).
 
-**One change to the plan.** Models are not downloaded. The Kazakh NER model is our own
-ONNX export, and it has no host: the repository is private, and Hugging Face has only
-the PyTorch original. So the models travel as a **model pack**, a file. A computer that
+**One change to the plan.** Models are not downloaded (until 2026-12-30: a script does it now,
+[ADR 0041](../adr/0041-models-download.md)). The Kazakh NER model is our own ONNX export, and
+it had no host then: the repository was private, and Hugging Face has only the PyTorch
+original. So the models travel as a **model pack**, a file. A computer that
 has them makes the pack, and the application installs it. The engine checks every
 file against the hashes this release ships with. Downloading would add network code
 and a host, for the same result. It can be added later as a separate, consented step

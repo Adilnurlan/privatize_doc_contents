@@ -31,9 +31,10 @@ Checked before deciding:
   - the launchers in `bin/` carry the build path in their first line;
   - `.pyc` files record the path they were compiled at.
 * **The models.** The Kazakh NER model is an ONNX export made on this computer
-  (`scripts/export_kazakh_ner.py`, 551 MB). The OCR models are 37 MB. Neither has a
-  host of ours: the repository is private, and the source model on Hugging Face is
-  PyTorch, not the export.
+  (`scripts/export_kazakh_ner.py`, 551 MB). The OCR models are 37 MB. Neither had a
+  host of ours then: the repository was private, and the source model on Hugging Face is
+  PyTorch, not the export. (The repository is public since 2027-01-01, and its release
+  `models-1` holds the pack: [ADR 0041](0041-models-download.md).)
 
 ## Decision
 
