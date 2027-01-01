@@ -33,9 +33,11 @@ You need:
   On Windows 11 the engine works, and the window from the source: see
   [Windows](#windows). Linux was not tried;
 * [uv](https://docs.astral.sh/uv/getting-started/installation/) (it brings the right Python);
-* for the window: [Node.js](https://nodejs.org) 22, [Rust](https://rustup.rs) and Apple's
-  command line tools (`xcode-select --install`);
-* about 3 GB of free disk for the engine and its models, and several more to build the window.
+* for the window: [Node.js](https://nodejs.org) 22. That is enough to open it in a browser; the
+  application also needs [Rust](https://rustup.rs) and Apple's command line tools
+  (`xcode-select --install`);
+* about 3 GB of free disk for the engine and its models, and several more to build the
+  application.
 
 **1. The engine**
 
@@ -70,7 +72,18 @@ uv run privacy-engine process docs/manual-testing/contract.txt -o contract.hidde
 cat contract.hidden.txt
 ```
 
-**5. The window** (in Russian):
+**5. The window** (in Russian). The short way, in your browser:
+
+```bash
+cd apps/desktop && npm install && npm run build:web && cd ../..
+uv run privacy-engine web    # opens the browser; Ctrl+C stops it
+```
+
+The page comes from your own computer and answers only there. But extensions of your browser can
+read it, and so the documents: for real ones take the application, or a browser profile without
+extensions. More: [in a browser](#in-a-browser).
+
+Or as an application, which needs Rust too:
 
 ```bash
 cd apps/desktop
@@ -128,9 +141,10 @@ The other ways to get the models are the same as above. The data folder is
 has letters that Windows' old code page lacks (Kazakh ones on a Russian Windows), Tesseract
 cannot open its models there: `doctor` says so, and what to set.
 
-For the window: [Node.js](https://nodejs.org) 22, [Rust](https://rustup.rs) and Visual Studio
-Build Tools with "Desktop development with C++". Then `cd apps/desktop`, `npm install`,
-`npm run tauri dev`.
+For the window in a browser: [Node.js](https://nodejs.org) 22, then the two commands of step 5
+(in the older PowerShell 5 type them one by one, without `&&`). This way was not tried on Windows
+yet. For the application: also [Rust](https://rustup.rs) and Visual Studio Build Tools with
+"Desktop development with C++". Then `cd apps/desktop`, `npm install`, `npm run tauri dev`.
 
 ## How far it is
 
@@ -304,6 +318,32 @@ Clients that check the engine's proof before sending the token, with no dependen
 Endpoints and security: `docs/architecture/phase-3.md`; threats:
 `docs/adr/0021-threat-model.md`; mappings: `docs/adr/0022-reversible-mappings.md`.
 
+## In a browser
+
+```bash
+cd apps/desktop && npm install && npm run build:web     # once, and after an update
+uv run privacy-engine web                # --port: another port; --no-browser: only the link
+```
+
+The same window as the application's, at `http://127.0.0.1:8766`, with an engine of its own that
+runs as long as the command does. On macOS that engine is in the same sandbox as the
+application's. It can run beside the application.
+
+* The link the command opens works once, within 5 minutes. Enter in the terminal makes a new one:
+  for a second tab, or when the first was closed.
+* A file you choose goes to that engine only, and stays in its memory. So does the result, until
+  you press "Скачать"; then the browser saves it where it saves files. Only a verified result can
+  be fetched, and a change in the review drops it.
+* This engine reads and writes no files by path, so the page can reach only what you gave it.
+* A reload of the page loses the list of documents. They stay in the engine's memory until the
+  command stops.
+* Models are installed with a command, not in the window.
+* **Extensions of the browser can read the page.** No program can prevent that from outside.
+
+Saved mappings are shared with the application. Why it is built so, and what it does not protect
+from: [ADR 0043](docs/adr/0043-window-in-a-browser.md). Tried in Chrome, and in WebKit, the
+engine of Safari.
+
 ## Desktop application
 
 ```bash
@@ -328,7 +368,8 @@ and written only in the home folder, and no document is kept after the applicati
 closes.
 `npm test` runs the interface's unit tests; `npm run e2e` runs the end-to-end tests
 (Playwright, in the installed Chrome, against a real engine of their own; the models
-must be installed; `E2E_BROWSER_CHANNEL=msedge` takes Edge instead). Status and
+must be installed; `E2E_BROWSER_CHANNEL=msedge` takes Edge instead), and the window in a
+browser with the real `privacy-engine web`. Status and
 design: `docs/architecture/phase-3.md`.
 
 ### Building the application (macOS, Apple silicon)
@@ -362,14 +403,14 @@ uv run python scripts/fuzz_documents.py --cases 200   # mutated synthetic docume
 Offline behaviour, checked by the operating system (macOS; `docs/adr/0024-offline-checked-by-the-os.md`):
 
 ```bash
-scripts/verify_offline.sh --quick          # one document per format, about a minute
+scripts/verify_offline.sh --quick          # one document per format, one or two minutes
 scripts/verify_offline.sh --report FILE    # every document; the report as Markdown
 ```
 
 It runs the engine in the application's sandbox profile and checks that the kernel
 refuses connections, datagrams and the name resolver, that the whole workflow (every
-format, OCR, the CLI, the local API) makes no network attempt, and that `lsof` sees
-only loopback. Runtime packages with network code are listed, each with its reason, in
+format, OCR, the CLI, the local API, the window in a browser) makes no network attempt,
+and that `lsof` sees only loopback. Runtime packages with network code are listed, each with its reason, in
 `docs/security/network-code.toml`; a test fails when one is added without review. To
 give the CLI the same wall:
 

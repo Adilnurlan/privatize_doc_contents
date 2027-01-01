@@ -442,3 +442,35 @@ equally closing and opening the application, failed with "address already in use
 `bind()` now sets `SO_REUSEADDR` (on Windows `SO_EXCLUSIVEADDRUSE` instead, where
 `SO_REUSEADDR` would let another program take the port). A second server on the port
 is still refused; both are tested.
+
+## The window in a browser (as built, 2027-01-01)
+
+`privacy-engine web` ([ADR 0043](../adr/0043-window-in-a-browser.md)): the same interface in a
+browser on this computer, without Tauri and Rust.
+
+| Module | Responsibility |
+|---|---|
+| `engine/cli/web.py` | the command: starts the engine as a child, makes the codes, opens the browser |
+| `engine/api/web.py` | the page's files, its policy, `POST /enter` (a code for the token) |
+| `engine/api/server.py` | `serve_web`: the API without paths, the page in front of it, codes from standard input |
+| `apps/desktop/src/platform.ts` | `inBrowser`, set by `npm run build:web` |
+| `apps/desktop/src/api/entry.ts` | the code out of the address, the token in the tab's storage |
+| `apps/desktop/src/api/browser.ts` | a file sent, the output fetched |
+
+In place of `/analyze`, `/process` and `/redact` this engine has:
+
+| Method and path | What |
+|---|---|
+| `POST /upload`, the file as the body, `X-Document`: percent-encoded JSON `{name, entities?, threshold?, allow_degraded?}` | 202, a job and a new document; up to 200 MiB |
+| `POST /export` `{document_id, mode, pending, allow_unsupported, save_mapping, mapping_days}` | 202, export with verification, kept in memory |
+| `GET /documents/{id}/file` | the verified output (`no-store`); 404 after any change of the review |
+
+**Tests.** `tests/api/test_browser.py` (the routes), `tests/security/test_web.py` (the page, the
+code, the processes), `src/api/entry.test.ts` and `browser.test.ts`, and `e2e/browser.spec.ts`:
+the real command and the built page in Chrome, with nothing standing in. It checks the whole way
+of a document, a dropped file, a PDF's pages, the download, a link used twice, a stopped command,
+and after each test that the page asked nothing but the engine and that its policy refused
+nothing. With the policy refusing pictures, or an old output still offered after a change of
+settings, the tests failed, as they should. `scripts/verify_offline.py` runs the command too.
+
+**Not checked:** Windows; Safari itself (the tests passed in WebKit, its engine).
