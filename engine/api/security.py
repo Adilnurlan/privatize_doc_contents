@@ -13,7 +13,9 @@
 * **Guard.** Only ``Host: 127.0.0.1:<port>`` or ``localhost:<port>`` is served (a web
   page that rebinds its own domain to 127.0.0.1 sends its own host name), only listed
   ``Origin`` values are accepted (a page in a browser always sends one), and request
-  bodies are small JSON (documents are read from disk, never uploaded).
+  bodies are small JSON: documents are read from disk. Only an engine made for a browser
+  (ADR 0043) takes one as the body of a request, on one route, up to the size a file on
+  disk may have.
 * **Paths.** A client names files by absolute path. A path is allowed only inside the
   allowed roots (by default the user's home directory), after resolving symbolic links,
   and never inside a hidden directory (``~/.ssh``), the application data directory
@@ -41,13 +43,14 @@ from urllib.parse import parse_qs
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from engine.api.errors import ApiError
+from engine.core.pipeline.files import MAX_SOURCE_BYTES
 from engine.paths import (
     UnsafeFolderError,
     app_data_dir,
     create_private,
     open_to_others,
     private_dir,
-    replace_file,
+    replace_private,
 )
 
 __all__ = [
@@ -55,6 +58,7 @@ __all__ = [
     "HANDSHAKE_PATH",
     "MAX_BODY_BYTES",
     "TOKEN_FILE",
+    "UPLOAD_PATH",
     "PathPolicy",
     "RequestGuard",
     "TokenFileError",
@@ -67,6 +71,7 @@ __all__ = [
 
 TOKEN_FILE = "api-token"  # noqa: S105 - a file name, not a secret
 MAX_BODY_BYTES = 1 * 2**20
+UPLOAD_PATH = "/api/v1/upload"
 _DRIVE = re.compile(r"[A-Za-z]:")
 # The origins of a Tauri 2 window on macOS / Linux and on Windows.
 DEFAULT_ORIGINS = ("tauri://localhost", "http://tauri.localhost", "https://tauri.localhost")
@@ -119,15 +124,7 @@ def new_token(directory: Path | None = None) -> tuple[str, Path]:
     directory = _private_directory(directory or app_data_dir())
     path = directory / TOKEN_FILE
     token = secrets.token_urlsafe(32)
-    temporary = directory / f".{TOKEN_FILE}.{secrets.token_hex(8)}"
-    fd = create_private(temporary)
-    try:
-        with os.fdopen(fd, "w", encoding="ascii") as handle:
-            handle.write(token + "\n")
-        replace_file(temporary, path)  # replaces a link itself, never what it points to
-    except BaseException:
-        temporary.unlink(missing_ok=True)
-        raise
+    replace_private(path, token + "\n")
     return token, path
 
 
@@ -188,9 +185,16 @@ class RequestGuard:
     """
 
     def __init__(
-        self, app: ASGIApp, *, token: str, port: int, origins: Iterable[str] = DEFAULT_ORIGINS
+        self,
+        app: ASGIApp,
+        *,
+        token: str,
+        port: int,
+        origins: Iterable[str] = DEFAULT_ORIGINS,
+        uploads: bool = False,
     ) -> None:
         self.app = app
+        self.uploads = uploads
         self.token = token.encode()
         self.hosts = {f"127.0.0.1:{port}".encode(), f"localhost:{port}".encode()}
         self.origins = {o.encode() for o in check_origins(origins)}
@@ -229,8 +233,10 @@ class RequestGuard:
             await _respond(send, 401, "unauthorized", "A valid token is required.", origin)
             return
 
+        uploaded = self.uploads and scope["path"] == UPLOAD_PATH
+        limit = MAX_SOURCE_BYTES if uploaded else MAX_BODY_BYTES
         lengths = headers.get(b"content-length", [])
-        if any(not v.isdigit() or int(v) > MAX_BODY_BYTES for v in lengths):
+        if any(not v.isdigit() or int(v) > limit for v in lengths):
             await _respond(send, 413, "body_too_large", "The request body is too large.", origin)
             return
 
@@ -241,7 +247,7 @@ class RequestGuard:
             message = await receive()
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
-                if received > MAX_BODY_BYTES:
+                if received > limit:
                     raise ApiError(413, "body_too_large", "The request body is too large.")
             return message
 

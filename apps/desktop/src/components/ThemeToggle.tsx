@@ -3,6 +3,7 @@ import { useColorScheme } from "@mui/joy/styles";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect } from "react";
 
+import { inBrowser } from "../platform";
 import { t } from "../strings";
 
 const SUN =
@@ -19,6 +20,7 @@ export function ThemeToggle() {
   // The frame is the system's, not the page's: it is told separately. If it refuses,
   // only the title bar keeps its colour.
   useEffect(() => {
+    if (inBrowser) return;
     getCurrentWindow().setTheme(dark ? "dark" : "light").catch(() => undefined);
   }, [dark]);
 

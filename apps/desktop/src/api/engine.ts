@@ -1,8 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 
+import { inBrowser } from "../platform";
+import { t } from "../strings";
 import { client, engineExitCode } from "./client";
-import { EngineError } from "./sdk";
+import { NO_ENTRY } from "./entry";
+import { EngineError, HandshakeFailed, Unauthorized } from "./sdk";
 import type { Health } from "./types";
 
 export type EngineState =
@@ -25,8 +28,18 @@ async function engineState(): Promise<EngineState> {
     if (error instanceof EngineError && error.code === "engine_unavailable") {
       return { kind: "unavailable", message: error.message };
     }
-    return { kind: "starting" };
+    const message = inBrowser ? missingInBrowser(error) : null;
+    return message === null ? { kind: "starting" } : { kind: "unavailable", message };
   }
+}
+
+/** In a browser the engine gave this page out, so it is not starting: it was stopped, or
+ * started again since, with another token. */
+function missingInBrowser(error: unknown): string | null {
+  if (error instanceof HandshakeFailed || error instanceof Unauthorized) return t.web.noEntry;
+  if (!(error instanceof EngineError)) return null;
+  if (error.code === NO_ENTRY) return t.web.noEntry;
+  return error.code === "engine_unreachable" ? t.web.stopped : null;
 }
 
 /** The engine's state: polled every second while it starts, then every 15 seconds. */

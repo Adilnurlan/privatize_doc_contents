@@ -1,4 +1,5 @@
-"""Run the local API: ``privacy-engine serve``.
+"""Run the local API: ``privacy-engine serve``, and the window in a browser with it
+(``privacy-engine web``, ADR 0043).
 
 The socket is bound here, to 127.0.0.1 only, before uvicorn sees it: there is no option
 to listen on another address. Network access stays blocked for the process (the guard
@@ -8,27 +9,31 @@ and its own logging setup are off: the engine's scrubbing log handler is the onl
 
 from __future__ import annotations
 
+import secrets
 import socket
 import sys
 import threading
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import BinaryIO
 
 import uvicorn
-from fastapi import FastAPI
+from starlette.types import ASGIApp
 
 from engine.api.app import create_app
 from engine.api.security import DEFAULT_ORIGINS, PathPolicy, new_token
 from engine.api.service import AnalyzerFactory, Engine
+from engine.api.web import Entry, WebWindow, read_page
 
-__all__ = ["DEFAULT_PORT", "HOST", "bind", "serve", "server_config"]
+__all__ = ["DEFAULT_PORT", "HOST", "WEB_PORT", "bind", "serve", "serve_web", "server_config"]
 
 HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
+# Not the application's: both may run. Fixed, as a browser keeps settings by address.
+WEB_PORT = 8766
 
 
-def server_config(app: FastAPI) -> uvicorn.Config:
+def server_config(app: ASGIApp) -> uvicorn.Config:
     """No logging setup, no access log, no server or date header, no proxy headers."""
     return uvicorn.Config(
         app,
@@ -94,6 +99,52 @@ def serve(
     finally:
         engine.shutdown()
         sock.close()
+
+
+def serve_web(
+    *,
+    page: Path,
+    control: BinaryIO,
+    ready: Callable[[], None],
+    port: int = WEB_PORT,
+    analyzer_factory: AnalyzerFactory | None = None,
+) -> None:
+    """The window for a browser. ``control`` is the pipe of the command that started this
+    process: each line on it is a code that opens the window once, and its end stops the
+    server. ``ready`` is called when the port is held and a code can be given.
+
+    The token is made here and stays in memory: the one in the data folder belongs to an
+    engine started by :func:`serve`, which may be running."""
+    files = read_page(page)
+    sock = bind(port)
+    bound = sock.getsockname()[1]
+    token = secrets.token_urlsafe(32)
+    entry = Entry()
+    engine = Engine(analyzer_factory)
+    api = create_app(
+        engine, token=token, port=bound, origins=(f"http://{HOST}:{bound}",), browser=True
+    )
+    window = WebWindow(api, page=files, entry=entry, token=token, port=bound)
+    server = uvicorn.Server(server_config(window))
+    threading.Thread(
+        target=_take_codes, args=(control, entry, server), name="parent-watch", daemon=True
+    ).start()
+    try:
+        ready()
+        server.run(sockets=[sock])
+    finally:
+        engine.shutdown()
+        sock.close()
+
+
+def _take_codes(stream: BinaryIO, entry: Entry, server: uvicorn.Server) -> None:
+    try:
+        while line := stream.readline(256):
+            if code := line.strip().decode("ascii", errors="ignore"):
+                entry.allow(code)
+    except OSError:
+        pass
+    server.should_exit = True
 
 
 def _stop_at_eof(stream: BinaryIO, server: uvicorn.Server) -> None:

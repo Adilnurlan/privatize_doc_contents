@@ -127,6 +127,9 @@ the code; tests of the fixes cover them.
 The library that reads QR codes, added in 0.1.8, is native code on untrusted pictures: it
 runs only in a child process with limits (the same record).
 
+The window in a browser (`privacy-engine web`, 2027) adds ways in, and a browser's extensions,
+which nothing here can stop: [ADR 0043](0043-window-in-a-browser.md) lists them.
+
 The audit of what steps 5 to 7 added (the SDKs, the model pack, the packaged engine) is
 in `docs/security/mvp-security-report.md`.
 

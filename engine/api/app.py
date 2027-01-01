@@ -24,6 +24,13 @@
     DELETE /api/v1/mappings/{id}
     DELETE /api/v1/mappings                     every mapping, and the key
 
+For a browser (``browser=True``, ADR 0043) ``analyze``, ``redact`` and ``process``, which
+take paths, are not there. In their place:
+
+    POST   /api/v1/upload                       -> job (a new document: its bytes)
+    POST   /api/v1/export                       -> job (as redact, kept in memory)
+    GET    /api/v1/documents/{id}/file          the output of that export
+
 Every request passes :class:`engine.api.security.RequestGuard` first. Responses that
 hold document content are ``Cache-Control: no-store``. FastAPI's own telemetry is off,
 and there are no interactive docs (they load scripts from a CDN).
@@ -37,12 +44,14 @@ from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Annotated
+from urllib.parse import unquote
 from uuid import UUID
 
 from fastapi import FastAPI, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.telemetry import TelemetryConfig
+from starlette.concurrency import run_in_threadpool
 
 from engine import __version__
 from engine.api.errors import ApiError
@@ -58,6 +67,7 @@ from engine.api.schemas import (
     DocumentView,
     EntitiesView,
     ErrorView,
+    ExportToMemoryRequest,
     HealthView,
     JobAccepted,
     JobView,
@@ -77,8 +87,9 @@ from engine.api.schemas import (
     RestoreRequest,
     RestoreView,
     Scope,
+    UploadOptions,
 )
-from engine.api.security import DEFAULT_ORIGINS, PathPolicy, RequestGuard
+from engine.api.security import DEFAULT_ORIGINS, UPLOAD_PATH, PathPolicy, RequestGuard
 from engine.api.service import DocumentState, DocumentStatus, Engine, ExportRequest, Job
 from engine.config import EngineSettings
 from engine.core.anonymization.mapping import restore as restore_text
@@ -95,7 +106,7 @@ from engine.models.registry import KAZAKH_NER, model_state, models_dir
 from engine.ocr.images import ImageError
 from engine.ocr.tesseract import MODEL_DIRECTORY, find_tesseract
 from engine.offline import blocked_attempts, is_network_blocked
-from engine.parsers.base import DocumentError
+from engine.parsers.base import DocumentError, SourceFile
 from engine.sandbox import process_sandboxed
 from engine.storage.mappings import (
     MappingInfo,
@@ -109,6 +120,7 @@ __all__ = ["create_app"]
 logger = logging.getLogger(__name__)
 
 PREFIX = "/api/v1"
+UPLOAD_HEADER = "x-document"
 _NO_STORE = {"Cache-Control": "no-store"}
 _TELEMETRY_OFF: TelemetryConfig = {
     "tracing": False,
@@ -127,8 +139,8 @@ def create_app(
     port: int,
     paths: PathPolicy | None = None,
     origins: Iterable[str] = DEFAULT_ORIGINS,
+    browser: bool = False,
 ) -> FastAPI:
-    paths = paths or PathPolicy()
     app = FastAPI(
         title="privacy-engine local API",
         version=__version__,
@@ -137,7 +149,9 @@ def create_app(
         openapi_url=f"{PREFIX}/openapi.json",
         telemetry=_TELEMETRY_OFF,
     )
-    app.add_middleware(RequestGuard, token=token, port=port, origins=tuple(origins))
+    app.add_middleware(
+        RequestGuard, token=token, port=port, origins=tuple(origins), uploads=browser
+    )
 
     @app.exception_handler(ApiError)
     async def api_error(_request: Request, error: ApiError) -> JSONResponse:
@@ -178,42 +192,10 @@ def create_app(
             ),
         )
 
-    @app.post(f"{PREFIX}/analyze", status_code=202)
-    def analyze(body: AnalyzeRequest) -> JobAccepted:
-        source = paths.input_file(body.path)
-        return _accepted(engine.analyze(source, _settings(body)))
-
-    @app.post(f"{PREFIX}/process", status_code=202)
-    def process(body: ProcessRequest) -> JobAccepted:
-        _check_mapping(body)
-        source = paths.input_file(body.path)
-        output = paths.output_file(body.output_path, source=source, overwrite=body.overwrite)
-        export = ExportRequest(
-            output,
-            body.mode,
-            PendingPolicy.REDACT,
-            body.allow_unsupported,
-            body.overwrite,
-            body.save_mapping,
-            body.mapping_days,
-        )
-        return _accepted(engine.process(source, _settings(body), export))
-
-    @app.post(f"{PREFIX}/redact", status_code=202)
-    def redact(body: RedactRequest) -> JobAccepted:
-        _check_mapping(body)
-        state = engine.document(body.document_id)
-        output = paths.output_file(body.output_path, source=state.source, overwrite=body.overwrite)
-        export = ExportRequest(
-            output,
-            body.mode,
-            body.pending,
-            body.allow_unsupported,
-            body.overwrite,
-            body.save_mapping,
-            body.mapping_days,
-        )
-        return _accepted(engine.redact(state.id, export))
+    if browser:
+        _browser_routes(app, engine)
+    else:
+        _path_routes(app, engine, paths or PathPolicy())
 
     @app.get(f"{PREFIX}/mappings")
     def mappings(response: Response) -> MappingsView:
@@ -300,7 +282,7 @@ def create_app(
                 else:
                     set_status(analysis, decision.entity_id, decision.status, decision.replacement)
                     changed += 1
-            state.report = None  # stale
+            state.changed()
             return DecisionsResult(changed=changed)
 
     @app.post(f"{PREFIX}/documents/{{document_id}}/manual")
@@ -315,7 +297,7 @@ def create_app(
                 added = add_manual_entity(loaded.document, analysis, body.value, body.entity_type)
             except ValueError:
                 raise ApiError(400, "empty_value", "The value is empty.") from None
-            state.report = None
+            state.changed()
             return ManualEntityResult(added=added)
 
     @app.get(f"{PREFIX}/documents/{{document_id}}/layout")
@@ -443,7 +425,7 @@ def create_app(
             if len({area.id for area in body.areas}) != len(body.areas):
                 raise ApiError(400, "duplicate_area", "Two areas have the same id.")
             analysis.areas = list(body.areas)
-            state.report = None
+            state.changed()
             return AreasView(areas=list(analysis.areas))
 
     @app.get(f"{PREFIX}/documents/{{document_id}}/report")
@@ -457,7 +439,97 @@ def create_app(
     return app
 
 
-def _check_mapping(body: ProcessRequest | RedactRequest) -> None:
+def _path_routes(app: FastAPI, engine: Engine, paths: PathPolicy) -> None:
+    """Documents by their paths on this computer, as the policy allows."""
+
+    @app.post(f"{PREFIX}/analyze", status_code=202)
+    def analyze(body: AnalyzeRequest) -> JobAccepted:
+        source = paths.input_file(body.path)
+        return _accepted(engine.analyze(source, _settings(body)))
+
+    @app.post(f"{PREFIX}/process", status_code=202)
+    def process(body: ProcessRequest) -> JobAccepted:
+        _check_mapping(body)
+        source = paths.input_file(body.path)
+        output = paths.output_file(body.output_path, source=source, overwrite=body.overwrite)
+        export = ExportRequest(
+            output,
+            body.mode,
+            PendingPolicy.REDACT,
+            body.allow_unsupported,
+            body.overwrite,
+            body.save_mapping,
+            body.mapping_days,
+        )
+        return _accepted(engine.process(source, _settings(body), export))
+
+    @app.post(f"{PREFIX}/redact", status_code=202)
+    def redact(body: RedactRequest) -> JobAccepted:
+        _check_mapping(body)
+        state = engine.document(body.document_id)
+        output = paths.output_file(body.output_path, source=state.source, overwrite=body.overwrite)
+        export = ExportRequest(
+            output,
+            body.mode,
+            body.pending,
+            body.allow_unsupported,
+            body.overwrite,
+            body.save_mapping,
+            body.mapping_days,
+        )
+        return _accepted(engine.redact(state.id, export))
+
+
+def _browser_routes(app: FastAPI, engine: Engine) -> None:
+    """Documents sent by a browser and their outputs, in memory only (ADR 0043): a page
+    can name no path, so it reads and writes nothing it was not given."""
+
+    @app.post(UPLOAD_PATH, status_code=202)
+    async def upload(request: Request) -> JobAccepted:
+        options = _upload_options(request.headers.getlist(UPLOAD_HEADER))
+        settings = _settings(options)
+        data = await request.body()  # the guard limits it
+        source = await run_in_threadpool(SourceFile, options.name, data)
+        return _accepted(engine.analyze(source, settings))
+
+    @app.post(f"{PREFIX}/export", status_code=202)
+    def export(body: ExportToMemoryRequest) -> JobAccepted:
+        _check_mapping(body)
+        request = ExportRequest(
+            None,
+            body.mode,
+            body.pending,
+            body.allow_unsupported,
+            False,
+            body.save_mapping,
+            body.mapping_days,
+        )
+        return _accepted(engine.redact(body.document_id, request))
+
+    @app.get(f"{PREFIX}/documents/{{document_id}}/file")
+    def output(document_id: UUID) -> Response:
+        state = engine.document(document_id)
+        with state.lock:
+            data = state.output
+        if data is None:
+            raise ApiError(404, "output_not_found", "There is no output of this review.")
+        return Response(
+            data,
+            media_type="application/octet-stream",
+            headers={**_NO_STORE, "X-Content-Type-Options": "nosniff"},
+        )
+
+
+def _upload_options(headers: list[str]) -> UploadOptions:
+    """The ``X-Document`` header: JSON, percent-encoded, as a header holds no Cyrillic."""
+    try:
+        (header,) = headers
+        return UploadOptions.model_validate_json(unquote(header, errors="strict"))
+    except ValueError:  # pydantic's is one; its text may hold the name
+        raise ApiError(422, "invalid_request", "The request is not valid.") from None
+
+
+def _check_mapping(body: ProcessRequest | RedactRequest | ExportToMemoryRequest) -> None:
     if body.save_mapping and body.mode is not AnonymizationMode.PLACEHOLDER:
         raise ApiError(
             400, "mapping_needs_placeholders", "Only placeholders can be reversed, not a blackout."
@@ -491,7 +563,7 @@ def _mapping_view(info: MappingInfo) -> MappingView:
     )
 
 
-def _settings(body: AnalyzeRequest | ProcessRequest) -> EngineSettings:
+def _settings(body: AnalyzeRequest | ProcessRequest | UploadOptions) -> EngineSettings:
     values: dict[str, object] = {"allow_degraded": body.allow_degraded}
     if body.entities is not None:
         unknown = set(body.entities) - BUILTIN_ENTITY_TYPES

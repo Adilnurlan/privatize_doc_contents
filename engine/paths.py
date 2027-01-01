@@ -4,6 +4,7 @@ keeps them to that user: modes and owners on POSIX, access control lists on Wind
 from __future__ import annotations
 
 import os
+import secrets
 import sys
 import time
 from pathlib import Path
@@ -18,6 +19,7 @@ __all__ = [
     "open_to_others",
     "private_dir",
     "replace_file",
+    "replace_private",
 ]
 
 HOME_ENV = "PRIVACY_ENGINE_HOME"
@@ -76,6 +78,19 @@ def create_private(path: Path) -> int:
             path.unlink(missing_ok=True)
             raise
     return fd
+
+
+def replace_private(path: Path, text: str) -> None:
+    """A file that only this user may open, in place of the one there was."""
+    temporary = path.with_name(f".{path.name}.{secrets.token_hex(8)}")
+    fd = create_private(temporary)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        replace_file(temporary, path)  # replaces a link itself, never what it points to
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
 
 
 def open_to_others(path: Path, info: os.stat_result) -> bool:

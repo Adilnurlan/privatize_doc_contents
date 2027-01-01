@@ -7,7 +7,7 @@ import Typography from "@mui/joy/Typography";
 import { useCallback, useState } from "react";
 
 import { errorBody } from "./api/client";
-import { analyze, removeDocument } from "./api/documents";
+import { analyze, removeDocument, type Source } from "./api/documents";
 import { useEngine } from "./api/engine";
 import { Dashboard } from "./components/Dashboard";
 import type { Upload } from "./components/DocumentCard";
@@ -53,17 +53,18 @@ export default function App() {
   }, []);
 
   const addFiles = useCallback(
-    (paths: string[]) => {
+    (sources: Source[]) => {
       // Files are taken only while the engine is ready.
       const defaults = engine.kind === "ready" ? engine.health.default_entity_types : [];
       const entities = categories(settings, defaults);
-      for (const path of paths) {
+      for (const source of sources) {
+        const path = typeof source === "string" ? source : source.name;
         const key = crypto.randomUUID();
         setUploads((list) => [
           { key, path, name: fileName(path), jobId: null, documentId: null, error: null },
           ...list,
         ]);
-        analyze(path, entities).then(
+        analyze(source, entities).then(
           (accepted) => update(key, { jobId: accepted.job_id, documentId: accepted.document_id }),
           (error: unknown) => update(key, { error: errorBody(error) }),
         );

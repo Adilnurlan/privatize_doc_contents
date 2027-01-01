@@ -48,3 +48,4 @@ not by editing it. Phase write-ups (`docs/architecture/`) describe what was buil
 | [0040](0040-id-card-numbers.md) | Numbers of ID cards: more labels, groups of digits, and far from the label | Accepted |
 | [0041](0041-models-download.md) | The models can be downloaded from a release of the project: by a script, not by the engine | Accepted |
 | [0042](0042-engine-on-windows.md) | The engine on Windows: access control lists, the guard, child processes; no wall of the system yet | Accepted |
+| [0043](0043-window-in-a-browser.md) | The window in a browser on this computer: files sent to the engine and back in memory, a code that works once | Accepted |

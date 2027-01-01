@@ -9,6 +9,7 @@
     privacy-engine mappings list | delete ID | delete-all --yes
     privacy-engine models pack FILE | install FILE   # the models that do not ship with the app
     privacy-engine serve    [--port 8765] [--allow-dir DIR]  # the local API, 127.0.0.1 only
+    privacy-engine web      [--port 8766]            # the window in a browser, 127.0.0.1 only
 
 ``anonymize`` and ``process`` print a report (inspected, found, not inspected, changed,
 verification); ``--report FILE`` also writes it as JSON, without any values.
@@ -959,6 +960,66 @@ def serve(
         raise typer.Exit(EXIT_ERROR) from None
     except OSError as error:
         _err(f"error: cannot listen on 127.0.0.1:{port}: {error.strerror}")
+        raise typer.Exit(EXIT_ERROR) from None
+
+
+@app.command()
+def web(
+    port: Annotated[int, typer.Option(min=1, max=65535, help="Port on 127.0.0.1")] = 8766,
+    browser: Annotated[
+        bool, typer.Option(help="Open the browser, or only print the address.")
+    ] = True,
+    page: Annotated[
+        Path | None,
+        typer.Option(file_okay=False, help="Another folder with the built page.", hidden=True),
+    ] = None,
+) -> None:
+    """Open the window in a browser on this computer, with an engine of its own. Files you
+    choose there go to that engine only and stay in memory. Extensions of the browser can
+    read the page: for real documents the application is the better choice."""
+    from engine.cli.web import built_page, run_web
+    from engine.paths import UnsafeFolderError
+
+    page = page or built_page()
+    if not (page / "index.html").is_file():
+        _err(
+            "error: the page for a browser is not built. With Node.js 22, in apps/desktop: "
+            "npm install, then npm run build:web (README.md)"
+        )
+        raise typer.Exit(EXIT_ERROR)
+    try:
+        code = run_web(page=page.resolve(), port=port, open_browser=browser, say=_err)
+    except UnsafeFolderError as error:
+        _err(f"error: {error}")
+        raise typer.Exit(EXIT_ERROR) from None
+    raise typer.Exit(code)
+
+
+@app.command("web-engine", hidden=True)
+def web_engine(
+    port: Annotated[int, typer.Option(min=1, max=65535)],
+    page: Annotated[Path, typer.Option(file_okay=False)],
+) -> None:
+    """The engine of ``web``, which starts it: codes come on standard input, and its end
+    stops the engine."""
+    from engine.api.server import serve_web
+    from engine.api.web import PageNotBuilt
+    from engine.cli.web import READY
+
+    def ready() -> None:
+        sys.stdout.buffer.write(READY + b"\n")
+        sys.stdout.buffer.flush()
+
+    try:
+        serve_web(page=page, control=sys.stdin.buffer, ready=ready, port=port)
+    except PageNotBuilt as error:
+        _err(f"error: {error}")
+        raise typer.Exit(EXIT_ERROR) from None
+    except OSError as error:
+        _err(
+            f"error: cannot listen on 127.0.0.1:{port}: {error.strerror}. If the window is "
+            "open in another terminal, press Enter there; or choose another --port."
+        )
         raise typer.Exit(EXIT_ERROR) from None
 
 

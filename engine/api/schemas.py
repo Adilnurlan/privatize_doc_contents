@@ -28,6 +28,7 @@ __all__ = [
     "DocumentView",
     "EntitiesView",
     "ErrorView",
+    "ExportToMemoryRequest",
     "HealthView",
     "JobAccepted",
     "JobView",
@@ -44,6 +45,7 @@ __all__ = [
     "RedactRequest",
     "RestoreRequest",
     "RestoreView",
+    "UploadOptions",
 ]
 
 # Each area is checked against its page after an export: more would never be drawn by hand.
@@ -69,22 +71,40 @@ class AnalyzeRequest(_Detection):
     path: Path
 
 
+class UploadOptions(_Detection):
+    """What comes with a file sent by a browser (ADR 0043), in the ``X-Document`` header.
+    The name is for display and for the format only: it is never used as a path."""
+
+    name: str = Field(max_length=255, pattern=r"^[^\x00-\x1f\x7f/\\]+$")
+
+
 class _Export(_Request):
-    output_path: Path
     mode: AnonymizationMode = AnonymizationMode.PLACEHOLDER
     allow_unsupported: bool = False
-    overwrite: bool = False
     # Keep what the placeholders stand for in the encrypted store (placeholder mode).
     save_mapping: bool = False
     mapping_days: int = Field(default=DEFAULT_DAYS, ge=1, le=MAX_DAYS)
 
 
-class RedactRequest(_Export):
+class _ToFile(_Export):
+    output_path: Path
+    overwrite: bool = False
+
+
+class _Reviewed(_Export):
     document_id: UUID
     pending: PendingPolicy = PendingPolicy.REDACT
 
 
-class ProcessRequest(_Export, _Detection):
+class RedactRequest(_Reviewed, _ToFile):
+    """Export a reviewed document to a file on disk."""
+
+
+class ExportToMemoryRequest(_Reviewed):
+    """Export a reviewed document for a browser to fetch (ADR 0043)."""
+
+
+class ProcessRequest(_ToFile, _Detection):
     """Analyze and export in one job, without review: every detection is replaced."""
 
     path: Path
@@ -210,6 +230,7 @@ class DocumentView(BaseModel):
     suggestions: int = 0
     warnings: list[ProcessingWarning] = []
     has_report: bool = False
+    # An output for a browser to fetch, of the review as it is now (ADR 0043).
 
 
 class EntitiesView(BaseModel):

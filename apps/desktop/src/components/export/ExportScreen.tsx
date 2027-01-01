@@ -12,11 +12,13 @@ import { useQueryClient } from "@tanstack/react-query";
 import { save } from "@tauri-apps/plugin-dialog";
 import { useEffect, useState } from "react";
 
+import { download } from "../../api/browser";
 import { errorBody } from "../../api/client";
 import { redact, useDocument, useJob, useReport } from "../../api/documents";
 import { useEntities } from "../../api/review";
 import type { ApiErrorBody } from "../../api/types";
 import { extension, suggestedOutput } from "../../paths";
+import { inBrowser } from "../../platform";
 import { counts } from "../../review/model";
 import type { Mode, PendingPolicy, Settings } from "../../settings";
 import { errorText, t } from "../../strings";
@@ -74,9 +76,14 @@ function Export({ documentId, source, settings, onReview }: ExportProps) {
   const [allowUnsupported, setAllowUnsupported] = useState(false);
   // Off by default: a mapping is kept only when the person asks for it (ADR 0022).
   const [saveMapping, setSaveMapping] = useState(false);
-  const [output, setOutput] = useState<string | null>(null);
+  // In a browser only the name is ours: the browser decides where files go.
+  const [output, setOutput] = useState<string | null>(inBrowser ? suggestedOutput(source) : null);
   const [jobId, setJobId] = useState<string | null>(null);
   const [refused, setRefused] = useState<ApiErrorBody | null>(null);
+  // In a browser the output is not saved yet when the export ends. It is offered only while
+  // the screen shows the settings it was made with.
+  const shown = JSON.stringify([mode, pending, allowUnsupported]);
+  const [madeWith, setMadeWith] = useState(shown);
 
   const job = useJob(jobId);
   const running = jobId !== null && (job.data === undefined || job.data.stage !== "done");
@@ -124,6 +131,7 @@ function Export({ documentId, source, settings, onReview }: ExportProps) {
   const run = () => {
     if (output === null) return;
     setRefused(null);
+    setMadeWith(shown);
     // The system's save dialog has asked before replacing an existing file.
     redact(documentId, {
       output_path: output,
@@ -139,8 +147,18 @@ function Export({ documentId, source, settings, onReview }: ExportProps) {
     );
   };
 
+  const fetchOutput = () => {
+    setRefused(null);
+    download(documentId, output ?? suggestedOutput(source)).catch((error: unknown) =>
+      setRefused(errorBody(error)),
+    );
+  };
+
   const failure = refused ?? job.data?.error ?? (job.error ? errorBody(job.error) : null);
-  const written = job.data?.status === "succeeded" && job.data.written === true;
+  const written =
+    job.data?.status === "succeeded" &&
+    job.data.written === true &&
+    (!inBrowser || madeWith === shown);
 
   return (
     <Stack spacing={2}>
@@ -208,19 +226,27 @@ function Export({ documentId, source, settings, onReview }: ExportProps) {
               : t.export.saveMappingBlackout}
           </Typography>
         </Stack>
-        <Typography level="title-sm">{t.export.output}</Typography>
-        <Stack direction="row" spacing={1} alignItems="center">
-          <Typography
-            level="body-sm"
-            sx={{ flex: 1, wordBreak: "break-all" }}
-            data-testid="export-output"
-          >
-            {output ?? t.export.notChosen}
+        {inBrowser ? (
+          <Typography level="body-sm" sx={{ wordBreak: "break-word" }} data-testid="export-output">
+            {t.web.output(output ?? "")}
           </Typography>
-          <Button size="sm" variant="outlined" disabled={running} onClick={() => void choose()}>
-            {t.export.choose}
-          </Button>
-        </Stack>
+        ) : (
+          <>
+            <Typography level="title-sm">{t.export.output}</Typography>
+            <Stack direction="row" spacing={1} alignItems="center">
+              <Typography
+                level="body-sm"
+                sx={{ flex: 1, wordBreak: "break-all" }}
+                data-testid="export-output"
+              >
+                {output ?? t.export.notChosen}
+              </Typography>
+              <Button size="sm" variant="outlined" disabled={running} onClick={() => void choose()}>
+                {t.export.choose}
+              </Button>
+            </Stack>
+          </>
+        )}
         {sameAsSource && <Typography level="body-sm" color="danger">{t.export.sameFile}</Typography>}
         <Stack direction="row">
           <Button disabled={blocked} loading={running} onClick={run}>{t.export.run}</Button>
@@ -238,7 +264,7 @@ function Export({ documentId, source, settings, onReview }: ExportProps) {
       {written && (
         <Alert color="success" data-testid="export-done">
           <Stack spacing={0.5}>
-            <Typography level="title-sm">{t.export.done}: {output}</Typography>
+            <Typography level="title-sm">{inBrowser ? t.web.done : t.export.done}: {output}</Typography>
             <Typography level="body-sm">{t.export.doneHint}</Typography>
             {job.data?.mapping_id != null && (
               <Typography level="body-sm" data-testid="export-mapping">
@@ -248,12 +274,17 @@ function Export({ documentId, source, settings, onReview }: ExportProps) {
             {allowUnsupported && blocking.length > 0 && (
               <Typography level="body-sm" color="danger">{t.export.doneUnsupported}</Typography>
             )}
+            {inBrowser && (
+              <Stack direction="row" sx={{ pt: 0.5 }}>
+                <Button size="sm" color="success" onClick={fetchOutput}>{t.web.download}</Button>
+              </Stack>
+            )}
           </Stack>
         </Alert>
       )}
       {failure !== null && !running && (
         <Alert color="danger" data-testid="export-failed">
-          {t.export.failed}: {errorText(failure.code, failure.message)}
+          {inBrowser ? t.web.failed : t.export.failed}: {errorText(failure.code, failure.message)}
         </Alert>
       )}
       {hasReport && report.data !== undefined && <ReportView report={report.data} />}

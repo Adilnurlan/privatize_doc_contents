@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from fastapi.testclient import TestClient
 
@@ -44,6 +46,20 @@ class Api:
     def get(self, path: str) -> Any:
         return self.client.get(f"/api/v1{path}", headers=AUTH)
 
+    def upload(self, name: str, data: bytes, **options: Any) -> Any:
+        """As a browser sends a file (ADR 0043)."""
+        document = quote(json.dumps({"name": name, **options}, ensure_ascii=False))
+        return self.client.post(
+            "/api/v1/upload",
+            content=data,
+            headers={**AUTH, "X-Document": document, "Content-Type": "application/octet-stream"},
+        )
+
+    def uploaded(self, name: str = "a.txt", text: str = TEXT) -> str:
+        accepted = self.upload(name, text.encode()).json()
+        assert self.wait(accepted["job_id"])["status"] == "succeeded"
+        return accepted["document_id"]
+
     def wait(self, job_id: str, timeout: float = 30.0) -> dict[str, Any]:
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
@@ -70,4 +86,12 @@ def make_api(root: Path) -> Api:
         paths=PathPolicy((root,), denied=(root / "appdata",)),
         origins=("tauri://localhost", "http://localhost:1420"),
     )
+    return Api(TestClient(app, base_url=BASE), root.resolve(), engine)
+
+
+def make_browser_api(root: Path) -> Api:
+    """The API of ``privacy-engine web``: documents are sent, no paths are taken."""
+    root.mkdir(parents=True, exist_ok=True)
+    engine = Engine(deterministic)
+    app = create_app(engine, token=TOKEN, port=PORT, origins=(BASE,), browser=True)
     return Api(TestClient(app, base_url=BASE), root.resolve(), engine)

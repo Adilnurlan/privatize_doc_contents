@@ -19,6 +19,7 @@ import { installModels } from "../../api/engine";
 import { deleteAllMappings, useRefreshMappings } from "../../api/mappings";
 import type { Health } from "../../api/types";
 import { modelLines } from "../../models";
+import { inBrowser } from "../../platform";
 import { OTHER } from "../../review/model";
 import { categories, mappingDays, type Mode, type PendingPolicy, type Settings } from "../../settings";
 import { entityName, errorText, t } from "../../strings";
@@ -116,7 +117,7 @@ export function SettingsScreen({ settings, onChange, health, types, onEngineRest
         <Typography level="title-md">{t.settings.languages}</Typography>
         <Typography level="body-sm">{t.settings.languagesText}</Typography>
         <Typography level="title-md">{t.settings.storage}</Typography>
-        <Typography level="body-sm">{t.settings.storageText}</Typography>
+        <Typography level="body-sm">{inBrowser ? t.web.storage : t.settings.storageText}</Typography>
         <Typography level="title-md">{t.settings.custom}</Typography>
         <Typography level="body-sm">{t.settings.customText}</Typography>
       </Card>
@@ -261,14 +262,19 @@ function Models({ health, onEngineRestarted }: ModelsProps) {
   return (
     <Card variant="outlined" data-testid="settings-models">
       <Typography level="title-md">{t.models.title}</Typography>
-      <Typography level="body-sm">{t.models.text}</Typography>
+      <Typography level="body-sm">{inBrowser ? t.web.modelsText : t.models.text}</Typography>
       {health !== null &&
         modelLines(health.models).map((line) => (
           <Typography key={line.text} level="body-sm" color={line.color}>
             {line.text}
           </Typography>
         ))}
-      {chosen !== null ? (
+      {inBrowser ? (
+        <Stack spacing={0.5}>
+          <Typography level="body-sm">{t.web.models}</Typography>
+          <Typography level="body-sm" sx={{ fontFamily: "code" }}>{t.web.modelsCommand}</Typography>
+        </Stack>
+      ) : chosen !== null ? (
         <Stack spacing={1}>
           <Typography level="body-sm">{t.models.confirm}</Typography>
           <Stack direction="row" spacing={1}>

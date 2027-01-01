@@ -2,21 +2,27 @@
 // and the engine keeps the documents themselves (also only in memory).
 import { useQuery } from "@tanstack/react-query";
 
+import { inBrowser } from "../platform";
+import { upload } from "./browser";
 import { client } from "./client";
 import { NotFound } from "./sdk";
 import type { Job, JobAccepted } from "./types";
 
 const POLL_MS = 500;
 
-/**
- * Start analysing the file at `path` (absolute; the engine checks what it may read),
- * for `entities` (null: the engine's defaults).
- */
-export function analyze(path: string, entities: string[] | null): Promise<JobAccepted> {
-  return client.startAnalyze(path, entities === null ? {} : { entities });
+/** A file the person gave: its absolute path in the application (the engine checks what it
+ * may read), the file itself in a browser. */
+export type Source = string | File;
+
+/** Start analysing a file, for `entities` (null: the engine's defaults). */
+export function analyze(source: Source, entities: string[] | null): Promise<JobAccepted> {
+  return typeof source === "string"
+    ? client.startAnalyze(source, entities === null ? {} : { entities })
+    : upload(source, entities);
 }
 
 export interface ExportOptions {
+  /** In a browser only a name: the engine keeps the output until it is fetched. */
   output_path: string;
   mode: "placeholder" | "blackout";
   pending: "redact" | "fail";
@@ -29,6 +35,10 @@ export interface ExportOptions {
 
 /** Export a reviewed document: anonymize, verify, write only if verification passed. */
 export function redact(documentId: string, options: ExportOptions): Promise<JobAccepted> {
+  if (inBrowser) {
+    const { output_path: _name, overwrite: _overwrite, ...rest } = options;
+    return client.call<JobAccepted>("POST", "/export", { document_id: documentId, ...rest });
+  }
   return client.startRedact(documentId, options.output_path, {
     mode: options.mode,
     pending: options.pending,

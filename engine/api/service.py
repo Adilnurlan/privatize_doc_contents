@@ -2,8 +2,9 @@
 
 Documents, their analyses (which hold original values) and reports live in this
 process's memory only and are gone when it stops: nothing is written to disk but the
-outputs a client asks for. At most ``max_documents`` are kept; the oldest finished one
-is dropped to make room, and a client can drop one at any time.
+outputs a client asks for. A browser's documents come as bytes, and their outputs are
+kept in memory too, for it to fetch (ADR 0043). At most ``max_documents`` are kept; the
+oldest finished one is dropped to make room, and a client can drop one at any time.
 
 Jobs run one at a time on a single worker thread: the NLP models are large and not
 meant for concurrent use, and one document at a time keeps memory bounded. A job's
@@ -45,7 +46,7 @@ from engine.core.pipeline.files import read_source, write_output
 from engine.core.pipeline.render import PageNotDrawn, PageRenderer
 from engine.core.pipeline.report import DocumentReport, build_document_report
 from engine.models.registry import ModelIntegrityError, ModelNotInstalledError
-from engine.parsers.base import DocumentError, PasswordProtectedError
+from engine.parsers.base import DocumentError, PasswordProtectedError, SourceFile
 from engine.storage.mappings import MappingStore, StoreUnavailable
 
 __all__ = [
@@ -93,7 +94,8 @@ class Job:
     stage: str = "queued"
     error_code: str | None = None
     error_message: str | None = None
-    # Of an export: whether verification passed and the output was written.
+    # Of an export: whether verification passed, and the output was written (or kept for
+    # the browser that asked for it).
     verified: bool | None = None
     written: bool | None = None
     mapping_id: UUID | None = None
@@ -103,7 +105,7 @@ class Job:
 
 @dataclass(frozen=True)
 class ExportRequest:
-    output: Path
+    output: Path | None  # None: kept in memory, for a browser to fetch
     mode: AnonymizationMode
     pending: PendingPolicy
     allow_unsupported: bool
@@ -115,18 +117,25 @@ class ExportRequest:
 @dataclass
 class DocumentState:
     id: UUID
-    source: Path = field(repr=False)
+    # The file, by its path, or what a browser sent (dropped once it is read).
+    source: Path | None = field(repr=False)
+    upload: SourceFile | None = field(repr=False)
+    name: str = field(repr=False)
     settings: EngineSettings
     status: DocumentStatus = DocumentStatus.ANALYZING
     loaded: LoadedDocument | None = field(default=None, repr=False)
     analysis: AnalysisResult | None = field(default=None, repr=False)
     report: DocumentReport | None = None
+    # The verified output of the last export without a path.
+    output: bytes | None = field(default=None, repr=False)
     formatting: Formatting | None = field(default=None, repr=False)  # once asked for
     lock: threading.RLock = field(default_factory=threading.RLock, repr=False)
 
-    @property
-    def name(self) -> str:
-        return self.source.name
+    def changed(self) -> None:
+        """The review changed: what was made of it before is out of date. Called with the
+        lock held."""
+        self.report = None
+        self.output = None
 
 
 class Engine:
@@ -200,7 +209,7 @@ class Engine:
 
     # --- jobs ---------------------------------------------------------------------
 
-    def analyze(self, source: Path, settings: EngineSettings) -> Job:
+    def analyze(self, source: Path | SourceFile, settings: EngineSettings) -> Job:
         state = self._new_document(source, settings)
         job = self._new_job(JobKind.ANALYZE, state.id)
         self._executor.submit(self._run, job, lambda: self._analyze(job, state))
@@ -255,8 +264,12 @@ class Engine:
 
     def _analyze(self, job: Job, state: DocumentState) -> None:
         job.stage = "reading"
+        given, state.upload = state.upload, None
         try:
-            loaded = load_untrusted(read_source(state.source))
+            if given is None:
+                assert state.source is not None  # noqa: S101 (one of the two is given)
+                given = read_source(state.source)
+            loaded = load_untrusted(given)
         except OSError:
             raise ApiError(400, "unreadable_file", "The file cannot be read.") from None
         except DocumentTooComplex:
@@ -300,6 +313,7 @@ class Engine:
             loaded, analysis = state.loaded, state.analysis
             if loaded is None or analysis is None:
                 raise ApiError(409, "document_not_ready", "The document is not analyzed.")
+            state.output = None  # of an export before this one
             # Decisions made while the export runs do not change it halfway.
             snapshot = analysis.model_copy(deep=True)
 
@@ -366,7 +380,11 @@ class Engine:
                 ) from None
         job.stage = "writing"
         try:
-            write_output(export.output, result.data, overwrite=export.overwrite)
+            if export.output is None:
+                with state.lock:
+                    state.output = result.data
+            else:
+                write_output(export.output, result.data, overwrite=export.overwrite)
         except (FileExistsError, OSError) as error:
             job.written = False
             if saved is not None:
@@ -397,8 +415,11 @@ class Engine:
 
     # --- bookkeeping --------------------------------------------------------------
 
-    def _new_document(self, source: Path, settings: EngineSettings) -> DocumentState:
-        state = DocumentState(uuid4(), source, settings)
+    def _new_document(self, source: Path | SourceFile, settings: EngineSettings) -> DocumentState:
+        if isinstance(source, SourceFile):
+            state = DocumentState(uuid4(), None, source, source.name, settings)
+        else:
+            state = DocumentState(uuid4(), source, None, source.name, settings)
         with self._lock:
             while len(self._documents) >= self._max_documents:
                 idle = next(

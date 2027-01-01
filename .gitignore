@@ -26,6 +26,9 @@ build/
 # Node
 node_modules/
 
+# The window built for a browser (npm run build:web)
+apps/desktop/dist-web/
+
 # The packaged engine (scripts/build_engine_bundle.py)
 apps/desktop/src-tauri/engine-bundle/
 apps/desktop/src-tauri/engine-bundle.building/

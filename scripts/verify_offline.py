@@ -3,7 +3,7 @@
     scripts/verify_offline.sh [--app PATH.app] [--quick] [--report FILE]
 
 macOS only (ADR 0024). The engine runs in the kernel's sandbox with the profile the
-desktop application uses (``ENGINE_PROFILE``), and this checks four things:
+desktop application uses (``ENGINE_PROFILE``), and this checks five things:
 
 1. The sandbox holds: inside it, connections, datagrams and the system's name resolver
    are refused by the kernel (``engine/evaluation/network_walls.py``). Without this a
@@ -16,7 +16,9 @@ desktop application uses (``ENGINE_PROFILE``), and this checks four things:
 3. The local API, started like the desktop application starts it, does the same work
    over loopback (from outside the sandbox, as the window does); its ``/health``
    reports zero refused attempts.
-4. ``lsof`` samples the engine and its children, 0.2 s apart: the only sockets allowed
+4. So does ``privacy-engine web`` (ADR 0043), started as a person starts it: documents
+   are sent to it, exported in memory and fetched back, one of each kind.
+5. ``lsof`` samples the engine and its children, 0.2 s apart: the only sockets allowed
    are the API's listening socket and loopback connections to it.
 
 It also reports which runtime packages carry network code (the reviewed list,
@@ -40,6 +42,7 @@ import os
 import platform
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -48,6 +51,7 @@ import threading
 import time
 import tomllib
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections import Counter
 from dataclasses import dataclass, field
@@ -399,6 +403,14 @@ class _Api:
             data = answer.read()
         return json.loads(data) if data else None
 
+    def raw(self, method: str, url: str, body: bytes | None, headers: dict[str, str]) -> bytes:
+        request = urllib.request.Request(  # noqa: S310 (http://127.0.0.1 only)
+            url, method=method, data=body, headers=headers
+        )
+        with self.opener.open(request, timeout=60) as answer:
+            data: bytes = answer.read()
+        return data
+
     def wait(self, job_id: str) -> dict[str, Any]:
         deadline = time.monotonic() + JOB_SECONDS
         while time.monotonic() < deadline:
@@ -526,6 +538,78 @@ def _run_server(work: Path, env: dict[str, str], sampler: Sampler, python: Path)
     return result
 
 
+def _run_web(work: Path, env: dict[str, str], sampler: Sampler, python: Path) -> dict[str, Any]:
+    """``privacy-engine web`` as a person starts it: it puts its engine in the sandbox
+    itself. This stands in for the browser (the page itself is tested in one: e2e)."""
+    page = work / "page"
+    (page / "assets").mkdir(parents=True)
+    (page / "index.html").write_text("<!doctype html>", encoding="utf-8")
+    port = _free_port()
+    origin = f"http://127.0.0.1:{port}"
+    arguments = ["web", "--no-browser", "--port", str(port), "--page", str(page)]
+    command = subprocess.Popen(  # noqa: S603 (the engine's interpreter, fixed arguments)
+        [str(python), "-I", "-B", "-m", "engine.cli.main", *arguments],
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+        # A check started in the background ignores Ctrl+C, and so would what it starts.
+        preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
+    )
+    sampler.roots = {command.pid}
+    jobs: dict[str, str] = {}
+    result: dict[str, Any] = {"jobs": jobs}
+    try:
+        code = None
+        for line in command.stderr or ():
+            if found := re.search(re.escape(origin) + r"/#(\S+)", line):
+                code = found.group(1)
+                break
+        if code is None:
+            raise SystemExit("privacy-engine web did not start")
+        api = _Api(port, "")
+        entered = api.raw("POST", f"{origin}/enter", code.encode(), {"Origin": origin})
+        api.token = json.loads(entered)["token"]
+        own = {"Authorization": f"Bearer {api.token}", "Origin": origin}
+        kinds = {p.suffix: p for p in sorted((work / "docs").iterdir()) if p.is_file()}
+        for path in (*kinds.values(), work / "docs" / "scanned.pdf"):
+            about = {"name": path.name}
+            accepted = json.loads(
+                api.raw(
+                    "POST",
+                    f"{api.base}/upload",
+                    path.read_bytes(),
+                    {**own, "X-Document": urllib.parse.quote(json.dumps(about))},
+                )
+            )
+            document = accepted["document_id"]
+            job = api.wait(accepted["job_id"])
+            if job["status"] == "succeeded":
+                api.call("GET", f"/documents/{document}/entities")
+                body = {"document_id": document, "allow_unsupported": True}
+                job = api.wait(api.call("POST", "/export", body)["job_id"])
+            if job["status"] == "succeeded":
+                url = f"{api.base}/documents/{document}/file"
+                job["status"] = "succeeded" if api.raw("GET", url, None, own) else "empty"
+            jobs[f"upload, export, fetch {path.name}"] = job["status"]
+        health = api.call("GET", "/health")
+        result["health"] = {k: health[k] for k in ("offline", "sandboxed", "network_attempts")}
+    finally:
+        sampler.sample()
+        sampler.roots = set()
+        command.send_signal(signal.SIGINT)  # Ctrl+C
+        try:
+            command.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            command.kill()
+            command.wait()
+    with socket.socket() as probe:
+        listening = probe.connect_ex(("127.0.0.1", port)) == 0
+    result["stopped"] = command.returncode == 0 and not listening
+    return result
+
+
 def _audit(loaded: set[str]) -> dict[str, Any]:
     import importlib.metadata as metadata
 
@@ -563,6 +647,7 @@ def _norm(name: str) -> str:
 def _report(
     inside: dict[str, Any],
     server: dict[str, Any],
+    web: dict[str, Any],
     sampler: Sampler,
     bundle: dict[str, Any] | None,
 ) -> tuple[bool, str]:
@@ -646,6 +731,32 @@ def _report(
             not after["network_attempts"],
             str(after["network_attempts"]),
         )
+    )
+    health, jobs = web["health"], web["jobs"]
+    checks.append(
+        (
+            "window in a browser: its engine in the sandbox (/health)",
+            health["sandboxed"] and health["offline"],
+            f"offline={health['offline']}, sandboxed={health['sandboxed']}",
+        )
+    )
+    checks.append(
+        (
+            "window in a browser: documents sent, exported, fetched",
+            bool(jobs) and all(status == "succeeded" for status in jobs.values()),
+            f"{sum(s == 'succeeded' for s in jobs.values())} of {len(jobs)} succeeded"
+            + "".join(f"; {j}: {s}" for j, s in jobs.items() if s != "succeeded"),
+        )
+    )
+    checks.append(
+        (
+            "window in a browser: attempts refused by the guard",
+            not health["network_attempts"],
+            str(health["network_attempts"]),
+        )
+    )
+    checks.append(
+        ("window in a browser: the engine stops with the command", web["stopped"], "Ctrl+C")
     )
     checks.append(
         (
@@ -764,11 +875,13 @@ def main() -> int:
             inside = _run_inside(work, env, sampler, python)
             print("sandboxed local API…", file=sys.stderr)
             server = _run_server(work, env, sampler, python)
+            print("the window in a browser…", file=sys.stderr)
+            web = _run_web(work, env, sampler, python)
         finally:
             sampler.stop(thread)
         if bundle is not None and packaged is not None:
             bundle["after"], _ = bundle_digest(packaged)
-        passed, report = _report(inside, server, sampler, bundle)
+        passed, report = _report(inside, server, web, sampler, bundle)
     finally:
         shutil.rmtree(work, ignore_errors=True)
     if args.report:

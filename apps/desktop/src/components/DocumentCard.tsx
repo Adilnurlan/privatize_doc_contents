@@ -15,7 +15,8 @@ import { warningText } from "../warnings";
 /** A document of this session: the file's name, and what the engine did with it. */
 export interface Upload {
   key: string;
-  path: string; // where the file is; kept in memory only, like the whole list
+  // Where the file is (in a browser its name); kept in memory only, like the whole list.
+  path: string;
   name: string;
   jobId: string | null;
   documentId: string | null;
